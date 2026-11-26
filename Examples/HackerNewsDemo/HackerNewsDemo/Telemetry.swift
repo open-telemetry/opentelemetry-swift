@@ -11,6 +11,8 @@ import OpenTelemetryProtocolExporterCommon
 import OpenTelemetryProtocolExporterHttp
 import OpenTelemetrySdk
 import ResourceExtension
+import ScreenInstrumentation
+import ScreenInstrumentationUIKit
 import Sessions
 import Users
 import URLSessionInstrumentation
@@ -97,6 +99,7 @@ enum Telemetry {
   /// Spelled out because neither instrumentation exports its scope name.
   private static let scopesAboutThePast: Set<String> = ["io.opentelemetry.lifecycle", "io.opentelemetry.kscrash"]
 
+  @MainActor
   static func start() {
     OpenTelemetry.setDebugEnabled(true)
 
@@ -123,6 +126,7 @@ enum Telemetry {
         .add(spanProcessor: SessionSpanProcessor())
         .add(spanProcessor: UserSpanProcessor())
         .add(spanProcessor: ScopeSkippingSpanProcessor(VitalsSpanProcessor(), skipping: scopesAboutThePast))
+        .add(spanProcessor: ScreenSpanProcessor())
         .add(spanProcessor: BatchSpanProcessor(spanExporter: spanExporter))
         .build()
     )
@@ -136,10 +140,12 @@ enum Telemetry {
         .with(processors: [
           SessionLogRecordProcessor(
             nextProcessor: UserLogRecordProcessor(
-              nextProcessor: ScopeSkippingLogRecordProcessor(
-                VitalsLogRecordProcessor(nextProcessor: batchLogProcessor),
-                skipping: scopesAboutThePast,
-                nextProcessor: batchLogProcessor
+              nextProcessor: ScreenLogRecordProcessor(
+                nextProcessor: ScopeSkippingLogRecordProcessor(
+                  VitalsLogRecordProcessor(nextProcessor: batchLogProcessor),
+                  skipping: scopesAboutThePast,
+                  nextProcessor: batchLogProcessor
+                )
               )
             )
           )
@@ -154,6 +160,11 @@ enum Telemetry {
     if !IntegrationTestScenario.installsAppLaunchLate {
       MincoreLaunchInstrumentation.install()
     }
+
+    // Installed after the providers are registered, because the first screen appears right
+    // after this returns. Swizzling UIViewController reports the UIKit screens; the Settings
+    // tab is SwiftUI and reports itself through .otelScreen in SettingsView.
+    ScreenInstrumentationUIKit.install()
 
     // Installed after the session manager and logger provider are registered:
     // crashes from the previous run are reported on install, and each crash

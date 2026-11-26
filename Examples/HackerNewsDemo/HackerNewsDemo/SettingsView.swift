@@ -5,6 +5,8 @@
 
 import SwiftUI
 import InstrumentationSemanticConventions
+import ScreenInstrumentation
+import ScreenInstrumentationSwiftUI
 import Sessions
 import Users
 import OpenTelemetryApi
@@ -12,6 +14,7 @@ import Vitals
 
 struct SettingsView: View {
   @State private var sessionData: [(String, String)] = []
+  @State private var screenData: [(String, String)] = []
   @State private var configData: [(String, String)] = []
   @State private var vitalsData: [(String, String)] = []
   @State private var troubleshootingData: [(String, String)] = []
@@ -87,6 +90,12 @@ struct SettingsView: View {
         Text("What a span started on the main thread now would carry. process.pid is on the resource.")
       }
 
+      Section("Screens") {
+        ForEach(screenData, id: \.0) { item in
+          SettingsRow(title: item.0, value: item.1, isCopyable: false)
+        }
+      }
+
       Section("Troubleshooting") {
         ForEach(troubleshootingData, id: \.0) { item in
           if Self.comingSoon.contains(item.0) {
@@ -132,6 +141,7 @@ struct SettingsView: View {
     .onAppear {
       loadSessionData()
       loadVitalsData()
+      refreshScreenData()
       startTimer()
     }
     .onDisappear {
@@ -186,6 +196,9 @@ struct SettingsView: View {
     .overlay(
       ToastView(isShowing: $showingToast)
     )
+    // The SwiftUI half of the screen instrumentation. UIKit detection skips hosting
+    // controllers by default, so this modifier is what reports the Settings tab.
+    .otelScreen("Settings")
   }
 
   private func troubleshootingValue(_ item: (String, String)) -> String {
@@ -246,9 +259,20 @@ struct SettingsView: View {
     return "timeout \(Int(config.sessionTimeout))s / max \(maxLifetime) / \(restore)"
   }
 
+  // Read on the timer, not only on appear: the tracker changes while this tab is up, and the
+  // onAppear that records this screen can run after this view's own.
+  private func refreshScreenData() {
+    let tracker = ScreenTrackerProvider.getInstance()
+    screenData = [
+      ("Current Screen", tracker.currentScreen ?? "nil"),
+      ("Previous Screen", tracker.previousScreen ?? "nil")
+    ]
+  }
+
   private func startTimer() {
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
+      refreshScreenData()
       updateExpiryTime()
       loadVitalsData()
     }
