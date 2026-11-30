@@ -1,0 +1,44 @@
+/*
+ * Copyright The OpenTelemetry Authors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import InstrumentationSemanticConventions
+import XCTest
+
+/// Checks that CPU and memory readings reach the exported OTLP, and that the simulator, which has
+/// no battery, reports none.
+final class VitalsTests: XCTestCase {
+  private let cpuKey = FederatedSemanticConventions.Process.cpuUtilization.rawValue
+  private let memoryKey = FederatedSemanticConventions.Process.memoryUsage.rawValue
+  private let batteryKey = FederatedSemanticConventions.Hw.batteryCharge.rawValue
+
+  func testEverySpanAndLogRecordCarriesTheMemoryFootprint() throws {
+    for (name, attributes) in try telemetry() {
+      let memory = try XCTUnwrap(attributes.int(memoryKey), "no \(memoryKey) on \(name)")
+      // An app's footprint is megabytes, so this also rules out a wrong unit.
+      XCTAssertTrue((1 << 20 ..< 1 << 33).contains(memory), "\(memory) on \(name)")
+    }
+  }
+
+  func testCPUUtilizationIsAFractionOfTheAvailableCPUs() throws {
+    let readings = try telemetry().compactMap { $0.attributes.double(cpuKey) }
+
+    XCTAssertFalse(readings.isEmpty)
+    XCTAssertTrue(readings.allSatisfy { (0 ... 1).contains($0) }, "\(readings)")
+    XCTAssertTrue(readings.contains { $0 > 0 }, "\(readings)")
+  }
+
+  func testTheSimulatorReportsNoBattery() throws {
+    for (name, attributes) in try telemetry() {
+      XCTAssertNil(attributes[batteryKey], name)
+    }
+  }
+
+  private func telemetry() throws -> [(name: String, attributes: ProtoAttributes)] {
+    XCTAssertFalse(OTLPOutput.spans.isEmpty)
+    XCTAssertFalse(OTLPOutput.logs.isEmpty)
+    return OTLPOutput.spans.map { ($0.span.name, $0.span.attributes) }
+      + OTLPOutput.logs.map { ($0.record.eventName, $0.record.attributes) }
+  }
+}
