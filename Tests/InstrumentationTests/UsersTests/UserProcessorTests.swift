@@ -57,6 +57,42 @@ final class UserProcessorTests: XCTestCase {
     XCTAssertEqual(try attributes(of: span(processor))[key], .string("user-1"))
   }
 
+  func testSpansStartedWhileTheHashChangesCarryHashesInOrder() {
+    let manager = manager!
+    nonisolated(unsafe) let tracer = TracerProviderBuilder().add(spanProcessor: UserSpanProcessor(userManager: manager)).build()
+      .get(instrumentationName: "test")
+    let key = key
+
+    assertHashesInOrder(changing: manager) {
+      let span = tracer.spanBuilder(spanName: "span").startSpan()
+      return (span as? ReadableSpan)?.getAttributes()[key]
+    }
+  }
+
+  func testSpansStartedWhileManagersAreRegisteredCarryOneOfTheirHashes() throws {
+    let managers = try ["user-a", "user-b"].map { hash in
+      let manager = UserManager(userDefaults: try makeDefaults())
+      manager.setUserHash(hash)
+      return manager
+    }
+    UserManagerProvider.register(userManager: managers[0])
+    nonisolated(unsafe) let tracer = TracerProviderBuilder().add(spanProcessor: UserSpanProcessor()).build()
+      .get(instrumentationName: "test")
+    let key = key
+    let seen = Recorder()
+    DispatchQueue.concurrentPerform(iterations: 400) {
+      if $0.isMultiple(of: 2) {
+        UserManagerProvider.register(userManager: managers[$0 / 2 % 2])
+      } else {
+        let span = tracer.spanBuilder(spanName: "span").startSpan() as? ReadableSpan
+        seen.append(span?.getAttributes()[key]?.description ?? "none")
+      }
+    }
+
+    XCTAssertEqual(seen.values.count, 200)
+    XCTAssertTrue(Set(seen.values).isSubset(of: ["user-a", "user-b"]), "\(Set(seen.values))")
+  }
+
   // MARK: - Log records
 
   func testALogRecordCarriesTheUserHashAndItsOwnAttributes() {
@@ -84,6 +120,18 @@ final class UserProcessorTests: XCTestCase {
     XCTAssertEqual(next.records.map { $0.attributes[key] }, [.string("user-1")])
   }
 
+  func testLogRecordsEmittedWhileTheHashChangesCarryHashesInOrder() {
+    let manager = manager!
+    let key = key
+    let record = record()
+
+    assertHashesInOrder(changing: manager) {
+      let next = RecordingLogRecordProcessor()
+      UserLogRecordProcessor(nextProcessor: next, userManager: manager).onEmit(logRecord: record)
+      return next.records.first?.attributes[key]
+    }
+  }
+
   func testShutdownAndForceFlushReachTheNextProcessor() {
     let next = RecordingLogRecordProcessor(result: .failure)
     let processor = UserLogRecordProcessor(nextProcessor: next, userManager: manager)
@@ -95,6 +143,34 @@ final class UserProcessorTests: XCTestCase {
   }
 
   // MARK: - Helpers
+
+  /// One thread sets increasing hashes while others read them through a processor. Each reader must
+  /// see a hash that was set, and never one older than it has already seen.
+  private func assertHashesInOrder(changing manager: UserManager,
+                                   file: StaticString = #filePath, line: UInt = #line,
+                                   stampedHash: @escaping @Sendable () -> AttributeValue?) {
+    let hashes = (0 ..< 500).map { "user-\($0)" }
+    manager.setUserHash(hashes[0])
+    let failures = Recorder()
+    DispatchQueue.concurrentPerform(iterations: 8) { thread in
+      if thread == 0 {
+        hashes.dropFirst().forEach(manager.setUserHash)
+        return
+      }
+      var latest = 0
+      for _ in 0 ..< 200 {
+        let stamped = stampedHash()?.description ?? "none"
+        guard let index = hashes.firstIndex(of: stamped), index >= latest else {
+          failures.append("\(stamped) after \(hashes[latest])")
+          return
+        }
+        latest = index
+      }
+    }
+
+    XCTAssertEqual(failures.values, [], file: file, line: line)
+    XCTAssertEqual(stampedHash(), .string(hashes[hashes.count - 1]), file: file, line: line)
+  }
 
   private func span(_ processor: UserSpanProcessor, configure: (SpanBuilder) -> Void = { _ in }) -> Span {
     let builder = TracerProviderBuilder().add(spanProcessor: processor).build()

@@ -147,6 +147,34 @@ final class UserManagerTests: XCTestCase {
     XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), manager.userHash)
   }
 
+  func testEachConcurrentChangePostsOneNotification() {
+    let manager = UserManager(userDefaults: defaults)
+    let posted = recordNotifications(from: manager)
+    DispatchQueue.concurrentPerform(iterations: 200) { manager.setUserHash("user-\($0)") }
+
+    XCTAssertEqual(posted.values.count, 200)
+  }
+
+  func testConcurrentSetsOfOneHashPostOneNotification() {
+    for round in 0 ..< 500 {
+      let manager = UserManager(userDefaults: defaults)
+      let posted = recordNotifications(from: manager)
+      performTogether(threads: 4) { manager.setUserHash("user-\(round)") }
+
+      XCTAssertEqual(posted.values, ["user-\(round)"])
+    }
+  }
+
+  func testConcurrentResetsLeaveMemoryAndStorageInAgreement() {
+    let manager = UserManager(userDefaults: defaults)
+    let posted = recordNotifications(from: manager)
+    DispatchQueue.concurrentPerform(iterations: 200) { _ in manager.reset() }
+
+    assertRandomHash(manager.userHash)
+    XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), manager.userHash)
+    XCTAssertEqual(posted.values.count, 200)
+  }
+
   // MARK: - Raw identifiers
 
   #if canImport(CryptoKit)
@@ -208,6 +236,25 @@ final class UserManagerTests: XCTestCase {
       }
     }
 
+    func testTheInstallationKeySurvivesResetsDuringItsFirstUse() {
+      let identifiers = identifiers
+      for _ in 0 ..< 50 {
+        let manager = UserManager(userDefaults: defaults)
+        defaults.removeObject(forKey: manager.installationKeyStorageKey)
+        DispatchQueue.concurrentPerform(iterations: 16) {
+          if $0.isMultiple(of: 2) {
+            manager.setUserHashRaw(identifiers)
+          } else {
+            manager.reset()
+          }
+        }
+        XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), manager.userHash)
+        manager.setUserHashRaw(identifiers)
+
+        XCTAssertEqual(manager.userHash, hash(identifiers, hashKey: nil))
+      }
+    }
+
     func testAMalformedInstallationKeyIsReplaced() {
       let key = UserManager(userDefaults: defaults).installationKeyStorageKey
       defaults.set(Data([1]), forKey: key)
@@ -241,6 +288,32 @@ final class UserManagerTests: XCTestCase {
       return manager.userHash
     }
   #endif
+
+  /// Runs `block` on threads that start it at the same moment, for a race too short for
+  /// `concurrentPerform` to hit. Each waits for the rest, so each needs a thread of its own.
+  private func performTogether(threads: Int, _ block: @escaping @Sendable () -> Void) {
+    let arrived = Recorder()
+    let finished = DispatchGroup()
+    for _ in 0 ..< threads {
+      finished.enter()
+      Thread.detachNewThread {
+        arrived.append("")
+        while arrived.values.count < threads {}
+        block()
+        finished.leave()
+      }
+    }
+    finished.wait()
+  }
+
+  private func recordNotifications(from manager: UserManager) -> Recorder {
+    let posted = Recorder()
+    let observer = NotificationCenter.default.addObserver(
+      forName: UserManager.didChangeNotification, object: manager, queue: nil
+    ) { _ in posted.append(manager.userHash) }
+    addTeardownBlock { NotificationCenter.default.removeObserver(observer) }
+    return posted
+  }
 
   private func assertRandomHash(_ hash: String, file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertNotNil(hash.range(of: "^[0-9a-f]{64}$", options: .regularExpression), hash, file: file, line: line)
@@ -289,6 +362,28 @@ final class UserManagerProviderTests: XCTestCase {
 
     XCTAssertEqual(Set(seen.values), [holder.getInstance().userHash])
     XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), holder.getInstance().userHash)
+  }
+
+  /// Every caller gets the registered manager or the one default, which is stored only if a caller
+  /// got it. The registered manager is the one that stays.
+  func testARegistrationDuringConcurrentFirstUsesWins() throws {
+    for _ in 0 ..< 50 {
+      let defaults = try makeDefaults()
+      let holder = makeHolder(defaults)
+      let registered = UserManager(userDefaults: try makeDefaults())
+      let seen = Recorder()
+      DispatchQueue.concurrentPerform(iterations: 16) {
+        if $0 == 4 {
+          holder.replace(with: registered)
+        } else {
+          seen.append(holder.getInstance().userHash)
+        }
+      }
+
+      XCTAssertTrue(holder.getInstance() === registered)
+      let stored = defaults.string(forKey: UserManager.defaultStorageKey)
+      XCTAssertEqual(Set(seen.values).subtracting([registered.userHash]), Set([stored].compactMap { $0 }))
+    }
   }
 
   /// A processor asks for the manager at each span, so a storage observer that starts one does too.
