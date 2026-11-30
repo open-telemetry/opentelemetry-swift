@@ -14,12 +14,16 @@ import Vitals
 class LoadTest: ObservableObject {
   @Published var minimum: Double
   @Published var maximum: Double
-  @Published var duration = 30
+  @Published var duration = 10
   @Published private(set) var isRunning = false
   @Published private(set) var elapsed: TimeInterval = 0
   @Published private(set) var target: Double = 0
   @Published private(set) var logCount = 0
   @Published private(set) var lastOutcome: String?
+  /// What `reading` was when the last run started.
+  @Published private(set) var baseline: Double?
+  /// The most `reading` has been over the baseline in the last run.
+  @Published private(set) var peakOverBaseline: Double = 0
 
   let name: String
   let type: String
@@ -55,6 +59,15 @@ class LoadTest: ObservableObject {
   func apply(target: Double) {}
   func release() {}
   var logAttributes: [String: AttributeValue] { [:] }
+  /// What the test raises: a fraction for CPU, bytes for memory.
+  var reading: Double? { nil }
+
+  private func recordPeak() {
+    if let baseline, let reading {
+      peakOverBaseline = max(peakOverBaseline, reading - baseline)
+    }
+  }
+
   /// The live value the toast shows.
   var liveValue: String { "" }
 
@@ -68,6 +81,8 @@ class LoadTest: ObservableObject {
     elapsed = 0
     logCount = 0
     lastOutcome = nil
+    baseline = reading
+    peakOverBaseline = 0
     startUptime = ProcessInfo.processInfo.systemUptime
     target = minimum
     apply(target: target)
@@ -83,6 +98,7 @@ class LoadTest: ObservableObject {
     guard isRunning else { return }
     timer?.invalidate()
     timer = nil
+    recordPeak()
     emit("\(name) Test Completed", attributes: ["test.total_duration": .double(elapsed)])
     release()
     isRunning = false
@@ -95,6 +111,7 @@ class LoadTest: ObservableObject {
   private func tick() {
     elapsed = ProcessInfo.processInfo.systemUptime - startUptime
     target = minimum + (maximum - minimum) * progress
+    recordPeak()
     if Int(elapsed) > logCount {
       logCount += 1
       emit("\(name) Test Progress \(String(format: "%.1f", elapsed))/\(duration)s", attributes: [
@@ -159,6 +176,8 @@ final class CPULoadTest: LoadTest {
     ["test.cpu_intensity": .double(target.rounded() / 100)]
   }
 
+  override var reading: Double? { VitalsManagerProvider.getInstance().cpuUtilization }
+
   override var liveValue: String {
     VitalsManagerProvider.getInstance().cpuUtilization.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
   }
@@ -203,14 +222,10 @@ final class MemoryLoadTest: LoadTest {
   nonisolated static let limit: Double = 500
 
   @Published private(set) var allocatedMegabytes = 0
-  /// The app's memory use, in bytes, when the last run started.
-  @Published private(set) var baseline: Int?
-  /// The most the app has used over the baseline in the last run, in bytes.
-  @Published private(set) var peakOverBaseline = 0
 
   /// Reads anew each time, so that the baseline isn't one taken during an earlier run, and no peak
   /// is missed.
-  private let baselineReader = VitalsManager(
+  private let freshVitals = VitalsManager(
     configuration: VitalsConfig(cpu: false, battery: false, thread: false, memoryExpiration: 0)
   )
 
@@ -244,26 +259,13 @@ final class MemoryLoadTest: LoadTest {
     VitalsManagerProvider.getInstance().memoryUsage.map { "\($0 / Self.megabyte) MB" } ?? "—"
   }
 
-  override func start() {
-    guard !isRunning else { return }
-    baseline = baselineReader.memoryUsage
-    peakOverBaseline = 0
-    super.start()
-  }
+  override var reading: Double? { freshVitals.memoryUsage.map(Double.init) }
 
   override func apply(target: Double) {
-    recordPeak()
     hold(megabytes: Int(target))
   }
 
-  private func recordPeak() {
-    if let baseline, let usage = baselineReader.memoryUsage {
-      peakOverBaseline = max(peakOverBaseline, usage - baseline)
-    }
-  }
-
   override func release() {
-    recordPeak()
     hold(megabytes: 0)
   }
 
@@ -295,14 +297,26 @@ final class MemoryLoadTest: LoadTest {
 struct CpuTestView: View {
   @ObservedObject private var test = CPULoadTest.shared
 
+  private static func points(_ fraction: Double) -> String {
+    String(format: "%.1f pts", fraction * 100)
+  }
+
   var body: some View {
     LoadTestView(test: test, title: "CPU Test", color: .orange, bounds: 0 ... 100, step: 5,
-                 caption: "Ramps from the minimum to the maximum share of all \(ProcessInfo.processInfo.activeProcessorCount) cores. Stops if the device gets hot.") {
+                 caption: "Ramps from the minimum to the maximum share of all \(ProcessInfo.processInfo.activeProcessorCount) cores. Stops if the device gets hot.",
+                 illustration: {
+                   VitalsManagerProvider.getInstance().cpuUtilization.map {
+                     AnyView(BaselineBar(now: $0, baseline: test.baseline, peak: test.peakOverBaseline,
+                                         maximumAdded: test.maximum / 100, color: .orange,
+                                         format: { String(format: "%.1f%%", $0 * 100) }, formatDifference: Self.points))
+                   }
+                 }) {
       let cpu = VitalsManagerProvider.getInstance().cpu
       return [
         (FederatedSemanticConventions.Process.cpuUtilization.rawValue, cpu.map { String(format: "%.4f", $0.utilization) }),
         (FederatedSemanticConventions.Process.cpuUsedTime.rawValue, cpu.map { String(format: "%.4f s", $0.usedTime) }),
-        (FederatedSemanticConventions.Process.cpuAvailableTime.rawValue, cpu.map { String(format: "%.4f s", $0.availableTime) })
+        (FederatedSemanticConventions.Process.cpuAvailableTime.rawValue, cpu.map { String(format: "%.4f s", $0.availableTime) }),
+        ("Peak over baseline", test.baseline.map { _ in "+" + Self.points(test.peakOverBaseline) } ?? "—")
       ]
     }
   }
@@ -311,77 +325,84 @@ struct CpuTestView: View {
 struct MemoryTestView: View {
   @ObservedObject private var test = MemoryLoadTest.shared
 
+  private static func megabytes(_ bytes: Double) -> String {
+    String(format: "%.1f MB", bytes / Double(MemoryLoadTest.megabyte))
+  }
+
   var body: some View {
     LoadTestView(test: test, title: "Memory Test", color: .blue, bounds: 0 ... MemoryLoadTest.limit, step: 10,
                  caption: "Ramps from the minimum to the maximum. Stops on a memory warning or in the background.",
                  illustration: {
                    VitalsManagerProvider.getInstance().memoryUsage.map {
-                     AnyView(MemoryBaselineBar(usage: $0, baseline: test.baseline, peak: test.peakOverBaseline,
-                                               maximumAdded: Int(test.maximum) * MemoryLoadTest.megabyte))
+                     AnyView(BaselineBar(now: Double($0), baseline: test.baseline, peak: test.peakOverBaseline,
+                                         maximumAdded: test.maximum * Double(MemoryLoadTest.megabyte), color: .blue,
+                                         format: Self.megabytes, formatDifference: Self.megabytes))
                    }
                  }) {
       let usage = VitalsManagerProvider.getInstance().memoryUsage
       return [
         (FederatedSemanticConventions.Process.memoryUsage.rawValue, usage.map { "\($0) bytes" }),
         ("Held by the test", "\(test.allocatedMegabytes) MB"),
-        ("Peak over baseline", test.baseline.map { _ in MemoryBaselineBar.difference(test.peakOverBaseline) } ?? "—")
+        ("Peak over baseline", test.baseline.map { _ in "+" + Self.megabytes(test.peakOverBaseline) } ?? "—")
       ]
     }
   }
 }
 
-/// The app's memory use, split into what it used when the test started and what it uses over that.
-struct MemoryBaselineBar: View {
-  let usage: Int
-  let baseline: Int?
-  let peak: Int
-  let maximumAdded: Int
+/// A live value, split into what it was when the test started and what it is over that.
+struct BaselineBar: View {
+  let now: Double
+  let baseline: Double?
+  let peak: Double
+  let maximumAdded: Double
+  let color: Color
+  let format: (Double) -> String
+  let formatDifference: (Double) -> String
 
-  private var added: Int { baseline.map { usage - $0 } ?? 0 }
+  private var added: Double { baseline.map { now - $0 } ?? 0 }
+
+  /// Signed, unless it rounds to zero.
+  private var difference: String {
+    let text = formatDifference(abs(added))
+    if text == formatDifference(0) { return text }
+    return (added < 0 ? "−" : "+") + text
+  }
 
   /// Wide enough for the whole ramp, so the bar grows and its scale stays.
   private var scale: Double {
-    Double(max((baseline ?? usage) + max(maximumAdded, peak), usage, 1))
-  }
-
-  static func megabytes(_ bytes: Int) -> String {
-    String(format: "%.1f MB", Double(bytes) / Double(MemoryLoadTest.megabyte))
-  }
-
-  static func difference(_ bytes: Int) -> String {
-    (bytes < 0 ? "−" : "+") + megabytes(abs(bytes))
+    max((baseline ?? now) + max(maximumAdded, peak), now, .leastNonzeroMagnitude)
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .firstTextBaseline) {
-        Text(baseline == nil ? megabytesNow : Self.difference(added))
+        Text(baseline == nil ? format(now) : difference)
           .font(.system(.title2, design: .monospaced, weight: .semibold))
-          .foregroundColor(baseline == nil ? .secondary : .blue)
+          .foregroundColor(baseline == nil ? .secondary : color)
         Text(baseline == nil ? "now; start to set a baseline" : "over baseline")
           .font(.system(.caption, design: .monospaced))
           .foregroundColor(.secondary)
       }
       GeometryReader { geometry in
         let width = geometry.size.width
-        let base = width * Double(min(baseline ?? usage, usage)) / scale
-        let over = width * Double(max(added, 0)) / scale
+        let base = width * min(baseline ?? now, now) / scale
+        let over = width * max(added, 0) / scale
         ZStack(alignment: .leading) {
           Rectangle().fill(Color.gray.opacity(0.15))
           HStack(spacing: 0) {
             Rectangle().fill(Color.gray.opacity(0.6)).frame(width: base)
-            Rectangle().fill(Color.blue).frame(width: over)
+            Rectangle().fill(color).frame(width: over)
           }
         }
         .clipShape(RoundedRectangle(cornerRadius: 4))
       }
       .frame(height: 18)
       HStack(spacing: 12) {
-        legend(.gray.opacity(0.6), baseline.map { "Baseline \(Self.megabytes($0))" } ?? "In use \(megabytesNow)")
+        legend(.gray.opacity(0.6), baseline.map { "Baseline \(format($0))" } ?? "In use \(format(now))")
         if baseline != nil {
-          legend(.blue, "Added")
+          legend(color, "Added")
           Spacer()
-          Text("Now \(megabytesNow)")
+          Text("Now \(format(now))")
         }
       }
       .font(.system(.caption2, design: .monospaced))
@@ -390,8 +411,6 @@ struct MemoryBaselineBar: View {
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
   }
-
-  private var megabytesNow: String { Self.megabytes(usage) }
 
   private func legend(_ color: Color, _ text: String) -> some View {
     HStack(spacing: 4) {
