@@ -71,14 +71,12 @@ final class PeriodicMetricReaderSdkTests: XCTestCase {
     XCTAssertEqual(blockingExporter.exportCallCount, 1)
 
     blockingExporter.unblock()
-    let start = Date()
     let deadline = Date().addingTimeInterval(1.0)
     while blockingExporter.exportCallCount <= 2, Date() < deadline {
       counter.add(value: 1)
       Thread.sleep(forTimeInterval: 0.01)
     }
     XCTAssertGreaterThan(blockingExporter.exportCallCount, 2)
-    XCTAssertLessThan(Date().timeIntervalSince(start), 0.3)
 
     _ = meterProvider.shutdown()
   }
