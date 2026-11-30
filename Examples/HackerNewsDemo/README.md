@@ -138,7 +138,7 @@ The Settings tab is primarily made with SwiftUI, though the root controller is m
 
 1. Click on Tap to configure for "Load Test" to generate custom logs and spans
 2. Click on "Trigger App Crash" to crash the app on purpose; the crash is reported as a `device.crash` log the next time the app launches
-3. Click on "CPU Test" or "Memory Test" to load the CPU or allocate memory; a log each second carries `process.cpu.utilization` and `process.memory.usage`
+3. Click on "CPU Test" or "Memory Test" to load the CPU or allocate memory, ramping between the minimum and maximum you set; the sheet shows live values and progress, the test goes on after you close it, and a log each second carries `process.cpu.utilization` and `process.memory.usage`
 4. See every attribute `Vitals` stamps, and the resource's `process.pid`, in "Vitals", updated each second; "unavailable" means the attribute is left off, as the battery is in the simulator
 5. "Trigger App Hang" is grayed out with a "Coming soon" badge until the matching instrumentation exists
 
