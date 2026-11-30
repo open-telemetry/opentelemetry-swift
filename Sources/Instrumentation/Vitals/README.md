@@ -86,7 +86,7 @@ A negative or undefined expiration counts as zero, which takes a new memory or b
 
 A span takes the readings current when it starts, a log record those current when it is emitted. An attribute already there is left alone, and the others are still added, except that the three CPU attributes go together: if one is there, none is added. The two thread attributes do the same.
 
-Readings are taken on demand, and each is shared by all the telemetry until it expires. No timer runs. Before DeviceKit, expirations and the two added CPU attributes, on an Apple M5 Mac in a release build, taking the CPU and memory readings costs about 1.1 µs, returning cached ones 0.04 µs, and starting and ending a span 0.6 µs more than without the processor. Apple warns that [`task_info`](https://developer.apple.com/documentation/os/os_proc_available_memory), the source of the memory reading, "is an expensive call"; none of these costs was measured on a phone.
+Readings are taken on demand, and each is shared by all the telemetry until it expires. No timer runs. On an iPhone 16 Pro Max (iOS 27.2.1), in a release build, returning cached readings costs about 0.09 µs, a new memory reading 1.0 µs, a new battery reading 1.2 µs, and starting and ending a span 1.9 µs, against 1.1 µs without the processor. The thread attributes account for about 0.5 µs of that. Apple warns that [`task_info`](https://developer.apple.com/documentation/os/os_proc_available_memory), the source of the memory reading, "is an expensive call".
 
 ### `process.cpu.*`
 
@@ -142,7 +142,7 @@ The module doesn't add up `thread_info` over `task_threads`, as many CPU readers
 <dt>Battery monitoring</dt>
 <dd>At the first reading, if monitoring is off, it is turned on. It is never turned on again, and never off. If the app turns it off later, readings stop. The module can't tell an app that turned monitoring off before that from one that never touched it.</dd>
 <dt>Gaps</dt>
-<dd>None in the simulator, on macOS or on tvOS. Off the main thread, absent at first and after that age without telemetry. Whether a level is available as soon as monitoring is on is not documented; if not, the next reading, once this one expires, has it. Apple's level is coarse: don't <a href="https://developer.apple.com/documentation/uikit/uidevice/batteryleveldidchangenotification">"calculate battery drainage rate"</a> from it.</dd>
+<dd>None in the simulator, on macOS or on tvOS. Off the main thread, absent at first and after that age without telemetry. Whether a level is available as soon as monitoring is on is not documented; it was on an iPhone 16 Pro Max. If not, the next reading, once this one expires, has it. Apple's level is coarse: don't <a href="https://developer.apple.com/documentation/uikit/uidevice/batteryleveldidchangenotification">"calculate battery drainage rate"</a> from it.</dd>
 <dt>Opting out</dt>
 <dd><code>VitalsConfig(battery: false)</code>, or <code>VitalsConfig(enablesBatteryMonitoring: false)</code> to read the charge only while the app monitors it.</dd>
 </dl>
@@ -243,17 +243,17 @@ OpenTelemetry Android has no CPU reading. It puts [`battery.percent`](https://gi
 
 ## Compatibility
 
-| Platform     | Minimum | CPU | Memory | Battery | Tested on                                            |
-| ------------ | ------- | :-: | :----: | :-----: | ---------------------------------------------------- |
-| iOS, iPadOS  | 15      | ✓   | ✓      | ✓       | iPhone simulator: unit tests; HackerNews demo export |
-| macOS        | 12      | ✓   | ✓      | —       | Unit tests                                           |
-| tvOS         | 15      | ✓   | ✓      | —       | Simulator: unit tests                                |
-| watchOS      | 8       | ✓   | ✓      | ✓       | Simulator: unit tests                                |
-| visionOS     | 1       | ✓   | ✓      | ✓       | Simulator: unit tests                                |
-| Mac Catalyst | 15      | ✓   | ✓      | ✓       | Builds only                                          |
-| Linux        | —       | —   | —      | —       | Not built                                            |
+| Platform     | Minimum | CPU | Memory | Battery | Tested on                                                                        |
+| ------------ | ------- | :-: | :----: | :-----: | -------------------------------------------------------------------------------- |
+| iOS, iPadOS  | 15      | ✓   | ✓      | ✓       | iPhone simulator: unit tests; HackerNews demo export. iPhone 16 Pro Max: by hand |
+| macOS        | 12      | ✓   | ✓      | —       | Unit tests                                                                       |
+| tvOS         | 15      | ✓   | ✓      | —       | Simulator: unit tests                                                            |
+| watchOS      | 8       | ✓   | ✓      | ✓       | Simulator: unit tests                                                            |
+| visionOS     | 1       | ✓   | ✓      | ✓       | Simulator: unit tests                                                            |
+| Mac Catalyst | 15      | ✓   | ✓      | ✓       | Builds only                                                                      |
+| Linux        | —       | —   | —      | —       | Not built                                                                        |
 
-Battery readings have been seen only from a fake device in unit tests: the simulator has none, and no physical device was used.
+On an iPhone 16 Pro Max (iOS 27.2.1), charging, the battery reading matched `UIDevice`, and the CPU, memory and thread readings were checked against known load and raw system calls. The watchOS and visionOS battery readings have been seen only from a fake device in unit tests, since the simulators have none.
 
 ## See also
 
