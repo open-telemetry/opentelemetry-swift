@@ -6,6 +6,8 @@ The **`VitalsManager`** class reads how hard the app is working the device: the 
 
 ![A timeline of five spans. The first, half a second in, carries memory and battery but no CPU. The second, at 2 seconds, carries a CPU reading of 2 seconds used of 8 available, 25%, for the two seconds before it. The third, half a second later, carries the same cached readings. The fourth comes after the app was suspended until 100 seconds; its CPU window is over a minute long, so it carries no CPU. The fifth, a second later, carries 3 seconds of 4, 75%, for that second.](img/vitals-timeline.svg)
 
+![Each attribute, the reading behind it, the call that reading makes and the module the call comes from. CPU time used comes from getrusage, and CPU time available from mach_continuous_time and ProcessInfo; utilization and percentage are computed from them. Memory comes from task_info. Battery comes from DeviceKit, guarded by UIKit or WatchKit, and on visionOS from UIKit alone.](img/vitals-dependencies.svg)
+
 Register both processors, ahead of the exporter:
 
 ```swift
@@ -152,6 +154,25 @@ The module doesn't add up `thread_info` over `task_threads`, as many CPU readers
 | No reading        | −1                                | [`batteryLevel`](https://developer.apple.com/documentation/uikit/uidevice/batterylevel): "If battery monitoring is not enabled […] the value of this property is –1.0" |
 | watchOS           | `WKInterfaceDevice`, the same way | [`batteryLevel`](https://developer.apple.com/documentation/watchkit/wkinterfacedevice/batterylevel): "a value between 0.0 (0% charge) and 1.0 (100% charge)"           |
 | Simulator         | −1                                | Not documented; unit tests                                                                                                                                             |
+
+### Dependencies
+
+[Drawn above](#vitals). The readings are internal extensions of DeviceKit's `Device`, in `Device+Vitals.swift`.
+
+| Attribute                    | Depends on                                                                              | Kind        | Swift module | Source                                                                                                                      |
+| ---------------------------- | --------------------------------------------------------------------------------------- | ----------- | ------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `process.cpu.used_time`      | `clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)`, which calls `getrusage(RUSAGE_SELF)` | System call | `Darwin`     | [Apple Libc source](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.c)                          |
+| `process.cpu.available_time` | `clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)`, which calls `mach_continuous_time()`      | Mach time   | `Darwin`     | [Apple Libc source](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.c)                          |
+|                              | `ProcessInfo.activeProcessorCount`                                                      | Framework   | `Foundation` | [`activeProcessorCount`](https://developer.apple.com/documentation/foundation/processinfo/activeprocessorcount)             |
+| `process.cpu.utilization`    | The two above                                                                           | Computed    | —            | —                                                                                                                           |
+| `process.cpu.percentage`     | `process.cpu.utilization`                                                               | Computed    | —            | —                                                                                                                           |
+| `process.memory.usage`       | `task_info(TASK_VM_INFO)`, field `phys_footprint`                                       | Mach call   | `Darwin`     | [XNU `task.defs`](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task.defs); the field, not documented |
+| `hw.battery.charge`          | `Device.batteryLevel` on iOS, Catalyst and watchOS                                      | Third party | `DeviceKit`  | [DeviceKit](https://github.com/devicekit/DeviceKit) 5.10 or later, MIT                                                      |
+|                              | `UIDevice`: state and monitoring, and the level itself on visionOS                      | Framework   | `UIKit`      | [`UIDevice`](https://developer.apple.com/documentation/uikit/uidevice)                                                      |
+|                              | `WKInterfaceDevice`: state and monitoring, on watchOS                                   | Framework   | `WatchKit`   | [`WKInterfaceDevice`](https://developer.apple.com/documentation/watchkit/wkinterfacedevice)                                 |
+|                              | `DispatchQueue.main`, off the main thread                                               | Framework   | `Dispatch`   | [`DispatchQueue`](https://developer.apple.com/documentation/dispatch/dispatchqueue)                                         |
+
+Every attribute also needs `OpenTelemetryApi`, `OpenTelemetrySdk` and `InstrumentationSemanticConventions`. Of DeviceKit, only the battery level is used. Its privacy manifest, which declares disk space, ships with the app, and turning the battery off still links it.
 
 ### Records about the past
 
