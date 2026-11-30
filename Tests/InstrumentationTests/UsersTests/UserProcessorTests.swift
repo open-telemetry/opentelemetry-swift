@@ -11,20 +11,18 @@ import XCTest
 
 final class UserProcessorTests: XCTestCase {
   private let key = SemanticConventions.User.hash.rawValue
-  private var suiteName: String!
-  private var defaults: UserDefaults!
   private var manager: UserManager!
+  private var previous: UserManager?
 
   override func setUpWithError() throws {
     try super.setUpWithError()
-    suiteName = "UserProcessorTests.\(UUID().uuidString)"
-    defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-    manager = UserManager(userDefaults: defaults)
+    previous = UserManagerProvider.holder.replace(with: nil)
+    manager = UserManager(userDefaults: try makeDefaults())
     manager.setUserHash("user-1")
   }
 
   override func tearDown() {
-    defaults.removePersistentDomain(forName: suiteName)
+    UserManagerProvider.holder.replace(with: previous)
     super.tearDown()
   }
 
@@ -52,8 +50,6 @@ final class UserProcessorTests: XCTestCase {
   }
 
   func testTheSpanProcessorReadsAManagerRegisteredAfterIt() throws {
-    let previous = UserManagerProvider.getInstance()
-    defer { UserManagerProvider.register(userManager: previous) }
     let processor = UserSpanProcessor()
 
     UserManagerProvider.register(userManager: manager)
@@ -79,8 +75,6 @@ final class UserProcessorTests: XCTestCase {
   }
 
   func testTheLogProcessorReadsAManagerRegisteredAfterIt() {
-    let previous = UserManagerProvider.getInstance()
-    defer { UserManagerProvider.register(userManager: previous) }
     let next = RecordingLogRecordProcessor()
     let processor = UserLogRecordProcessor(nextProcessor: next)
 

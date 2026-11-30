@@ -14,7 +14,12 @@ import Foundation
 /// The first manager to find nothing stored generates a random value and stores it, so telemetry
 /// from one installation correlates before the app knows who the user is. Raw identifiers passed to
 /// `setUserHashRaw(_:)` are hashed at once, and never stored, stamped or logged.
-public final class UserManager: @unchecked Sendable {
+///
+/// Use one manager per storage key, in one process: each reads storage only when it is created.
+///
+/// An `NSObject` because, on Linux with Swift 6.2, an `object:` filter never matches a notification
+/// posted by a class that is not one.
+public final class UserManager: NSObject, @unchecked Sendable {
   /// The key the hash is stored under by default.
   public static let defaultStorageKey = "otel-user-hash"
 
@@ -26,12 +31,14 @@ public final class UserManager: @unchecked Sendable {
   private let userDefaults: UserDefaults
   private let storageKey: String
   private let hashKey: Data?
+
+  /// Guards the state below. Never held while writing storage or posting a notification: both run
+  /// other code, which can call this manager, on this thread or on one this thread waits for.
   private let lock = NSLock()
-  /// Keeps memory and storage in the same order when two threads set the hash. Separate from
-  /// `lock`, and recursive, because writing `UserDefaults` calls its observers on this thread, and
-  /// they can read or set the hash.
-  private let writeLock = NSRecursiveLock()
   private var _userHash: String
+  private var _installationKey: Data?
+  private var pendingWrites: [String: Any] = [:]
+  private var isWriting = false
 
   /// Where the key of this installation is stored, when the app gives none.
   var installationKeyStorageKey: String {
@@ -42,22 +49,32 @@ public final class UserManager: @unchecked Sendable {
   ///
   /// - Parameters:
   ///   - hashKey: The secret that keys `setUserHashRaw(_:)`. Pass one to give a user the same hash
-  ///     on every device. Defaults to a random key that stays on this installation, which gives a
-  ///     user a different hash on each. An empty key counts as none.
+  ///     on every device. Defaults to a random key of this installation, which gives a user a
+  ///     different hash on each. An empty key counts as none. A new key takes effect at the next
+  ///     `setUserHashRaw(_:)`.
   ///   - userDefaults: Where the hash is stored.
   ///   - storageKey: The key it is stored under.
-  public init(hashKey: Data? = nil,
-              userDefaults: UserDefaults = .standard,
-              storageKey: String = UserManager.defaultStorageKey) {
+  public convenience init(hashKey: Data? = nil,
+                          userDefaults: UserDefaults = .standard,
+                          storageKey: String = UserManager.defaultStorageKey) {
+    self.init(unstoredWithHashKey: hashKey, userDefaults: userDefaults, storageKey: storageKey)
+    store()
+  }
+
+  /// Writes nothing until `store()`, so the provider can discard a manager it does not install.
+  init(unstoredWithHashKey hashKey: Data?,
+       userDefaults: UserDefaults,
+       storageKey: String) {
     self.hashKey = hashKey.flatMap { $0.isEmpty ? nil : $0 }
     self.userDefaults = userDefaults
     self.storageKey = storageKey
-    if let stored = userDefaults.string(forKey: storageKey), !stored.isEmpty {
+    if let stored = userDefaults.object(forKey: storageKey) as? String, !stored.isEmpty {
       _userHash = stored
     } else {
       _userHash = Self.hex(Self.randomBytes())
-      userDefaults.set(_userHash, forKey: storageKey)
+      pendingWrites[storageKey] = _userHash
     }
+    super.init()
   }
 
   /// The current hash.
@@ -91,21 +108,16 @@ public final class UserManager: @unchecked Sendable {
   ///
   /// - Warning: Nothing is hashed here. A raw identifier passed by mistake is stored and exported.
   ///
-  /// - Parameter hash: A value the app has made safe to export. An empty string, or the hash already
-  ///   set, changes nothing.
+  /// - Parameter hash: A value the app has made safe to export. An empty string changes nothing.
   public func setUserHash(_ hash: String) {
     guard !hash.isEmpty else { return }
-    let changed: Bool = writeLock.withLock {
-      let changed: Bool = lock.withLock {
-        guard _userHash != hash else { return false }
-        _userHash = hash
-        return true
-      }
-      if changed {
-        userDefaults.set(hash, forKey: storageKey)
-      }
-      return changed
+    let changed: Bool = lock.withLock {
+      pendingWrites[storageKey] = hash
+      guard _userHash != hash else { return false }
+      _userHash = hash
+      return true
     }
+    store()
     if changed {
       NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
@@ -117,13 +129,43 @@ public final class UserManager: @unchecked Sendable {
     setUserHash(Self.hex(Self.randomBytes()))
   }
 
+  /// Writes what is pending, in the order it was set. If another call is already writing, it takes
+  /// this call's value too, and this one returns at once.
+  func store() {
+    guard lock.withLock({ beginWriting() }) else { return }
+    while let writes = lock.withLock({ takeWrites() }) {
+      for (key, value) in writes {
+        userDefaults.set(value, forKey: key)
+      }
+    }
+  }
+
+  private func beginWriting() -> Bool {
+    guard !isWriting else { return false }
+    isWriting = true
+    return true
+  }
+
+  private func takeWrites() -> [String: Any]? {
+    guard !pendingWrites.isEmpty else {
+      isWriting = false
+      return nil
+    }
+    defer { pendingWrites = [:] }
+    return pendingWrites
+  }
+
   private func installationKey() -> Data {
-    writeLock.withLock {
-      if let stored = userDefaults.data(forKey: installationKeyStorageKey), !stored.isEmpty {
+    lock.withLock {
+      if let key = _installationKey { return key }
+      if let stored = userDefaults.object(forKey: installationKeyStorageKey) as? Data,
+         stored.count == Self.randomByteCount {
+        _installationKey = stored
         return stored
       }
       let key = Self.randomBytes()
-      userDefaults.set(key, forKey: installationKeyStorageKey)
+      _installationKey = key
+      pendingWrites[installationKeyStorageKey] = key
       return key
     }
   }

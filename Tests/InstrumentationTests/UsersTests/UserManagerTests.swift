@@ -1,6 +1,6 @@
 /*
  * Copyright The OpenTelemetry Authors
- * SPDX-License-Hash: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 import Foundation
@@ -8,18 +8,11 @@ import Foundation
 import XCTest
 
 final class UserManagerTests: XCTestCase {
-  private var suiteName: String!
-  private var defaults: UserDefaults!
+  private var defaults: HookedUserDefaults!
 
   override func setUpWithError() throws {
     try super.setUpWithError()
-    suiteName = "UserManagerTests.\(UUID().uuidString)"
-    defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-  }
-
-  override func tearDown() {
-    defaults.removePersistentDomain(forName: suiteName)
-    super.tearDown()
+    defaults = try makeDefaults()
   }
 
   func testGeneratesARandomHashAndStoresIt() {
@@ -90,13 +83,27 @@ final class UserManagerTests: XCTestCase {
     XCTAssertEqual(seen.values, ["user-1", "user-2"])
   }
 
-  /// `UserDefaults` can call observers on the writing thread, so one that reads or sets the
-  /// hash would deadlock if the write held a lock that it takes.
-  func testCodeRunByTheStorageWriteCanReadAndSetTheHash() throws {
-    let reentrant = try XCTUnwrap(ReentrantUserDefaults(suiteName: suiteName))
-    let manager = UserManager(userDefaults: reentrant)
+  func testAStoredValueOfAnotherTypeIsReplaced() {
+    defaults.set(42, forKey: UserManager.defaultStorageKey)
+
+    assertRandomHash(UserManager(userDefaults: defaults).userHash)
+  }
+
+  func testSettingTheCurrentHashOverwritesAnotherManagersValue() {
+    let manager = UserManager(userDefaults: defaults)
+    manager.setUserHash("user-1")
+    UserManager(userDefaults: defaults).reset()
+    manager.setUserHash("user-1")
+
+    XCTAssertEqual(UserManager(userDefaults: defaults).userHash, "user-1")
+  }
+
+  // MARK: - Code that a storage write runs
+
+  func testItCanReadAndSetTheHashOnTheSameThread() {
+    let manager = UserManager(userDefaults: defaults)
     let seen = Recorder()
-    reentrant.onNextSet = {
+    defaults.onNextSet = {
       seen.append(manager.userHash)
       manager.setUserHash("user-2")
     }
@@ -105,7 +112,32 @@ final class UserManagerTests: XCTestCase {
 
     XCTAssertEqual(seen.values, ["user-1"])
     XCTAssertEqual(manager.userHash, "user-2")
-    XCTAssertEqual(reentrant.string(forKey: UserManager.defaultStorageKey), "user-2")
+    XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), "user-2")
+  }
+
+  /// A write on one thread can wait for another, as an observer on the main queue does. A call on
+  /// that other thread must not wait for the write.
+  func testItCanWaitForAnotherThreadThatSetsTheHash() {
+    let manager = UserManager(userDefaults: defaults)
+    let otherCallReturned = DispatchSemaphore(value: 0)
+    let writeFinished = expectation(description: "the first write did not wait for ever")
+    let outcome = Recorder()
+    defaults.onNextSet = {
+      DispatchQueue.global().async {
+        manager.setUserHash("user-2")
+        otherCallReturned.signal()
+      }
+      outcome.append(otherCallReturned.wait(timeout: .now() + 5) == .success ? "returned" : "deadlocked")
+    }
+    DispatchQueue.global().async {
+      manager.setUserHash("user-1")
+      writeFinished.fulfill()
+    }
+
+    wait(for: [writeFinished], timeout: 10)
+    XCTAssertEqual(outcome.values, ["returned"])
+    XCTAssertEqual(manager.userHash, "user-2")
+    XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), "user-2")
   }
 
   func testConcurrentChangesLeaveMemoryAndStorageInAgreement() {
@@ -130,7 +162,7 @@ final class UserManagerTests: XCTestCase {
       let manager = UserManager(userDefaults: defaults)
       manager.setUserHashRaw(identifiers)
 
-      let stored = String(describing: defaults.persistentDomain(forName: suiteName) ?? [:])
+      let stored = String(describing: defaults.persistentDomain(forName: defaults.name) ?? [:]) + String(describing: UserDefaults.standard.dictionaryRepresentation())
       XCTAssertTrue(stored.contains(manager.userHash))
       for identifier in identifiers {
         XCTAssertFalse(stored.contains(identifier))
@@ -139,17 +171,17 @@ final class UserManagerTests: XCTestCase {
     }
 
     func testAnAppKeyGivesTheSameHashOnEveryInstallation() throws {
-      let other = try otherInstallation()
+      let other = try makeDefaults()
       XCTAssertEqual(hash(identifiers), hash(identifiers, hashKey: appKey, defaults: other))
     }
 
     func testWithoutAnAppKeyEachInstallationHashesDifferently() throws {
-      let other = try otherInstallation()
+      let other = try makeDefaults()
       XCTAssertNotEqual(hash(identifiers, hashKey: nil), hash(identifiers, hashKey: nil, defaults: other))
     }
 
     func testAnEmptyAppKeyCountsAsNone() throws {
-      let other = try otherInstallation()
+      let other = try makeDefaults()
       XCTAssertNotEqual(hash(identifiers, hashKey: Data()), hash(identifiers, hashKey: Data(), defaults: other))
     }
 
@@ -160,6 +192,28 @@ final class UserManagerTests: XCTestCase {
       manager.setUserHashRaw(identifiers)
 
       XCTAssertEqual(manager.userHash, first)
+    }
+
+    func testConcurrentFirstUsesShareOneInstallationKey() {
+      let identifiers = identifiers
+      for _ in 0 ..< 50 {
+        let manager = UserManager(userDefaults: defaults)
+        defaults.removeObject(forKey: manager.installationKeyStorageKey)
+        let seen = Recorder()
+        DispatchQueue.concurrentPerform(iterations: 16) { _ in
+          manager.setUserHashRaw(identifiers)
+          seen.append(manager.userHash)
+        }
+        XCTAssertEqual(Set(seen.values).count, 1)
+      }
+    }
+
+    func testAMalformedInstallationKeyIsReplaced() {
+      let key = UserManager(userDefaults: defaults).installationKeyStorageKey
+      defaults.set(Data([1]), forKey: key)
+      _ = hash(identifiers, hashKey: nil)
+
+      XCTAssertEqual((defaults.object(forKey: key) as? Data)?.count, 32)
     }
 
     func testOrderAndBoundariesChangeTheHash() {
@@ -186,13 +240,6 @@ final class UserManagerTests: XCTestCase {
       manager.setUserHashRaw(identifiers)
       return manager.userHash
     }
-
-    private func otherInstallation() throws -> UserDefaults {
-      let name = "UserManagerTests.\(UUID().uuidString)"
-      let other = try XCTUnwrap(UserDefaults(suiteName: name))
-      addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-      return other
-    }
   #endif
 
   private func assertRandomHash(_ hash: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -201,13 +248,20 @@ final class UserManagerTests: XCTestCase {
 }
 
 final class UserManagerProviderTests: XCTestCase {
+  private var previous: UserManager?
+
+  override func setUp() {
+    super.setUp()
+    previous = UserManagerProvider.holder.replace(with: nil)
+  }
+
+  override func tearDown() {
+    UserManagerProvider.holder.replace(with: previous)
+    super.tearDown()
+  }
+
   func testReturnsTheRegisteredManager() throws {
-    let previous = UserManagerProvider.getInstance()
-    defer { UserManagerProvider.register(userManager: previous) }
-    let suiteName = "UserManagerProviderTests.\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-    defer { defaults.removePersistentDomain(forName: suiteName) }
-    let manager = UserManager(userDefaults: defaults)
+    let manager = UserManager(userDefaults: try makeDefaults())
 
     UserManagerProvider.register(userManager: manager)
 
@@ -217,9 +271,52 @@ final class UserManagerProviderTests: XCTestCase {
   func testReturnsTheSameManagerEachTime() {
     XCTAssertTrue(UserManagerProvider.getInstance() === UserManagerProvider.getInstance())
   }
+
+  func testKeepsTheManagerItCreates() throws {
+    let defaults = try makeDefaults()
+    let holder = makeHolder(defaults)
+    let manager = holder.getInstance()
+
+    XCTAssertTrue(holder.getInstance() === manager)
+    XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), manager.userHash)
+  }
+
+  func testConcurrentFirstUsesShareAndStoreOneManager() throws {
+    let defaults = try makeDefaults()
+    let holder = makeHolder(defaults)
+    let seen = Recorder()
+    DispatchQueue.concurrentPerform(iterations: 64) { _ in seen.append(holder.getInstance().userHash) }
+
+    XCTAssertEqual(Set(seen.values), [holder.getInstance().userHash])
+    XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), holder.getInstance().userHash)
+  }
+
+  /// A processor asks for the manager at each span, so a storage observer that starts one does too.
+  func testCodeRunByTheFirstStorageWriteCanAskForTheManager() throws {
+    let defaults = try makeDefaults()
+    let holder = makeHolder(defaults)
+    let seen = Recorder()
+    defaults.onNextSet = { seen.append(holder.getInstance().userHash) }
+    let returned = expectation(description: "getInstance did not deadlock")
+    DispatchQueue.global().async {
+      seen.append(holder.getInstance().userHash)
+      returned.fulfill()
+    }
+
+    wait(for: [returned], timeout: 5)
+    XCTAssertEqual(seen.values.count, 2)
+    XCTAssertEqual(Set(seen.values).count, 1)
+  }
+
+  private func makeHolder(_ defaults: HookedUserDefaults) -> UserManagerHolder {
+    nonisolated(unsafe) let defaults = defaults
+    return UserManagerHolder {
+      UserManager(unstoredWithHashKey: nil, userDefaults: defaults, storageKey: UserManager.defaultStorageKey)
+    }
+  }
 }
 
-private final class Recorder: @unchecked Sendable {
+final class Recorder: @unchecked Sendable {
   private let lock = NSLock()
   private var _values: [String] = []
 
@@ -230,14 +327,37 @@ private final class Recorder: @unchecked Sendable {
   }
 }
 
+extension XCTestCase {
+  func makeDefaults() throws -> HookedUserDefaults {
+    let name = "UsersTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(HookedUserDefaults(name: name))
+    addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+    return defaults
+  }
+}
+
 /// Runs a block after a write, on the writing thread, as a `UserDefaults` observer can.
-private final class ReentrantUserDefaults: UserDefaults, @unchecked Sendable {
-  var onNextSet: (() -> Void)?
+final class HookedUserDefaults: UserDefaults {
+  let name: String
+  private let lock = NSLock()
+  private var _onNextSet: (() -> Void)?
+
+  var onNextSet: (() -> Void)? {
+    get { lock.withLock { _onNextSet } }
+    set { lock.withLock { _onNextSet = newValue } }
+  }
+
+  init?(name: String) {
+    self.name = name
+    super.init(suiteName: name)
+  }
 
   override func set(_ value: Any?, forKey defaultName: String) {
     super.set(value, forKey: defaultName)
-    let block = onNextSet
-    onNextSet = nil
+    let block: (() -> Void)? = lock.withLock {
+      defer { _onNextSet = nil }
+      return _onNextSet
+    }
     block?()
   }
 }
