@@ -1,0 +1,37 @@
+groups:
+  - id: registry.swift.vitals
+    type: attribute_group
+    brief: >
+      The readings `Vitals` adds to spans and log records.
+    stability: development
+    attributes:
+      - id: process.cpu.utilization
+        type: double
+        stability: development
+        brief: >
+          The share of the available CPU time the process used, from 0 to 1.
+        examples: [0.12, 0.5]
+        note: >
+          The same quantity as the upstream `process.cpu.utilization` metric, as an attribute: the
+          difference in process CPU time since the last measurement, divided by the elapsed time and
+          the number of CPUs available to the process. User and system time are added together, so
+          there is no `cpu.mode`.
+      - id: process.memory.usage
+        type: int
+        stability: development
+        brief: >
+          The physical memory the process uses, in bytes.
+        examples: [52428800]
+        note: >
+          The same quantity as the upstream `process.memory.usage` metric, as an attribute. On Apple
+          platforms it is the task's physical footprint, which counts dirty and compressed memory and
+          leaves out clean memory the system can discard, rather than its resident size.
+      - id: hw.battery.charge
+        type: double
+        stability: development
+        brief: >
+          The remaining fraction of the device's battery charge, from 0 to 1.
+        examples: [0.85]
+        note: >
+          The same quantity as the upstream `hw.battery.charge` metric, as an attribute, without the
+          `hw.id` that tells several batteries apart.
