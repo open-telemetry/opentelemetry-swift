@@ -759,7 +759,7 @@ struct HangPickerView: View {
     guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
           let window = windowScene.windows.first else { return }
 
-    let toast = createToast(text: "Hang Starting in 3...", in: window)
+    let toast = Toast.make(text: "Hang Starting in 3...", in: window)
 
     var countdown = 3
     Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { timer in
@@ -797,28 +797,6 @@ struct HangPickerView: View {
         }
       }
     }
-  }
-
-  private func createToast(text: String, in window: UIWindow) -> UILabel {
-    let toast = UILabel()
-    toast.text = text
-    toast.font = .systemFont(ofSize: 16, weight: .medium)
-    toast.textColor = .white
-    toast.backgroundColor = .systemRed.withAlphaComponent(0.9)
-    toast.textAlignment = .center
-    toast.layer.cornerRadius = 8
-    toast.clipsToBounds = true
-    toast.translatesAutoresizingMaskIntoConstraints = false
-
-    window.addSubview(toast)
-    NSLayoutConstraint.activate([
-      toast.centerXAnchor.constraint(equalTo: window.centerXAnchor),
-      toast.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 20),
-      toast.widthAnchor.constraint(equalToConstant: 200),
-      toast.heightAnchor.constraint(equalToConstant: 40)
-    ])
-
-    return toast
   }
 
   private func performSyncNetworkCall(duration: TimeInterval) {
@@ -921,7 +899,7 @@ struct CrashPickerView: View {
           let window = windowScene.windows.first else { return }
 
     var countdown = Int(delay)
-    let toast = createToast(text: "Crash Starting in \(countdown)...", in: window)
+    let toast = Toast.make(text: "Crash Starting in \(countdown)...", in: window)
 
     let timer = Timer(timeInterval: 1.0, repeats: true) { timer in
       countdown -= 1
@@ -941,28 +919,6 @@ struct CrashPickerView: View {
     // Common modes include the tracking mode the main run loop is in while a scroll view is being
     // dragged, so the countdown keeps going while the user scrolls.
     RunLoop.main.add(timer, forMode: .common)
-  }
-
-  private func createToast(text: String, in window: UIWindow) -> UILabel {
-    let toast = UILabel()
-    toast.text = text
-    toast.font = .systemFont(ofSize: 16, weight: .medium)
-    toast.textColor = .white
-    toast.backgroundColor = .systemRed.withAlphaComponent(0.9)
-    toast.textAlignment = .center
-    toast.layer.cornerRadius = 8
-    toast.clipsToBounds = true
-    toast.translatesAutoresizingMaskIntoConstraints = false
-
-    window.addSubview(toast)
-    NSLayoutConstraint.activate([
-      toast.centerXAnchor.constraint(equalTo: window.centerXAnchor),
-      toast.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 20),
-      toast.widthAnchor.constraint(equalToConstant: 200),
-      toast.heightAnchor.constraint(equalToConstant: 40)
-    ])
-
-    return toast
   }
 }
 

@@ -25,15 +25,22 @@ class LoadTest: ObservableObject {
   let type: String
   let unit: String
 
+  /// Set while the test's own sheet shows, which the toast would cover and repeat.
+  var isSheetOpen = false {
+    didSet { updateToast() }
+  }
+
+  private let toast: TimelineToast
   private var timer: Timer?
   private var startUptime: TimeInterval = 0
 
-  init(name: String, type: String, unit: String, minimum: Double, maximum: Double) {
+  init(name: String, type: String, unit: String, minimum: Double, maximum: Double, toast: TimelineToast) {
     self.name = name
     self.type = type
     self.unit = unit
     self.minimum = minimum
     self.maximum = maximum
+    self.toast = toast
     for notification in stopNotifications {
       NotificationCenter.default.addObserver(forName: notification, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.stopIfUnsafe(notification) }
@@ -53,6 +60,16 @@ class LoadTest: ObservableObject {
   func apply(target: Double) {}
   func release() {}
   var logAttributes: [String: AttributeValue] { [:] }
+  /// The live value the toast shows.
+  var liveValue: String { "" }
+
+  private func updateToast() {
+    if isRunning, !isSheetOpen {
+      toast.show(text: "\(name) \(liveValue) · \(Int(elapsed))/\(duration)s", progress: progress)
+    } else {
+      toast.hide()
+    }
+  }
 
   func start() {
     guard !isRunning else { return }
@@ -78,7 +95,9 @@ class LoadTest: ObservableObject {
     release()
     isRunning = false
     target = 0
-    lastOutcome = "\(outcome) after \(Int(elapsed))s"
+    let outcome = "\(outcome) after \(Int(elapsed))s"
+    lastOutcome = outcome
+    if !isSheetOpen { toast.finish(text: "\(name) test: \(outcome)") }
   }
 
   private func tick() {
@@ -96,6 +115,7 @@ class LoadTest: ObservableObject {
       stop(outcome: "Finished")
     } else {
       apply(target: target)
+      updateToast()
     }
   }
 
@@ -131,7 +151,8 @@ final class CPULoadTest: LoadTest {
   private var load: Load?
 
   private init() {
-    super.init(name: "CPU", type: "cpu_load", unit: "%", minimum: 10, maximum: 50)
+    super.init(name: "CPU", type: "cpu_load", unit: "%", minimum: 10, maximum: 50,
+               toast: TimelineToast(color: .systemOrange, row: 0))
   }
 
   override var stopNotifications: [Notification.Name] { [ProcessInfo.thermalStateDidChangeNotification] }
@@ -144,6 +165,10 @@ final class CPULoadTest: LoadTest {
 
   override var logAttributes: [String: AttributeValue] {
     ["test.cpu_intensity": .double(target.rounded() / 100)]
+  }
+
+  override var liveValue: String {
+    VitalsManagerProvider.getInstance().cpuUtilization.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
   }
 
   override func apply(target: Double) {
@@ -196,7 +221,8 @@ final class MemoryLoadTest: LoadTest {
   private let blocks = Blocks()
 
   private init() {
-    super.init(name: "Memory", type: "memory_load", unit: "MB", minimum: 0, maximum: 50)
+    super.init(name: "Memory", type: "memory_load", unit: "MB", minimum: 0, maximum: 50,
+               toast: TimelineToast(color: .systemBlue, row: 1))
   }
 
   override var stopNotifications: [Notification.Name] {
@@ -210,6 +236,10 @@ final class MemoryLoadTest: LoadTest {
 
   override var logAttributes: [String: AttributeValue] {
     ["test.memory_allocated_mb": .double(Double(allocatedMegabytes))]
+  }
+
+  override var liveValue: String {
+    VitalsManagerProvider.getInstance().memoryUsage.map { "\($0 / Self.megabyte) MB" } ?? "—"
   }
 
   override func apply(target: Double) {
@@ -338,7 +368,7 @@ struct LoadTestView: View {
           .foregroundColor(test.isRunning ? .red : color)
           .frame(maxWidth: .infinity)
         } footer: {
-          Text("The test goes on after you close this.")
+          Text("The test goes on after you close this, with its progress in a toast.")
         }
       }
       .navigationTitle(title)
@@ -349,6 +379,8 @@ struct LoadTestView: View {
         }
       }
     }
+    .onAppear { test.isSheetOpen = true }
+    .onDisappear { test.isSheetOpen = false }
   }
 
   private func slider(_ label: String, value: Binding<Double>) -> some View {

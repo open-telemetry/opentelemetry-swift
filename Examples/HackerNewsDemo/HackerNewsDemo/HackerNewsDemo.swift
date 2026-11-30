@@ -2377,27 +2377,8 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
   }
 
   private func createToast(text: String) -> UILabel {
-    let toast = UILabel()
-    toast.text = text
-    toast.font = .systemFont(ofSize: 16, weight: .medium)
-    toast.textColor = .white
-    toast.backgroundColor = .systemRed.withAlphaComponent(0.9)
-    toast.textAlignment = .center
-    toast.layer.cornerRadius = 8
-    toast.clipsToBounds = true
-    toast.translatesAutoresizingMaskIntoConstraints = false
-
-    guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-          let window = windowScene.windows.first else { return toast }
-    window.addSubview(toast)
-    NSLayoutConstraint.activate([
-      toast.centerXAnchor.constraint(equalTo: window.centerXAnchor),
-      toast.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 20),
-      toast.widthAnchor.constraint(equalToConstant: 200),
-      toast.heightAnchor.constraint(equalToConstant: 40)
-    ])
-
-    return toast
+    guard let window = Toast.window else { return UILabel() }
+    return Toast.make(text: text, in: window)
   }
 }
 
