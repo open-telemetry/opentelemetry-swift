@@ -170,6 +170,7 @@ Add the products you need to your target and follow their setup instructions; ad
 | [`ResourceExtension`](Sources/Instrumentation/SDKResourceExtension/README.md) | Application, device, OS and SDK resource attributes | Apple platforms |
 | [`SignPostIntegration`](Sources/Instrumentation/SignPostIntegration/README.md) | Connect spans to Apple signposts | Apple platforms; APIs differ by platform |
 | [`Sessions`](Sources/Instrumentation/Sessions/README.md) | Session lifecycle events and attribution for spans and logs | Apple platforms and Linux |
+| [`Users`](Sources/Instrumentation/Users/README.md) | A persistent `user.hash` on spans and logs | Apple platforms and Linux; experimental, unreleased on `main` |
 | [`MetricKitInstrumentation`](Sources/Instrumentation/MetricKit/README.md) | MetricKit performance and diagnostic payloads | Where MetricKit is available; excludes macOS and tvOS |
 | [`Crash`](Sources/Instrumentation/Crash/README.md) | KSCrash crash reporting | Apple platforms; unreleased on `main`, not in 2.6.0 |
 | [`MincoreLaunchInstrumentation`](Sources/Instrumentation/AppLaunch/README.md) | App launch and resume spans, with `cold` and `warm` measured from code-page residency | Apple platforms except watchOS; experimental, unreleased on `main` |
