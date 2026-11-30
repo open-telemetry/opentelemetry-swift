@@ -2,7 +2,7 @@
   <rect x="0" y="0" width="940" height="300" fill="#ffffff"/>
   <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" fill="#1b2733">
     <text x="20" y="26" font-size="15" font-weight="600">Telemetry takes the readings; nothing runs in between</text>
-    <text x="20" y="44" font-size="11" fill="#55606b">Spans on the main thread, 4 available CPUs. Widths are not to scale.</text>
+    <text x="20" y="44" font-size="11" fill="#55606b">Spans on the main thread, 4 available CPUs, default expirations. Widths are not to scale.</text>
     <g font-size="10.5" text-anchor="middle" fill="#33414e">
       <text x="150" y="72">0 s</text><text x="250" y="72">0.5 s</text><text x="420" y="72">2 s</text>
       <text x="520" y="72">2.5 s</text><text x="730" y="72">100 s</text><text x="860" y="72">101 s</text>
@@ -38,10 +38,10 @@
       <text x="770" y="174">reads</text><text x="890" y="174">reads</text>
     </g>
     <g font-size="10.5" font-family="SF Mono, Menlo, Consolas, monospace">
-      <text x="250" y="222">cpu —</text><text x="420" y="222">cpu 0.25</text><text x="520" y="222">cpu 0.25</text><text x="730" y="222">cpu —</text><text x="860" y="222">cpu 0.75</text>
+      <text x="250" y="222">cpu —</text><text x="420" y="222">cpu 2/8 s, 25%</text><text x="520" y="222">cpu 2/8 s, 25%</text><text x="730" y="222">cpu —</text><text x="860" y="222">cpu 3/4 s, 75%</text>
       <text x="250" y="238">memory</text><text x="420" y="238">memory</text><text x="520" y="238">memory</text><text x="730" y="238">memory</text><text x="860" y="238">memory</text>
       <text x="250" y="254">battery</text><text x="420" y="254">battery</text><text x="520" y="254">battery</text><text x="730" y="254">battery</text><text x="860" y="254">battery</text>
     </g>
-    <text x="20" y="284" font-size="11" fill="#55606b">A dash is an attribute left off. Off the main thread, the battery reading is the last one taken, unless it is over a minute old.</text>
+    <text x="20" y="284" font-size="11" fill="#55606b">A dash is an attribute left off. CPU is time used over time available. Off the main thread, battery is the last reading, unless over a minute old.</text>
   </g>
 </svg>

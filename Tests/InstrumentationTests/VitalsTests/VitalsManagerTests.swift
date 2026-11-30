@@ -91,6 +91,104 @@ final class VitalsManagerTests: XCTestCase {
     XCTAssertNil(manager.cpuUtilization)
   }
 
+  func testACPUReadingCarriesItsNumeratorAndDenominator() {
+    let process = FakeProcessReader(processors: 4)
+    let manager = VitalsManager(process)
+    process.advance(2 * second, cpuTime: 3 * second)
+
+    XCTAssertEqual(manager.cpu, CPUReading(usedTime: 3, availableTime: 8))
+    XCTAssertEqual(manager.cpu?.utilization, 0.375)
+    XCTAssertEqual(manager.cpu?.percentage, 37.5)
+  }
+
+  // MARK: - Expiration
+
+  func testEachReadingExpiresOnItsOwn() {
+    let process = FakeProcessReader(processors: 1)
+    let manager = VitalsManager(process, configuration: VitalsConfig(cpuExpiration: 2, memoryExpiration: 5))
+    process.advance(second, cpuTime: second)
+    XCTAssertEqual(manager.cpuUtilization, 1)
+    XCTAssertEqual(process.memoryReads, 1)
+
+    process.memory = 2
+    process.advance(2 * second - 1)
+    XCTAssertEqual(manager.cpuUtilization, 1)
+    process.advance(1)
+    XCTAssertEqual(manager.cpuUtilization, 0)
+    XCTAssertEqual(manager.memoryUsage, 1)
+
+    process.advance(3 * second - 1)
+    XCTAssertEqual(manager.memoryUsage, 1)
+    process.advance(1)
+    XCTAssertEqual(manager.memoryUsage, 2)
+    XCTAssertEqual(process.memoryReads, 2)
+  }
+
+  @MainActor
+  func testABatteryReadingIsReusedUntilItExpires() {
+    let process = FakeProcessReader()
+    let battery = FakeBattery(level: 0.5)
+    let manager = VitalsManager(process, battery: battery, configuration: VitalsConfig(batteryExpiration: 300))
+    XCTAssertEqual(manager.batteryCharge, 0.5)
+
+    battery.level = 0.25
+    process.advance(300 * second - 1)
+    XCTAssertEqual(manager.batteryCharge, 0.5)
+    XCTAssertEqual(battery.levelReads, 1)
+    process.advance(1)
+    XCTAssertEqual(manager.batteryCharge, 0.25)
+  }
+
+  func testALongCPUExpirationDelaysNeitherTheFirstReadingNorLaterOnes() {
+    let process = FakeProcessReader(processors: 1)
+    let manager = VitalsManager(process, configuration: VitalsConfig(cpuExpiration: 120))
+    process.advance(second, cpuTime: second)
+    XCTAssertEqual(manager.cpuUtilization, 1)
+
+    process.advance(120 * second, cpuTime: 60 * second)
+    XCTAssertEqual(manager.cpuUtilization, 0.5)
+
+    process.advance(240 * second + 1)
+    XCTAssertNil(manager.cpuUtilization)
+    process.advance(second, cpuTime: second)
+    XCTAssertEqual(manager.cpuUtilization, 1)
+  }
+
+  func testAnExpirationOfZeroReadsEveryTimeButKeepsAMeasurableCPUWindow() {
+    let process = FakeProcessReader(processors: 1)
+    let manager = VitalsManager(process, configuration: VitalsConfig(cpuExpiration: 0, memoryExpiration: 0))
+    process.advance(second / 10 - 1, cpuTime: second / 10 - 1)
+    XCTAssertNil(manager.cpuUtilization)
+    process.advance(1, cpuTime: 1)
+    XCTAssertEqual(manager.cpuUtilization, 1)
+    XCTAssertEqual(process.memoryReads, 2)
+    _ = manager.memoryUsage
+    XCTAssertEqual(process.memoryReads, 3)
+  }
+
+  func testOddExpirationsAreAccepted() {
+    for expiration in [-1, .nan, -.infinity] as [TimeInterval] {
+      let process = FakeProcessReader()
+      let manager = VitalsManager(process, configuration: VitalsConfig(memoryExpiration: expiration))
+      _ = manager.memoryUsage
+      _ = manager.memoryUsage
+      XCTAssertEqual(process.memoryReads, 2, "\(expiration)")
+    }
+    for expiration in [.infinity, .greatestFiniteMagnitude] as [TimeInterval] {
+      let process = FakeProcessReader(processors: 1)
+      let manager = VitalsManager(process, battery: FakeBattery(),
+                                  configuration: VitalsConfig(cpuExpiration: expiration, memoryExpiration: expiration,
+                                                              batteryExpiration: expiration))
+      process.advance(second, cpuTime: second)
+      _ = manager.readings()
+      process.memory = 2
+      process.advance(1_000_000 * second)
+
+      XCTAssertEqual(manager.readings(),
+                     VitalsManager.Readings(cpu: CPUReading(usedTime: 1, availableTime: 1), memoryUsage: 1, batteryCharge: 0.5))
+    }
+  }
+
   // MARK: - Memory
 
   func testMemoryUsageIsTheFootprintInBytes() {

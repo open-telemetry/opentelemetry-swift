@@ -29,6 +29,18 @@ final class VitalsTests: XCTestCase {
     XCTAssertTrue(readings.contains { $0 > 0 }, "\(readings)")
   }
 
+  func testEveryCPUReadingAgreesWithItsNumeratorAndDenominator() throws {
+    for (name, attributes) in try telemetry() {
+      guard let utilization = attributes.double(cpuKey) else { continue }
+      let percentage = try XCTUnwrap(attributes.double(FederatedSemanticConventions.Process.cpuPercentage.rawValue), name)
+      let used = try XCTUnwrap(attributes.double(FederatedSemanticConventions.Process.cpuUsedTime.rawValue), name)
+      let available = try XCTUnwrap(attributes.double(FederatedSemanticConventions.Process.cpuAvailableTime.rawValue), name)
+
+      XCTAssertEqual(used / available, utilization, accuracy: 1e-9, name)
+      XCTAssertEqual(percentage, utilization * 100, accuracy: 1e-9, name)
+    }
+  }
+
   func testTheSimulatorReportsNoBattery() throws {
     for (name, attributes) in try telemetry() {
       XCTAssertNil(attributes[batteryKey], name)

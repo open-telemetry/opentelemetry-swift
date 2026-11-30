@@ -22,9 +22,8 @@ public final class VitalsSpanProcessor: SpanProcessor {
   }
 
   public func onStart(parentContext: SpanContext?, span: ReadableSpan) {
-    let existing = span.getAttributes()
-    let vitals = (injectedManager ?? VitalsManagerProvider.getInstance()).attributes()
-    for (key, value) in vitals where existing[key] == nil {
+    let manager = injectedManager ?? VitalsManagerProvider.getInstance()
+    for (key, value) in manager.attributes(addingTo: span.getAttributes()) {
       span.setAttribute(key: key, value: value)
     }
   }

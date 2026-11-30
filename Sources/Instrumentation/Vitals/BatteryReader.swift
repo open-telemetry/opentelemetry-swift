@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#if os(iOS) || os(watchOS)
+  import DeviceKit
+#endif
 #if os(iOS) || os(visionOS)
   import UIKit
 #elseif os(watchOS)
@@ -16,12 +19,28 @@ protocol BatteryDevice: AnyObject {
 
   /// From 0 to 1, or negative if unknown.
   var batteryLevel: Float { get }
+
+  /// From 0 to 1, or nil if unknown.
+  func knownCharge() -> Double?
 }
 
-#if os(iOS) || os(visionOS)
+extension BatteryDevice {
+  func knownCharge() -> Double? {
+    let level = Double(batteryLevel)
+    return level >= 0 ? level : nil
+  }
+}
+
+#if os(iOS)
+  extension UIDevice: BatteryDevice {
+    func knownCharge() -> Double? { Device.knownBatteryCharge }
+  }
+#elseif os(visionOS)
   extension UIDevice: BatteryDevice {}
 #elseif os(watchOS)
-  extension WKInterfaceDevice: BatteryDevice {}
+  extension WKInterfaceDevice: BatteryDevice {
+    func knownCharge() -> Double? { Device.knownBatteryCharge }
+  }
 #endif
 
 /// Reads the battery charge. Battery monitoring belongs to the whole app, so this turns it on at
@@ -47,9 +66,7 @@ final class BatteryReader {
         device.isBatteryMonitoringEnabled = true
       }
     }
-    let level = Double(device.batteryLevel)
-    guard level >= 0 else { return nil }
-    return (level * Self.precision).rounded() / Self.precision
+    return device.knownCharge().map { ($0 * Self.precision).rounded() / Self.precision }
   }
 
   /// The device's battery, or nil where the platform has no API for one.

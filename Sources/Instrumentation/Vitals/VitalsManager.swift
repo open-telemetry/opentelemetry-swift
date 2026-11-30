@@ -10,13 +10,22 @@ import OpenTelemetryApi
 /// Reads the process's CPU and memory use and the device's battery charge, which
 /// `VitalsSpanProcessor` and `VitalsLogRecordProcessor` stamp on telemetry.
 ///
-/// Readings are taken on demand, at most once a second. Between telemetry, nothing runs.
+/// Readings are taken on demand, and each is reused until it expires. Between telemetry, nothing
+/// runs.
 public final class VitalsManager: @unchecked Sendable {
-  static let refreshInterval: UInt64 = 1_000_000_000
+  private static let nanosecondsPerSecond: Double = 1_000_000_000
 
-  /// The longest CPU window reported, and the oldest battery reading. Past it a value says more
-  /// about the time nothing was read, such as while the app was suspended, than about now.
-  static let maximumAge: UInt64 = 60_000_000_000
+  /// The first CPU window's length, unless readings expire sooner, so a long expiration doesn't
+  /// leave the first reading missing for as long.
+  private static let firstCPUWindow: UInt64 = 1_000_000_000
+
+  /// The shortest CPU window. A shorter one is mostly clock granularity.
+  private static let minimumCPUWindow: UInt64 = 100_000_000
+
+  /// The longest CPU window reported, and the oldest battery reading, unless readings expire after
+  /// half as long. Past it a value says more about the time nothing was read, such as while the app
+  /// was suspended, than about now.
+  private static let maximumAge: UInt64 = 60_000_000_000
 
   private let configuration: VitalsConfig
   private let processReader: ProcessReader
@@ -26,11 +35,17 @@ public final class VitalsManager: @unchecked Sendable {
     enablesMonitoring: configuration.enablesBatteryMonitoring
   )
 
+  private let cpuExpiration: UInt64
+  private let memoryExpiration: UInt64
+  private let batteryExpiration: UInt64
+
   private let lock = NSLock()
-  private var lastRefresh: UInt64?
+  private var cpuAttempt: UInt64?
   private var cpuWindowStart: CPUSample?
-  private var cpu: Double?
+  private var cpuReading: CPUReading?
+  private var memoryAttempt: UInt64?
   private var memory: Int?
+  private var batteryAttempt: UInt64?
   private var battery: (charge: Double, time: UInt64)?
 
   private struct CPUSample {
@@ -39,7 +54,7 @@ public final class VitalsManager: @unchecked Sendable {
   }
 
   struct Readings: Equatable {
-    var cpuUtilization: Double?
+    var cpu: CPUReading?
     var memoryUsage: Int?
     var batteryCharge: Double?
   }
@@ -56,15 +71,25 @@ public final class VitalsManager: @unchecked Sendable {
     self.configuration = configuration
     self.processReader = processReader
     self.makeBatteryDevice = makeBatteryDevice
+    cpuExpiration = max(Self.nanoseconds(configuration.cpuExpiration), Self.minimumCPUWindow)
+    memoryExpiration = Self.nanoseconds(configuration.memoryExpiration)
+    batteryExpiration = Self.nanoseconds(configuration.batteryExpiration)
     if configuration.cpu {
-      cpuWindowStart = sampleCPU(at: processReader.now())
+      let now = processReader.now()
+      cpuAttempt = now
+      cpuWindowStart = sampleCPU(at: now)
     }
   }
 
-  /// The share of the available CPU time the process used since the last measurement, from 0 to 1.
-  /// Nil until a second has passed, and after a minute without a reading.
+  /// The process's CPU use since the last measurement. Nil until the first window has passed, and
+  /// after a window too long to say much about now.
+  public var cpu: CPUReading? {
+    readings().cpu
+  }
+
+  /// The share of the available CPU time the process used, from 0 to 1.
   public var cpuUtilization: Double? {
-    readings().cpuUtilization
+    cpu?.utilization
   }
 
   /// The process's physical footprint, in bytes.
@@ -78,61 +103,72 @@ public final class VitalsManager: @unchecked Sendable {
     readings().batteryCharge
   }
 
-  /// The current readings as attributes, without those that are unavailable.
-  func attributes() -> [String: AttributeValue] {
+  /// The current readings as attributes to add to `existing`, without those that are unavailable.
+  ///
+  /// The CPU attributes are parts of one measurement, so if one is there already, none is added.
+  func attributes(addingTo existing: [String: AttributeValue] = [:]) -> [String: AttributeValue] {
     let readings = readings()
     var attributes: [String: AttributeValue] = [:]
-    attributes[FederatedSemanticConventions.Process.cpuUtilization.rawValue] = readings.cpuUtilization.map { .double($0) }
+    if let cpu = readings.cpu {
+      let group: [String: AttributeValue] = [
+        FederatedSemanticConventions.Process.cpuUtilization.rawValue: .double(cpu.utilization),
+        FederatedSemanticConventions.Process.cpuPercentage.rawValue: .double(cpu.percentage),
+        FederatedSemanticConventions.Process.cpuUsedTime.rawValue: .double(cpu.usedTime),
+        FederatedSemanticConventions.Process.cpuAvailableTime.rawValue: .double(cpu.availableTime)
+      ]
+      if group.keys.allSatisfy({ existing[$0] == nil }) {
+        attributes = group
+      }
+    }
     attributes[FederatedSemanticConventions.Process.memoryUsage.rawValue] = readings.memoryUsage.map { .int($0) }
     attributes[FederatedSemanticConventions.Hw.batteryCharge.rawValue] = readings.batteryCharge.map { .double($0) }
-    return attributes
+    return attributes.filter { existing[$0.key] == nil }
   }
 
   func readings() -> Readings {
-    let isDue = lock.withLock { refreshProcessReadingsIfDue() }
+    let isBatteryDue: Bool = lock.withLock {
+      let now = processReader.now()
+      refreshCPUIfDue(at: now)
+      refreshMemoryIfDue(at: now)
+      return claimBatteryRefreshIfDue(at: now)
+    }
     // Outside the lock: turning battery monitoring on can post notifications, and an observer of
     // one can start a span, which reads the vitals again on this thread.
-    if isDue, configuration.battery {
+    if isBatteryDue {
       refreshBattery()
     }
     return lock.withLock {
-      Readings(cpuUtilization: cpu, memoryUsage: memory, batteryCharge: freshBatteryCharge())
+      Readings(cpu: cpuReading, memoryUsage: memory, batteryCharge: freshBatteryCharge())
     }
+  }
+
+  private func refreshMemoryIfDue(at now: UInt64) {
+    guard configuration.memory, Self.isDue(memoryAttempt, after: memoryExpiration, at: now) else { return }
+    memoryAttempt = now
+    memory = processReader.memoryFootprint().map { Int(clamping: $0) }
   }
 
   /// Claims the refresh, so of several threads only one carries it out.
-  private func refreshProcessReadingsIfDue() -> Bool {
-    let now = processReader.now()
-    if let lastRefresh, now < lastRefresh + Self.refreshInterval { return false }
-    lastRefresh = now
-    if configuration.cpu {
-      refreshCPU(at: now)
-    }
-    if configuration.memory {
-      memory = processReader.memoryFootprint().map { Int(clamping: $0) }
-    }
+  private func claimBatteryRefreshIfDue(at now: UInt64) -> Bool {
+    guard configuration.battery, Self.isDue(batteryAttempt, after: batteryExpiration, at: now) else { return false }
+    batteryAttempt = now
     return true
   }
 
-  private func refreshCPU(at now: UInt64) {
-    guard let end = sampleCPU(at: now) else {
-      cpuWindowStart = nil
-      cpu = nil
-      return
-    }
-    guard let start = cpuWindowStart else {
-      cpuWindowStart = end
-      return
-    }
+  private func refreshCPUIfDue(at now: UInt64) {
+    let window = cpuReading == nil ? min(cpuExpiration, Self.firstCPUWindow) : cpuExpiration
+    guard configuration.cpu, Self.isDue(cpuAttempt, after: window, at: now) else { return }
+    cpuAttempt = now
+    let start = cpuWindowStart
+    cpuWindowStart = sampleCPU(at: now)
+    cpuReading = nil
+    guard let start, let end = cpuWindowStart, end.cpuTime >= start.cpuTime else { return }
     let elapsed = end.time - start.time
-    guard elapsed >= Self.refreshInterval else { return }
-    cpuWindowStart = end
-    guard elapsed <= Self.maximumAge, end.cpuTime >= start.cpuTime else {
-      cpu = nil
-      return
-    }
-    let available = Double(elapsed) * Double(max(processReader.processorCount(), 1))
-    cpu = Double(end.cpuTime - start.cpuTime) / available
+    guard elapsed > 0, elapsed <= Self.maximumAge(expiration: cpuExpiration) else { return }
+    cpuReading = CPUReading(
+      usedTime: Double(end.cpuTime - start.cpuTime) / Self.nanosecondsPerSecond,
+      availableTime: Double(elapsed) / Self.nanosecondsPerSecond * Double(max(processReader.processorCount(), 1))
+    )
   }
 
   private func sampleCPU(at time: UInt64) -> CPUSample? {
@@ -158,7 +194,23 @@ public final class VitalsManager: @unchecked Sendable {
   }
 
   private func freshBatteryCharge() -> Double? {
-    guard let battery, processReader.now() - battery.time <= Self.maximumAge else { return nil }
+    guard let battery,
+          processReader.now() - battery.time <= Self.maximumAge(expiration: batteryExpiration) else { return nil }
     return battery.charge
+  }
+
+  private static func isDue(_ last: UInt64?, after interval: UInt64, at now: UInt64) -> Bool {
+    guard let last else { return true }
+    return now - last >= interval
+  }
+
+  private static func maximumAge(expiration: UInt64) -> UInt64 {
+    let (doubled, overflow) = expiration.multipliedReportingOverflow(by: 2)
+    return max(maximumAge, overflow ? .max : doubled)
+  }
+
+  private static func nanoseconds(_ seconds: TimeInterval) -> UInt64 {
+    guard seconds > 0 else { return 0 }
+    return UInt64(exactly: (seconds * nanosecondsPerSecond).rounded()) ?? .max
   }
 }

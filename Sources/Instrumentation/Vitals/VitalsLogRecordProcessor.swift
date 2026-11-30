@@ -23,8 +23,8 @@ public final class VitalsLogRecordProcessor: LogRecordProcessor {
 
   public func onEmit(logRecord: ReadableLogRecord) {
     var enhancedRecord = logRecord
-    let vitals = (injectedManager ?? VitalsManagerProvider.getInstance()).attributes()
-    for (key, value) in vitals where logRecord.attributes[key] == nil {
+    let manager = injectedManager ?? VitalsManagerProvider.getInstance()
+    for (key, value) in manager.attributes(addingTo: logRecord.attributes) {
       enhancedRecord.setAttribute(key: key, value: value)
     }
     nextProcessor.onEmit(logRecord: enhancedRecord)

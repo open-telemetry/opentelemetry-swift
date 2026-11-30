@@ -16,6 +16,33 @@ groups:
           difference in process CPU time since the last measurement, divided by the elapsed time and
           the number of CPUs available to the process. User and system time are added together, so
           there is no `cpu.mode`.
+      - id: process.cpu.percentage
+        type: double
+        stability: development
+        brief: >
+          The share of the available CPU time the process used, as a percentage from 0 to 100.
+        examples: [12.0, 50.0]
+        note: >
+          `process.cpu.utilization` times 100. It is of all the CPUs available to the process, so it
+          doesn't exceed 100 when several threads run. Upstream doesn't define it.
+      - id: process.cpu.used_time
+        type: double
+        stability: development
+        brief: >
+          The CPU time the process used, in seconds, behind `process.cpu.utilization`.
+        examples: [0.48]
+        note: >
+          The numerator: user and system time of all the process's threads since the last
+          measurement. Unlike the upstream `process.cpu.time` metric, it isn't cumulative.
+      - id: process.cpu.available_time
+        type: double
+        stability: development
+        brief: >
+          The CPU time available to the process, in seconds, behind `process.cpu.utilization`.
+        examples: [4.0]
+        note: >
+          The denominator: the time elapsed since the last measurement, times the number of CPUs
+          available to the process.
       - id: process.memory.usage
         type: int
         stability: development

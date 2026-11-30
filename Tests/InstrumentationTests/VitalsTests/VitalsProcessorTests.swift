@@ -17,6 +17,9 @@ final class VitalsProcessorTests: XCTestCase {
 
   private let expected: [String: AttributeValue] = [
     "process.cpu.utilization": .double(0.25),
+    "process.cpu.percentage": .double(25),
+    "process.cpu.used_time": .double(1),
+    "process.cpu.available_time": .double(4),
     "process.memory.usage": .int(2_048),
     "hw.battery.charge": .double(0.5)
   ]
@@ -70,6 +73,17 @@ final class VitalsProcessorTests: XCTestCase {
     }
 
     XCTAssertEqual(try attributes(of: span), expected.merging([memoryKey: .int(7)]) { $1 })
+  }
+
+  func testACPUReadingIsStampedWholeOrNotAtAll() throws {
+    let cpuKeys = expected.keys.filter { $0.hasPrefix("process.cpu.") }
+    XCTAssertEqual(cpuKeys.count, 4)
+    for key in cpuKeys {
+      let span = span(VitalsSpanProcessor(vitalsManager: makeManager())) { $0.setAttribute(key: key, value: 7.0) }
+
+      XCTAssertEqual(try attributes(of: span),
+                     expected.filter { !cpuKeys.contains($0.key) }.merging([key: .double(7)]) { $1 })
+    }
   }
 
   func testTheSpanProcessorReadsAManagerRegisteredAfterIt() throws {

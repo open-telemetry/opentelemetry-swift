@@ -11,6 +11,49 @@ extension FederatedSemanticConventions {
   public enum Process: String, CaseIterable {
 
     /**
+     The CPU time available to the process, in seconds, behind `process.cpu.utilization`.
+
+      - Examples:
+      ```
+      attributes[FederatedSemanticConventions.Process.cpuAvailableTime.rawValue] = 4.0
+      ```
+
+     - Note: The denominator: the time elapsed since the last measurement, times the number of CPUs available to the process.
+
+     - Requires: Value type should be `Double`
+    */
+    case cpuAvailableTime = "process.cpu.available_time"
+
+    /**
+     The share of the available CPU time the process used, as a percentage from 0 to 100.
+
+      - Examples:
+      ```
+      attributes[FederatedSemanticConventions.Process.cpuPercentage.rawValue] = 12.0
+      attributes[FederatedSemanticConventions.Process.cpuPercentage.rawValue] = 50.0
+      ```
+
+     - Note: `process.cpu.utilization` times 100. It is of all the CPUs available to the process, so it doesn't exceed 100 when several threads run. Upstream doesn't define it.
+
+     - Requires: Value type should be `Double`
+    */
+    case cpuPercentage = "process.cpu.percentage"
+
+    /**
+     The CPU time the process used, in seconds, behind `process.cpu.utilization`.
+
+      - Examples:
+      ```
+      attributes[FederatedSemanticConventions.Process.cpuUsedTime.rawValue] = 0.48
+      ```
+
+     - Note: The numerator: user and system time of all the process's threads since the last measurement. Unlike the upstream `process.cpu.time` metric, it isn't cumulative.
+
+     - Requires: Value type should be `Double`
+    */
+    case cpuUsedTime = "process.cpu.used_time"
+
+    /**
      The share of the available CPU time the process used, from 0 to 1.
 
       - Examples:
