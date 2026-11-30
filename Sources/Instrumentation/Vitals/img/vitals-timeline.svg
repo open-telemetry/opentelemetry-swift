@@ -38,7 +38,7 @@
       <text x="770" y="174">reads</text><text x="890" y="174">reads</text>
     </g>
     <g font-size="10.5" font-family="SF Mono, Menlo, Consolas, monospace">
-      <text x="250" y="222">cpu —</text><text x="420" y="222">cpu 2/8 s, 25%</text><text x="520" y="222">cpu 2/8 s, 25%</text><text x="730" y="222">cpu —</text><text x="860" y="222">cpu 3/4 s, 75%</text>
+      <text x="250" y="222">cpu —</text><text x="420" y="222">cpu 2/8 s, 0.25</text><text x="520" y="222">cpu 2/8 s, 0.25</text><text x="730" y="222">cpu —</text><text x="860" y="222">cpu 3/4 s, 0.75</text>
       <text x="250" y="238">memory</text><text x="420" y="238">memory</text><text x="520" y="238">memory</text><text x="730" y="238">memory</text><text x="860" y="238">memory</text>
       <text x="250" y="254">battery</text><text x="420" y="254">battery</text><text x="520" y="254">battery</text><text x="730" y="254">battery</text><text x="860" y="254">battery</text>
     </g>

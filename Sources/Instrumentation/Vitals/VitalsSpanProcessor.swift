@@ -7,7 +7,7 @@ import Foundation
 import OpenTelemetryApi
 import OpenTelemetrySdk
 
-/// Adds CPU, memory and battery readings to every span as it starts. A reading the span already
+/// Adds CPU, memory and battery readings, and the current thread, to every span as it starts. A reading the span already
 /// carries is left alone.
 public final class VitalsSpanProcessor: SpanProcessor {
   public let isStartRequired = true

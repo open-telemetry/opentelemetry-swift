@@ -15,9 +15,14 @@ final class VitalsProcessorTests: XCTestCase {
   private let memoryKey = FederatedSemanticConventions.Process.memoryUsage.rawValue
   private let batteryKey = FederatedSemanticConventions.Hw.batteryCharge.rawValue
 
+  private let threadIDKey = SemanticConventions.Thread.id.rawValue
+  private let isMainKey = FederatedSemanticConventions.Thread.isMain.rawValue
+
+  // Tests run, and these are built, on the main thread.
   private let expected: [String: AttributeValue] = [
+    "thread.id": .int(currentThreadID()),
+    "thread.is_main": .bool(true),
     "process.cpu.utilization": .double(0.25),
-    "process.cpu.percentage": .double(25),
     "process.cpu.used_time": .double(1),
     "process.cpu.available_time": .double(4),
     "process.memory.usage": .int(2_048),
@@ -77,7 +82,7 @@ final class VitalsProcessorTests: XCTestCase {
 
   func testACPUReadingIsStampedWholeOrNotAtAll() throws {
     let cpuKeys = expected.keys.filter { $0.hasPrefix("process.cpu.") }
-    XCTAssertEqual(cpuKeys.count, 4)
+    XCTAssertEqual(cpuKeys.count, 3)
     for key in cpuKeys {
       let span = span(VitalsSpanProcessor(vitalsManager: makeManager())) { $0.setAttribute(key: key, value: 7.0) }
 
@@ -85,6 +90,49 @@ final class VitalsProcessorTests: XCTestCase {
                      expected.filter { !cpuKeys.contains($0.key) }.merging([key: .double(7)]) { $1 })
     }
   }
+
+  // MARK: - Threads
+
+  func testASpanAndALogRecordCarryTheThreadTheyStartOn() throws {
+    let manager = makeManager()
+    let next = RecordingLogRecordProcessor()
+    let logs = VitalsLogRecordProcessor(nextProcessor: next, vitalsManager: manager)
+    var stamped: [String: AttributeValue]?
+    var other = 0
+    let done = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+      other = currentThreadID()
+      stamped = try? self.attributes(of: self.span(VitalsSpanProcessor(vitalsManager: manager)))
+      logs.onEmit(logRecord: self.record())
+      done.signal()
+    }
+    XCTAssertEqual(done.wait(timeout: .now() + 10), .success)
+
+    XCTAssertNotEqual(other, currentThreadID())
+    XCTAssertEqual(stamped?[threadIDKey], .int(other))
+    XCTAssertEqual(stamped?[isMainKey], .bool(false))
+    XCTAssertEqual(next.records.first?.attributes[threadIDKey], .int(other))
+    XCTAssertEqual(next.records.first?.attributes[isMainKey], .bool(false))
+  }
+
+  func testTheThreadIsStampedWholeOrNotAtAll() throws {
+    for (key, value) in [threadIDKey: AttributeValue.int(7), isMainKey: .bool(false)] {
+      let span = span(VitalsSpanProcessor(vitalsManager: makeManager())) { $0.setAttribute(key: key, value: value) }
+
+      XCTAssertEqual(try attributes(of: span),
+                     expected.filter { ![threadIDKey, isMainKey].contains($0.key) }.merging([key: value]) { $1 })
+    }
+  }
+
+  func testTheThreadCanBeOptedOutOf() throws {
+    let manager = VitalsManager(process, battery: FakeBattery(), configuration: VitalsConfig(thread: false))
+    process.advance(second, cpuTime: second)
+
+    XCTAssertEqual(try attributes(of: span(VitalsSpanProcessor(vitalsManager: manager))),
+                   expected.filter { ![threadIDKey, isMainKey].contains($0.key) })
+  }
+
+  // MARK: - Registered managers
 
   func testTheSpanProcessorReadsAManagerRegisteredAfterIt() throws {
     let previous = VitalsManagerProvider.getInstance()
@@ -129,7 +177,7 @@ final class VitalsProcessorTests: XCTestCase {
 
   func testARecordIsForwardedWhenNothingIsAvailable() {
     let next = RecordingLogRecordProcessor()
-    let manager = VitalsManager(process, configuration: VitalsConfig(cpu: false, memory: false, battery: false))
+    let manager = VitalsManager(process, configuration: VitalsConfig(cpu: false, memory: false, battery: false, thread: false))
     VitalsLogRecordProcessor(nextProcessor: next, vitalsManager: manager).onEmit(logRecord: record())
 
     XCTAssertEqual(next.records.map(\.attributes), [[:]])
@@ -176,6 +224,21 @@ final class VitalsProcessorTests: XCTestCase {
                       timestamp: Date(),
                       attributes: attributes)
   }
+}
+
+/// The thread's identifier by another route than the module's, the Mach one.
+private func currentThreadID() -> Int {
+  var info = thread_identifier_info_data_t()
+  let words = MemoryLayout<thread_identifier_info_data_t>.size / MemoryLayout<natural_t>.size
+  var count = mach_msg_type_number_t(words)
+  let port = mach_thread_self()
+  defer { mach_port_deallocate(mach_task_self_, port) }
+  let result = withUnsafeMutablePointer(to: &info) { pointer in
+    pointer.withMemoryRebound(to: integer_t.self, capacity: words) {
+      thread_info(port, thread_flavor_t(THREAD_IDENTIFIER_INFO), $0, &count)
+    }
+  }
+  return result == KERN_SUCCESS ? Int(info.thread_id) : -1
 }
 
 private final class RecordingLogRecordProcessor: LogRecordProcessor {

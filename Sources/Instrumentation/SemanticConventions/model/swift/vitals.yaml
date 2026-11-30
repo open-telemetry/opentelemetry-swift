@@ -16,15 +16,6 @@ groups:
           difference in process CPU time since the last measurement, divided by the elapsed time and
           the number of CPUs available to the process. User and system time are added together, so
           there is no `cpu.mode`.
-      - id: process.cpu.percentage
-        type: double
-        stability: development
-        brief: >
-          The share of the available CPU time the process used, as a percentage from 0 to 100.
-        examples: [12.0, 50.0]
-        note: >
-          `process.cpu.utilization` times 100. It is of all the CPUs available to the process, so it
-          doesn't exceed 100 when several threads run. Upstream doesn't define it.
       - id: process.cpu.used_time
         type: double
         stability: development
@@ -53,6 +44,15 @@ groups:
           The same quantity as the upstream `process.memory.usage` metric, as an attribute. On Apple
           platforms it is the task's physical footprint, which counts dirty and compressed memory and
           leaves out clean memory the system can discard, rather than its resident size.
+      - id: thread.is_main
+        type: boolean
+        stability: development
+        brief: >
+          Whether the thread is the process's main thread.
+        examples: [true]
+        note: >
+          Goes with the upstream `thread.id`, whose numbers don't say which thread is main. Upstream
+          doesn't define it.
       - id: hw.battery.charge
         type: double
         stability: development

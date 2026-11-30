@@ -44,6 +44,17 @@ extension Device {
     return info.phys_footprint
   }
 
+  /// The system-wide identifier of the calling thread, or nil if it can't be read.
+  static var currentThreadID: UInt64? {
+    var identifier: UInt64 = 0
+    return pthread_threadid_np(nil, &identifier) == 0 ? identifier : nil
+  }
+
+  /// Whether the calling thread is the main one.
+  static var isMainThread: Bool {
+    pthread_main_np() == 1
+  }
+
   #if os(iOS) || os(watchOS)
     /// The battery charge, from 0 to 1, or nil if unknown. DeviceKit's `batteryLevel` turns
     /// monitoring on for each reading and reports an unknown state as full, so this asks it only

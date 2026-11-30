@@ -4,6 +4,7 @@
  */
 
 import InstrumentationSemanticConventions
+import OpenTelemetryApi
 import XCTest
 
 /// Checks that CPU and memory readings reach the exported OTLP, and that the simulator, which has
@@ -32,12 +33,34 @@ final class VitalsTests: XCTestCase {
   func testEveryCPUReadingAgreesWithItsNumeratorAndDenominator() throws {
     for (name, attributes) in try telemetry() {
       guard let utilization = attributes.double(cpuKey) else { continue }
-      let percentage = try XCTUnwrap(attributes.double(FederatedSemanticConventions.Process.cpuPercentage.rawValue), name)
       let used = try XCTUnwrap(attributes.double(FederatedSemanticConventions.Process.cpuUsedTime.rawValue), name)
       let available = try XCTUnwrap(attributes.double(FederatedSemanticConventions.Process.cpuAvailableTime.rawValue), name)
 
       XCTAssertEqual(used / available, utilization, accuracy: 1e-9, name)
-      XCTAssertEqual(percentage, utilization * 100, accuracy: 1e-9, name)
+    }
+  }
+
+  func testEachProcessHasOneMainThreadAndOthersAreNotIt() throws {
+    var mainThreads: [Int64: Set<Int64>] = [:]
+    var otherThreads: [Int64: Set<Int64>] = [:]
+    let resources = OTLPOutput.spans.map { ($0.resource, $0.span.attributes) }
+      + OTLPOutput.logs.map { ($0.resource, $0.record.attributes) }
+    for (resource, attributes) in resources {
+      let process = try XCTUnwrap(resource.int("process.pid"))
+      let thread = try XCTUnwrap(attributes.int(SemanticConventions.Thread.id.rawValue))
+      let isMain = try XCTUnwrap(attributes.bool(FederatedSemanticConventions.Thread.isMain.rawValue))
+      if isMain {
+        mainThreads[process, default: []].insert(thread)
+      } else {
+        otherThreads[process, default: []].insert(thread)
+      }
+    }
+
+    XCTAssertFalse(mainThreads.isEmpty)
+    XCTAssertFalse(otherThreads.isEmpty)
+    for (process, threads) in mainThreads {
+      XCTAssertEqual(threads.count, 1, "process \(process)")
+      XCTAssertTrue(threads.isDisjoint(with: otherThreads[process] ?? []), "process \(process)")
     }
   }
 

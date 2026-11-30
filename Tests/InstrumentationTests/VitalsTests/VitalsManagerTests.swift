@@ -98,7 +98,6 @@ final class VitalsManagerTests: XCTestCase {
 
     XCTAssertEqual(manager.cpu, CPUReading(usedTime: 3, availableTime: 8))
     XCTAssertEqual(manager.cpu?.utilization, 0.375)
-    XCTAssertEqual(manager.cpu?.percentage, 37.5)
   }
 
   // MARK: - Expiration

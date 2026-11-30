@@ -16,9 +16,4 @@ public struct CPUReading: Sendable, Equatable {
   public var utilization: Double {
     usedTime / availableTime
   }
-
-  /// `utilization` as a percentage, from 0 to 100.
-  public var percentage: Double {
-    utilization * 100
-  }
 }

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import DeviceKit
 import Foundation
 import InstrumentationSemanticConventions
 import OpenTelemetryApi
@@ -105,19 +106,28 @@ public final class VitalsManager: @unchecked Sendable {
 
   /// The current readings as attributes to add to `existing`, without those that are unavailable.
   ///
-  /// The CPU attributes are parts of one measurement, so if one is there already, none is added.
+  /// The CPU attributes are parts of one measurement, so if one is there already, none is added. The
+  /// thread attributes, which describe the calling thread, go together in the same way.
   func attributes(addingTo existing: [String: AttributeValue] = [:]) -> [String: AttributeValue] {
     let readings = readings()
     var attributes: [String: AttributeValue] = [:]
     if let cpu = readings.cpu {
       let group: [String: AttributeValue] = [
         FederatedSemanticConventions.Process.cpuUtilization.rawValue: .double(cpu.utilization),
-        FederatedSemanticConventions.Process.cpuPercentage.rawValue: .double(cpu.percentage),
         FederatedSemanticConventions.Process.cpuUsedTime.rawValue: .double(cpu.usedTime),
         FederatedSemanticConventions.Process.cpuAvailableTime.rawValue: .double(cpu.availableTime)
       ]
       if group.keys.allSatisfy({ existing[$0] == nil }) {
         attributes = group
+      }
+    }
+    if configuration.thread, let identifier = Device.currentThreadID {
+      let group: [String: AttributeValue] = [
+        SemanticConventions.Thread.id.rawValue: .int(Int(clamping: identifier)),
+        FederatedSemanticConventions.Thread.isMain.rawValue: .bool(Device.isMainThread)
+      ]
+      if group.keys.allSatisfy({ existing[$0] == nil }) {
+        attributes.merge(group) { $1 }
       }
     }
     attributes[FederatedSemanticConventions.Process.memoryUsage.rawValue] = readings.memoryUsage.map { .int($0) }

@@ -7,7 +7,7 @@ import Foundation
 import OpenTelemetryApi
 import OpenTelemetrySdk
 
-/// Adds CPU, memory and battery readings to every log record, then forwards it. A reading the
+/// Adds CPU, memory and battery readings, and the current thread, to every log record, then forwards it. A reading the
 /// record already carries is left alone.
 public final class VitalsLogRecordProcessor: LogRecordProcessor {
   private let nextProcessor: LogRecordProcessor

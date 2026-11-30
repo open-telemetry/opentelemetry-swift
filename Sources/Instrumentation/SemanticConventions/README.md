@@ -30,7 +30,7 @@ The attributes are in the `app.start` and `app.resume` namespaces, and there are
 
 `app.start.type` uses the same `cold` and `warm` values as the `start.type` attribute in OpenTelemetry Android's registry, but its values follow Apple's definitions, and a resume is its own span instead of Android's `hot`. See the [App Launch README](../AppLaunch/README.md#start-types).
 
-`model/swift/vitals.yaml` defines `process.cpu.utilization`, `process.memory.usage` and `hw.battery.charge`. Upstream defines these three as metrics; this registry defines attributes of the same names, meanings and units. It also defines `process.cpu.percentage`, `process.cpu.used_time` and `process.cpu.available_time`, which upstream lacks. See [Vitals](../Vitals/README.md).
+`model/swift/vitals.yaml` defines `process.cpu.utilization`, `process.memory.usage` and `hw.battery.charge`. Upstream defines these three as metrics; this registry defines attributes of the same names, meanings and units. It also defines `process.cpu.used_time`, `process.cpu.available_time` and `thread.is_main`, which upstream lacks. See [Vitals](../Vitals/README.md).
 
 ## Usage
 

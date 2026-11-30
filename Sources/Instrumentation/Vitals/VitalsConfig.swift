@@ -16,6 +16,9 @@ public struct VitalsConfig: Sendable {
   /// Whether to read the battery charge.
   public let battery: Bool
 
+  /// Whether to stamp the thread a span starts on or a log record is emitted on.
+  public let thread: Bool
+
   /// Whether to turn on the device's battery monitoring, which the battery charge needs, if it is
   /// off when the battery is first read. It is never turned on again after that, and never off.
   public let enablesBatteryMonitoring: Bool
@@ -34,6 +37,7 @@ public struct VitalsConfig: Sendable {
   public init(cpu: Bool = true,
               memory: Bool = true,
               battery: Bool = true,
+              thread: Bool = true,
               enablesBatteryMonitoring: Bool = true,
               cpuExpiration: TimeInterval = 1,
               memoryExpiration: TimeInterval = 1,
@@ -41,6 +45,7 @@ public struct VitalsConfig: Sendable {
     self.cpu = cpu
     self.memory = memory
     self.battery = battery
+    self.thread = thread
     self.enablesBatteryMonitoring = enablesBatteryMonitoring
     self.cpuExpiration = cpuExpiration
     self.memoryExpiration = memoryExpiration

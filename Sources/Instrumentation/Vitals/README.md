@@ -2,11 +2,11 @@
 
 Status: experimental. Names may change in any release. The attributes are at `development` stability in this repository's [federated registry](../SemanticConventions/model/swift/vitals.yaml).
 
-The **`VitalsManager`** class reads how hard the app is working the device: the process's CPU use, its memory footprint, and the battery charge. Two processors stamp the readings on every span and log record, so a slow request can be told apart from a slow request on a busy phone.
+The **`VitalsManager`** class reads how hard the app is working the device: the process's CPU use, its memory footprint, and the battery charge. Two processors stamp the readings, and the current thread, on every span and log record, so a slow request can be told apart from a slow request on a busy phone.
 
-![A timeline of five spans. The first, half a second in, carries memory and battery but no CPU. The second, at 2 seconds, carries a CPU reading of 2 seconds used of 8 available, 25%, for the two seconds before it. The third, half a second later, carries the same cached readings. The fourth comes after the app was suspended until 100 seconds; its CPU window is over a minute long, so it carries no CPU. The fifth, a second later, carries 3 seconds of 4, 75%, for that second.](img/vitals-timeline.svg)
+![A timeline of five spans. The first, half a second in, carries memory and battery but no CPU. The second, at 2 seconds, carries a CPU reading of 2 seconds used of 8 available, 0.25, for the two seconds before it. The third, half a second later, carries the same cached readings. The fourth comes after the app was suspended until 100 seconds; its CPU window is over a minute long, so it carries no CPU. The fifth, a second later, carries 3 seconds of 4, 0.75, for that second.](img/vitals-timeline.svg)
 
-![Each attribute, the reading behind it, the call that reading makes and the module the call comes from. CPU time used comes from getrusage, and CPU time available from mach_continuous_time and ProcessInfo; utilization and percentage are computed from them. Memory comes from task_info. Battery comes from DeviceKit, guarded by UIKit or WatchKit, and on visionOS from UIKit alone.](img/vitals-dependencies.svg)
+![Each attribute, the reading behind it, the call that reading makes and the module the call comes from. CPU time used comes from getrusage, and CPU time available from mach_continuous_time and ProcessInfo; utilization is computed from them. Memory comes from task_info. Battery comes from DeviceKit, guarded by UIKit or WatchKit, and on visionOS from UIKit alone. The thread comes from pthread_threadid_np and pthread_main_np.](img/vitals-dependencies.svg)
 
 Register both processors, ahead of the exporter:
 
@@ -57,8 +57,6 @@ Each is `nil`, and its attribute left off, when there is no reading. No value st
 <dl>
 <dt><code>utilization</code> <em>Read only</em></dt>
 <dd><code>usedTime</code> over <code>availableTime</code>, from 0 to 1. Stamped as <code>process.cpu.utilization</code>.</dd>
-<dt><code>percentage</code> <em>Read only</em></dt>
-<dd><code>utilization</code> times 100, from 0 to 100. Stamped as <code>process.cpu.percentage</code>.</dd>
 <dt><code>usedTime</code> <em>Read only</em></dt>
 <dd>The numerator: CPU time the process used in the window, in seconds. Stamped as <code>process.cpu.used_time</code>.</dd>
 <dt><code>availableTime</code> <em>Read only</em></dt>
@@ -70,6 +68,8 @@ Each is `nil`, and its attribute left off, when there is no reading. No value st
 <dl>
 <dt><code>cpu</code>, <code>memory</code>, <code>battery</code></dt>
 <dd>Whether to take each reading. Default <code>true</code>.</dd>
+<dt><code>thread</code></dt>
+<dd>Whether to stamp the current thread. Default <code>true</code>.</dd>
 <dt><code>enablesBatteryMonitoring</code></dt>
 <dd>Whether to turn on battery monitoring, once, if it is off. Default <code>true</code>.</dd>
 <dt><code>cpuExpiration</code></dt>
@@ -84,9 +84,9 @@ A negative or undefined expiration counts as zero, which takes a new memory or b
 
 ### Stamping
 
-A span takes the readings current when it starts, a log record those current when it is emitted. An attribute already there is left alone, and the others are still added, except that the four CPU attributes go together: if one is there, none is added.
+A span takes the readings current when it starts, a log record those current when it is emitted. An attribute already there is left alone, and the others are still added, except that the three CPU attributes go together: if one is there, none is added. The two thread attributes do the same.
 
-Readings are taken on demand, and each is shared by all the telemetry until it expires. No timer runs. Before DeviceKit, expirations and the three added CPU attributes, on an Apple M5 Mac in a release build, taking the CPU and memory readings costs about 1.1 µs, returning cached ones 0.04 µs, and starting and ending a span 0.6 µs more than without the processor. Apple warns that [`task_info`](https://developer.apple.com/documentation/os/os_proc_available_memory), the source of the memory reading, "is an expensive call"; none of these costs was measured on a phone.
+Readings are taken on demand, and each is shared by all the telemetry until it expires. No timer runs. Before DeviceKit, expirations and the two added CPU attributes, on an Apple M5 Mac in a release build, taking the CPU and memory readings costs about 1.1 µs, returning cached ones 0.04 µs, and starting and ending a span 0.6 µs more than without the processor. Apple warns that [`task_info`](https://developer.apple.com/documentation/os/os_proc_available_memory), the source of the memory reading, "is an expensive call"; none of these costs was measured on a phone.
 
 ### `process.cpu.*`
 
@@ -94,7 +94,7 @@ Readings are taken on demand, and each is shared by all the telemetry until it e
 <dt>Scope</dt>
 <dd>This process, all its threads, including those that have ended. Not the device: another app's load doesn't show.</dd>
 <dt>Value</dt>
-<dd>CPU time used since the last measurement, divided by the elapsed time and the number of active processors. One core kept busy on a six-core phone reads 0.17, or 17%, not 1.</dd>
+<dd>CPU time used since the last measurement, divided by the elapsed time and the number of active processors. One core kept busy on a six-core phone reads 0.17, not 1.</dd>
 <dt>Gaps</dt>
 <dd>Absent until the first window, of a second or <code>cpuExpiration</code> if shorter, has passed, and from the first reading after more than a minute, or twice <code>cpuExpiration</code> if longer, without one, whose average would be mostly idle or suspended time. It describes the time before the span, not the span. All cores count alike, fast or slow.</dd>
 <dt>Opting out</dt>
@@ -155,22 +155,42 @@ The module doesn't add up `thread_info` over `task_threads`, as many CPU readers
 | watchOS           | `WKInterfaceDevice`, the same way | [`batteryLevel`](https://developer.apple.com/documentation/watchkit/wkinterfacedevice/batterylevel): "a value between 0.0 (0% charge) and 1.0 (100% charge)"           |
 | Simulator         | −1                                | Not documented; unit tests                                                                                                                                             |
 
+### `thread.*`
+
+<dl>
+<dt>Scope</dt>
+<dd>The thread that starts the span or emits the log record.</dd>
+<dt>Value</dt>
+<dd><code>thread.id</code> is the system-wide identifier of the thread, and <code>thread.is_main</code> whether it is the main thread. Both are read at each stamping, so neither expires. <code>thread.id</code> and the <code>process.pid</code> on the <a href="../SDKResourceExtension/README.md">resource</a> come from the same process, except on a record about an earlier one.</dd>
+<dt>Gaps</dt>
+<dd>An async function can resume on another thread after an <code>await</code>, so the attributes say where a span began, not where it ran. A queue is not a thread: several can share one. A thread name is not stamped, because dispatch threads had none in a test. If another processor hands records on to a thread of its own before this one, they carry that thread.</dd>
+<dt>Opting out</dt>
+<dd><code>VitalsConfig(thread: false)</code></dd>
+</dl>
+
+| Step       | How                   | Source                                                                                                      |
+| ---------- | --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Identifier | `pthread_threadid_np` | `man pthread_threadid_np`: "the system-wide unique integral ID"; unit test against `THREAD_IDENTIFIER_INFO` |
+| Main       | `pthread_main_np`     | `man pthread_main_np`: "returns 1 if the calling thread is the initial thread"                              |
+
 ### Dependencies
 
 [Drawn above](#vitals). The readings are internal extensions of DeviceKit's `Device`, in `Device+Vitals.swift`.
 
-| Attribute                    | Depends on                                                                              | Kind        | Swift module | Source                                                                                                                      |
-| ---------------------------- | --------------------------------------------------------------------------------------- | ----------- | ------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `process.cpu.used_time`      | `clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)`, which calls `getrusage(RUSAGE_SELF)` | System call | `Darwin`     | [Apple Libc source](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.c)                          |
-| `process.cpu.available_time` | `clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)`, which calls `mach_continuous_time()`      | Mach time   | `Darwin`     | [Apple Libc source](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.c)                          |
-|                              | `ProcessInfo.activeProcessorCount`                                                      | Framework   | `Foundation` | [`activeProcessorCount`](https://developer.apple.com/documentation/foundation/processinfo/activeprocessorcount)             |
-| `process.cpu.utilization`    | The two above                                                                           | Computed    | —            | —                                                                                                                           |
-| `process.cpu.percentage`     | `process.cpu.utilization`                                                               | Computed    | —            | —                                                                                                                           |
-| `process.memory.usage`       | `task_info(TASK_VM_INFO)`, field `phys_footprint`                                       | Mach call   | `Darwin`     | [XNU `task.defs`](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task.defs); the field, not documented |
-| `hw.battery.charge`          | `Device.batteryLevel` on iOS, Catalyst and watchOS                                      | Third party | `DeviceKit`  | [DeviceKit](https://github.com/devicekit/DeviceKit) 5.10 or later, MIT                                                      |
-|                              | `UIDevice`: state and monitoring, and the level itself on visionOS                      | Framework   | `UIKit`      | [`UIDevice`](https://developer.apple.com/documentation/uikit/uidevice)                                                      |
-|                              | `WKInterfaceDevice`: state and monitoring, on watchOS                                   | Framework   | `WatchKit`   | [`WKInterfaceDevice`](https://developer.apple.com/documentation/watchkit/wkinterfacedevice)                                 |
-|                              | `DispatchQueue.main`, off the main thread                                               | Framework   | `Dispatch`   | [`DispatchQueue`](https://developer.apple.com/documentation/dispatch/dispatchqueue)                                         |
+| Attribute                      | Depends on                                                                              | Kind         | Swift module | Source                                                                                                                                             |
+| ------------------------------ | --------------------------------------------------------------------------------------- | ------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `process.cpu.used_time`        | `clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)`, which calls `getrusage(RUSAGE_SELF)` | System call  | `Darwin`     | [Apple Libc source](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.c)                                                 |
+| `process.cpu.available_time`   | `clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)`, which calls `mach_continuous_time()`      | Mach time    | `Darwin`     | [Apple Libc source](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.c)                                                 |
+|                                | `ProcessInfo.activeProcessorCount`                                                      | Framework    | `Foundation` | [`activeProcessorCount`](https://developer.apple.com/documentation/foundation/processinfo/activeprocessorcount)                                    |
+| `process.cpu.utilization`      | The two above                                                                           | Computed     | —            | —                                                                                                                                                  |
+| `process.memory.usage`         | `task_info(TASK_VM_INFO)`, field `phys_footprint`                                       | Mach call    | `Darwin`     | [XNU `task.defs`](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task.defs); the field, not documented                        |
+| `hw.battery.charge`            | `Device.batteryLevel` on iOS, Catalyst and watchOS                                      | Third party  | `DeviceKit`  | [DeviceKit](https://github.com/devicekit/DeviceKit) 5.10 or later, MIT                                                                             |
+|                                | `UIDevice`: state and monitoring, and the level itself on visionOS                      | Framework    | `UIKit`      | [`UIDevice`](https://developer.apple.com/documentation/uikit/uidevice)                                                                             |
+|                                | `WKInterfaceDevice`: state and monitoring, on watchOS                                   | Framework    | `WatchKit`   | [`WKInterfaceDevice`](https://developer.apple.com/documentation/watchkit/wkinterfacedevice)                                                        |
+|                                | `DispatchQueue.main`, off the main thread                                               | Framework    | `Dispatch`   | [`DispatchQueue`](https://developer.apple.com/documentation/dispatch/dispatchqueue)                                                                |
+| `thread.id`                    | `pthread_threadid_np`                                                                   | pthread call | `Darwin`     | `man pthread_threadid_np`                                                                                                                          |
+| `thread.is_main`               | `pthread_main_np`                                                                       | pthread call | `Darwin`     | `man pthread_main_np`                                                                                                                              |
+| `process.pid`, on the resource | `ProcessInfo.processIdentifier`                                                         | Framework    | `Foundation` | [`processIdentifier`](https://developer.apple.com/documentation/foundation/processinfo/processidentifier); in `ResourceExtension`, not this module |
 
 Every attribute also needs `OpenTelemetryApi`, `OpenTelemetrySdk` and `InstrumentationSemanticConventions`. Of DeviceKit, only the battery level is used. Its privacy manifest, which declares disk space, ships with the app, and turning the battery off still links it.
 
@@ -192,7 +212,7 @@ Metrics carry no readings. A metric of these would be aggregated across devices;
 ### `VitalsConfig`
 
 <dl>
-<dt><code>init(cpu:memory:battery:enablesBatteryMonitoring:cpuExpiration:memoryExpiration:batteryExpiration:)</code></dt>
+<dt><code>init(cpu:memory:battery:thread:enablesBatteryMonitoring:cpuExpiration:memoryExpiration:batteryExpiration:)</code></dt>
 <dd>Every argument has a default. A reading that is off is never taken.</dd>
 </dl>
 
@@ -207,16 +227,17 @@ Metrics carry no readings. A metric of these would be aggregated across devices;
 
 ## Specifications
 
-Upstream defines three of these names as metrics, not attributes, so the [federated registry](../SemanticConventions/model/swift/vitals.yaml) defines attributes with the same names, meanings and units. It also defines the other three, which upstream lacks.
+Upstream defines three of these names as metrics, not attributes, so the [federated registry](../SemanticConventions/model/swift/vitals.yaml) defines attributes with the same names, meanings and units. It also defines the other two CPU names and `thread.is_main`, which upstream lacks. `thread.id` is an upstream attribute.
 
-| Name                         | Type   | Unit | Upstream metric                                                                                                                                                                                                    | Difference                                               |
-| ---------------------------- | ------ | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| `process.cpu.utilization`    | double | `1`  | [Gauge](https://opentelemetry.io/docs/specs/semconv/system/process-metrics/): "Difference in process.cpu.time since the last measurement, divided by the elapsed time and number of CPUs available to the process" | No `cpu.mode`: user and system time together             |
-| `process.cpu.percentage`     | double | %    | None                                                                                                                                                                                                               | `process.cpu.utilization` times 100                      |
-| `process.cpu.used_time`      | double | `s`  | None                                                                                                                                                                                                               | `process.cpu.time` is cumulative; this covers one window |
-| `process.cpu.available_time` | double | `s`  | None                                                                                                                                                                                                               | The denominator of `process.cpu.utilization`             |
-| `process.memory.usage`       | int    | `By` | [UpDownCounter](https://opentelemetry.io/docs/specs/semconv/system/process-metrics/): "The amount of physical memory in use"                                                                                       | Apple's footprint, which counts compressed memory        |
-| `hw.battery.charge`          | double | `1`  | [Gauge](https://opentelemetry.io/docs/specs/semconv/hardware/battery/): "Remaining fraction of battery charge"                                                                                                     | No `hw.id`, as there is one battery                      |
+| Name                         | Type    | Unit | Upstream metric                                                                                                                                                                                                    | Difference                                               |
+| ---------------------------- | ------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| `process.cpu.utilization`    | double  | `1`  | [Gauge](https://opentelemetry.io/docs/specs/semconv/system/process-metrics/): "Difference in process.cpu.time since the last measurement, divided by the elapsed time and number of CPUs available to the process" | No `cpu.mode`: user and system time together             |
+| `process.cpu.used_time`      | double  | `s`  | None                                                                                                                                                                                                               | `process.cpu.time` is cumulative; this covers one window |
+| `process.cpu.available_time` | double  | `s`  | None                                                                                                                                                                                                               | The denominator of `process.cpu.utilization`             |
+| `process.memory.usage`       | int     | `By` | [UpDownCounter](https://opentelemetry.io/docs/specs/semconv/system/process-metrics/): "The amount of physical memory in use"                                                                                       | Apple's footprint, which counts compressed memory        |
+| `hw.battery.charge`          | double  | `1`  | [Gauge](https://opentelemetry.io/docs/specs/semconv/hardware/battery/): "Remaining fraction of battery charge"                                                                                                     | No `hw.id`, as there is one battery                      |
+| `thread.id`                  | int     | —    | None: an [attribute](https://opentelemetry.io/docs/specs/semconv/registry/attributes/thread/), "Current 'managed' thread ID (as opposed to OS thread ID)"                                                          | The OS identifier, as Swift has no managed one           |
+| `thread.is_main`             | boolean | —    | None                                                                                                                                                                                                               | Federated                                                |
 
 OpenTelemetry Android has no CPU reading. It puts [`battery.percent`](https://github.com/open-telemetry/opentelemetry-android/blob/main/semconv/model/android/registry.yaml), from 0 to 100, and `heap.free`, the free Java heap, on crash reports only. Neither is used here: the first differs in unit from the upstream name, and the second has no Apple counterpart.
 
