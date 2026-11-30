@@ -46,6 +46,7 @@ final class TimelineToast {
   private let row: Int
   private var label: UILabel?
   private var timeline: UIProgressView?
+  private var hiding: DispatchWorkItem?
 
   init(color: UIColor, row: Int) {
     self.color = color
@@ -53,6 +54,8 @@ final class TimelineToast {
   }
 
   func show(text: String, progress: Double) {
+    hiding?.cancel()
+    hiding = nil
     if label == nil { create() }
     label?.text = text
     timeline?.progress = Float(progress)
@@ -60,7 +63,7 @@ final class TimelineToast {
     if let label { label.superview?.bringSubviewToFront(label) }
   }
 
-  func hide() {
+  private func hide() {
     label?.removeFromSuperview()
     label = nil
     timeline = nil
@@ -69,15 +72,14 @@ final class TimelineToast {
   /// Shows a last message for two seconds.
   func finish(text: String) {
     show(text: text, progress: 1)
-    let shown = label
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-      if let self, self.label === shown { self.hide() }
-    }
+    let hiding = DispatchWorkItem { [weak self] in self?.hide() }
+    self.hiding = hiding
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: hiding)
   }
 
   private func create() {
     guard let window = Toast.window else { return }
-    let label = Toast.make(text: "", color: color, width: 280,
+    let label = Toast.make(text: "", color: color, width: 220,
                            topInset: Toast.topInset + CGFloat(row) * (Toast.height + 8), in: window)
     label.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
     label.adjustsFontSizeToFitWidth = true

@@ -25,11 +25,6 @@ class LoadTest: ObservableObject {
   let type: String
   let unit: String
 
-  /// Set while the test's own sheet shows, which the toast would cover and repeat.
-  var isSheetOpen = false {
-    didSet { updateToast() }
-  }
-
   private let toast: TimelineToast
   private var timer: Timer?
   private var startUptime: TimeInterval = 0
@@ -64,11 +59,7 @@ class LoadTest: ObservableObject {
   var liveValue: String { "" }
 
   private func updateToast() {
-    if isRunning, !isSheetOpen {
-      toast.show(text: "\(name) \(liveValue) · \(Int(elapsed))/\(duration)s", progress: progress)
-    } else {
-      toast.hide()
-    }
+    toast.show(text: "\(name) \(liveValue) · \(Int(elapsed))/\(duration)s", progress: progress)
   }
 
   func start() {
@@ -80,6 +71,7 @@ class LoadTest: ObservableObject {
     startUptime = ProcessInfo.processInfo.systemUptime
     target = minimum
     apply(target: target)
+    updateToast()
     let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.tick() }
     }
@@ -97,7 +89,7 @@ class LoadTest: ObservableObject {
     target = 0
     let outcome = "\(outcome) after \(Int(elapsed))s"
     lastOutcome = outcome
-    if !isSheetOpen { toast.finish(text: "\(name) test: \(outcome)") }
+    toast.finish(text: "\(name) test: \(outcome)")
   }
 
   private func tick() {
@@ -379,8 +371,6 @@ struct LoadTestView: View {
         }
       }
     }
-    .onAppear { test.isSheetOpen = true }
-    .onDisappear { test.isSheetOpen = false }
   }
 
   private func slider(_ label: String, value: Binding<Double>) -> some View {
