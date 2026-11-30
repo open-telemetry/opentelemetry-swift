@@ -4,13 +4,16 @@
  */
 
 import SwiftUI
+import InstrumentationSemanticConventions
 import Sessions
 import Users
 import OpenTelemetryApi
+import Vitals
 
 struct SettingsView: View {
   @State private var sessionData: [(String, String)] = []
   @State private var configData: [(String, String)] = []
+  @State private var vitalsData: [(String, String)] = []
   @State private var troubleshootingData: [(String, String)] = []
   @State private var showingToast = false
   @State private var showingHangPicker = false
@@ -72,6 +75,16 @@ struct SettingsView: View {
         }
       }
 
+      Section {
+        ForEach(vitalsData, id: \.0) { item in
+          SettingsRow(title: item.0, value: item.1, isCopyable: false)
+        }
+      } header: {
+        Text("Vitals")
+      } footer: {
+        Text("What a span started on the main thread now would carry. process.pid is on the resource.")
+      }
+
       Section("Troubleshooting") {
         ForEach(troubleshootingData, id: \.0) { item in
           if Self.comingSoon.contains(item.0) {
@@ -116,6 +129,7 @@ struct SettingsView: View {
     .navigationTitle("Settings")
     .onAppear {
       loadSessionData()
+      loadVitalsData()
       startTimer()
     }
     .onDisappear {
@@ -226,7 +240,30 @@ struct SettingsView: View {
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
       updateExpiryTime()
+      loadVitalsData()
     }
+  }
+
+  private func loadVitalsData() {
+    let vitals = VitalsManagerProvider.getInstance()
+    let cpu = vitals.cpu
+    var thread: UInt64 = 0
+    pthread_threadid_np(nil, &thread)
+
+    vitalsData = [
+      (FederatedSemanticConventions.Process.cpuUtilization.rawValue, vitalText(cpu?.utilization) { String(format: "%.4f", $0) }),
+      (FederatedSemanticConventions.Process.cpuUsedTime.rawValue, vitalText(cpu?.usedTime) { String(format: "%.4f s", $0) }),
+      (FederatedSemanticConventions.Process.cpuAvailableTime.rawValue, vitalText(cpu?.availableTime) { String(format: "%.4f s", $0) }),
+      (FederatedSemanticConventions.Process.memoryUsage.rawValue, vitalText(vitals.memoryUsage) { "\($0) bytes" }),
+      (FederatedSemanticConventions.Hw.batteryCharge.rawValue, vitalText(vitals.batteryCharge) { String(format: "%.3f", $0) }),
+      (SemanticConventions.Thread.id.rawValue, "\(thread)"),
+      (FederatedSemanticConventions.Thread.isMain.rawValue, "\(Thread.isMainThread)"),
+      (SemanticConventions.Process.pid.rawValue, "\(ProcessInfo.processInfo.processIdentifier)")
+    ]
+  }
+
+  private func vitalText<Value>(_ value: Value?, format: (Value) -> String) -> String {
+    value.map(format) ?? "unavailable"
   }
 
   private func updateExpiryTime() {
