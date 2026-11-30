@@ -77,7 +77,7 @@ struct UserIdEditorView: View {
           field("Email", text: $email)
           Button("Hash and Set") {
             let identifiers = identifiers
-            apply("setUserHashRaw", raw: identifiers) { $0.setUserHashRaw(identifiers) }
+            apply("setRawUserHash", raw: identifiers) { $0.setRawUserHash(identifiers) }
           }
           .disabled(identifiers.isEmpty)
         } header: {

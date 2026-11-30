@@ -8,7 +8,7 @@ import Foundation
 /// Thread-safe access to the one `UserManager` the process shares.
 ///
 /// ```swift
-/// UserManagerProvider.getInstance().setUserHashRaw([accountId, email])
+/// UserManagerProvider.getInstance().setRawUserHash([accountId, email])
 /// ```
 public enum UserManagerProvider {
   static let holder = UserManagerHolder {

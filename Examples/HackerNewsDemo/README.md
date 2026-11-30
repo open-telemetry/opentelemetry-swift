@@ -192,7 +192,7 @@ The Settings tab is primarily made with SwiftUI, though the root controller is m
 
 **Actions:**
 
-1. Enter an account ID, an email or both, and click on "Hash and Set" for `setUserHashRaw`
+1. Enter an account ID, an email or both, and click on "Hash and Set" for `setRawUserHash`
 2. Enter a hash made elsewhere and click on "Set Hash" for `setUserHash`
 3. Click on "Reset" to sign out
 

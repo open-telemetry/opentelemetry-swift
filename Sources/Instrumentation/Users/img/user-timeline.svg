@@ -6,7 +6,7 @@
     <g font-size="10.5" text-anchor="middle" fill="#33414e">
       <text x="140" y="78">first launch</text>
       <text x="330" y="78">restart</text>
-      <text x="520" y="78" font-family="SF Mono, Menlo, Consolas, monospace">setUserHashRaw([id, email])</text>
+      <text x="520" y="78" font-family="SF Mono, Menlo, Consolas, monospace">setRawUserHash([id, email])</text>
       <text x="740" y="78" font-family="SF Mono, Menlo, Consolas, monospace">reset()</text>
     </g>
     <g stroke="#c3ccd5" stroke-dasharray="2 3">

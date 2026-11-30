@@ -13,7 +13,7 @@ import Foundation
 ///
 /// The first manager to find nothing stored generates a random value and stores it, so telemetry
 /// from one installation correlates before the app knows who the user is. Raw identifiers passed to
-/// `setUserHashRaw(_:)` are hashed at once, and never stored, stamped or logged.
+/// `setRawUserHash(_:)` are hashed at once, and never stored, stamped or logged.
 ///
 /// Use one manager per storage key, in one process: each reads storage only when it is created.
 ///
@@ -48,10 +48,10 @@ public final class UserManager: NSObject, @unchecked Sendable {
   /// Restores the stored hash, or generates and stores a random one.
   ///
   /// - Parameters:
-  ///   - hashKey: The secret that keys `setUserHashRaw(_:)`. Pass one to give a user the same hash
+  ///   - hashKey: The secret that keys `setRawUserHash(_:)`. Pass one to give a user the same hash
   ///     on every device. Defaults to a random key of this installation, which gives a user a
   ///     different hash on each. An empty key counts as none. A new key takes effect at the next
-  ///     `setUserHashRaw(_:)`.
+  ///     `setRawUserHash(_:)`.
   ///   - userDefaults: Where the hash is stored.
   ///   - storageKey: The key it is stored under.
   public convenience init(hashKey: Data? = nil,
@@ -96,7 +96,7 @@ public final class UserManager: NSObject, @unchecked Sendable {
     ///
     /// - Parameter identifiers: What identifies the user. A list with nothing in it, or only empty
     ///   strings, changes nothing.
-    public func setUserHashRaw(_ identifiers: [String]) {
+    public func setRawUserHash(_ identifiers: [String]) {
       guard identifiers.contains(where: { !$0.isEmpty }) else { return }
       let key = SymmetricKey(data: hashKey ?? installationKey())
       let code = HMAC<SHA256>.authenticationCode(for: Self.encode(identifiers), using: key)

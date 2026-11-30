@@ -188,7 +188,7 @@ final class UserManagerTests: XCTestCase {
 
     func testNoRawIdentifierIsStored() {
       let manager = UserManager(userDefaults: defaults)
-      manager.setUserHashRaw(identifiers)
+      manager.setRawUserHash(identifiers)
 
       let stored = String(describing: defaults.persistentDomain(forName: defaults.name) ?? [:]) + String(describing: UserDefaults.standard.dictionaryRepresentation())
       XCTAssertTrue(stored.contains(manager.userHash))
@@ -217,7 +217,7 @@ final class UserManagerTests: XCTestCase {
       let first = hash(identifiers, hashKey: nil)
       let manager = UserManager(userDefaults: defaults)
       manager.reset()
-      manager.setUserHashRaw(identifiers)
+      manager.setRawUserHash(identifiers)
 
       XCTAssertEqual(manager.userHash, first)
     }
@@ -229,7 +229,7 @@ final class UserManagerTests: XCTestCase {
         defaults.removeObject(forKey: manager.installationKeyStorageKey)
         let seen = Recorder()
         DispatchQueue.concurrentPerform(iterations: 16) { _ in
-          manager.setUserHashRaw(identifiers)
+          manager.setRawUserHash(identifiers)
           seen.append(manager.userHash)
         }
         XCTAssertEqual(Set(seen.values).count, 1)
@@ -243,13 +243,13 @@ final class UserManagerTests: XCTestCase {
         defaults.removeObject(forKey: manager.installationKeyStorageKey)
         DispatchQueue.concurrentPerform(iterations: 16) {
           if $0.isMultiple(of: 2) {
-            manager.setUserHashRaw(identifiers)
+            manager.setRawUserHash(identifiers)
           } else {
             manager.reset()
           }
         }
         XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), manager.userHash)
-        manager.setUserHashRaw(identifiers)
+        manager.setRawUserHash(identifiers)
 
         XCTAssertEqual(manager.userHash, hash(identifiers, hashKey: nil))
       }
@@ -276,15 +276,15 @@ final class UserManagerTests: XCTestCase {
     func testNoRawIdentifiersChangeNothing() {
       let manager = UserManager(userDefaults: defaults)
       let original = manager.userHash
-      manager.setUserHashRaw([])
-      manager.setUserHashRaw(["", ""])
+      manager.setRawUserHash([])
+      manager.setRawUserHash(["", ""])
 
       XCTAssertEqual(manager.userHash, original)
     }
 
     private func hash(_ identifiers: [String], hashKey: Data? = Data("app-key".utf8), defaults: UserDefaults? = nil) -> String {
       let manager = UserManager(hashKey: hashKey, userDefaults: defaults ?? self.defaults)
-      manager.setUserHashRaw(identifiers)
+      manager.setRawUserHash(identifiers)
       return manager.userHash
     }
   #endif
