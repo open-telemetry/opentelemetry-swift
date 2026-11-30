@@ -188,7 +188,13 @@ The Settings tab is primarily made with SwiftUI, though the root controller is m
 <tr>
 <td width="600px" style="vertical-align: top;">
 
-**UserIdEditorView** - Enter a raw identifier, such as an account ID or email, with this modal. `setUserHashRaw` hashes it before anything is stored or exported, so it never leaves the app.
+**UserIdEditorView** - Set the user in each way `Users` offers. It shows the live `user.hash`, and after each change the hash before and after, the hash a new span carries, and whether a raw identifier was stored.
+
+**Actions:**
+
+1. Enter an account ID, an email or both, and click on "Hash and Set" for `setUserHashRaw`
+2. Enter a hash made elsewhere and click on "Set Hash" for `setUserHash`
+3. Click on "Reset" to sign out
 
 </td>
 <td width="300px" style="vertical-align: top;">

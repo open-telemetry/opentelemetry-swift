@@ -151,6 +151,9 @@ struct SettingsView: View {
     .sheet(isPresented: $showingMemoryTest) {
       MemoryTestView()
     }
+    .onReceive(NotificationCenter.default.publisher(for: UserManager.didChangeNotification).receive(on: DispatchQueue.main)) { _ in
+      loadSessionData()
+    }
     .onChange(of: showingUserIdEditor) { isShowing in
       if !isShowing {
         loadSessionData()
@@ -240,76 +243,6 @@ struct SettingsView: View {
     if let index = sessionData.firstIndex(where: { $0.0 == "Session Expiry" }) {
       sessionData[index] = ("Session Expiry", expiryText)
     }
-  }
-}
-
-struct UserIdEditorView: View {
-  @Environment(\.dismiss) private var dismiss
-  @State private var userId: String = ""
-  @State private var showingToast = false
-
-  var body: some View {
-    NavigationView {
-      VStack(spacing: 24) {
-        VStack(spacing: 8) {
-          Text("Set User")
-            .font(.system(.headline, design: .monospaced, weight: .medium))
-
-          Text("Enter a raw identifier. Only its hash is stored and exported.")
-            .font(.system(.caption, design: .monospaced))
-            .foregroundColor(.secondary)
-        }
-        .padding(.top, 16)
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-
-        TextField("Account ID or email", text: $userId)
-          .font(.system(.body, design: .monospaced))
-          .textFieldStyle(.roundedBorder)
-          .autocorrectionDisabled()
-          .textInputAutocapitalization(.never)
-          .padding(.horizontal, 16)
-
-        HStack(spacing: 16) {
-          Button("Clear") {
-            userId = ""
-          }
-          .foregroundColor(.white)
-          .padding(.horizontal, 24)
-          .padding(.vertical, 12)
-          .background(Color.gray)
-          .cornerRadius(8)
-
-          Button("Save") {
-            UserManagerProvider.getInstance().setUserHashRaw([userId])
-            showingToast = true
-            dismiss()
-          }
-          .foregroundColor(.white)
-          .padding(.horizontal, 24)
-          .padding(.vertical, 12)
-          .background(userId.isEmpty ? Color.gray : Color.blue)
-          .cornerRadius(8)
-          .disabled(userId.isEmpty)
-        }
-
-        Spacer()
-      }
-      .padding(.horizontal, 16)
-      .navigationTitle("Set User")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .navigationBarLeading) {
-          Button("Cancel") {
-            dismiss()
-          }
-        }
-      }
-    }
-    .overlay(
-      ToastView(isShowing: $showingToast)
-    )
   }
 }
 
