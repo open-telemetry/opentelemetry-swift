@@ -159,6 +159,36 @@
       XCTAssertEqual(tracker.currentScreen, "Detail")
     }
 
+    func testAnInteractivePopHeldPastTheFallbackAndCancelledReportsNothing() {
+      let home = ScreenTraceState()
+      let detail = ScreenTraceState()
+      appear(home, "Home")
+      appear(detail, "Detail")
+
+      // The drag reveals Home and holds past the fallback, then the user lets go.
+      appear(home, "Home")
+      runScheduled()
+      XCTAssertEqual(tracker.currentScreen, "Detail")
+      stack.disappear(home, now: Date(), tracker: tracker)
+      runScheduled()
+
+      XCTAssertEqual(events().count, 2)
+      XCTAssertEqual(tracker.currentScreen, "Detail")
+    }
+
+    func testTheFallbackRevealsAScreenWhenTheCurrentOneIsFreedWithoutACallback() {
+      let home = ScreenTraceState()
+      var detail: ScreenTraceState? = ScreenTraceState()
+      appear(home, "Home")
+      appear(detail!, "Detail")
+
+      appear(home, "Home")
+      detail = nil
+      runScheduled()
+
+      XCTAssertEqual(events().last, Event("Home", "pop"))
+    }
+
     func testAScreenRevealedAfterAnotherFrontEndTookOverReportsAtOnce() {
       let settings = ScreenTraceState()
       appear(settings, "Settings")

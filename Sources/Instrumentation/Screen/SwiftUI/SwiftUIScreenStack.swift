@@ -27,8 +27,10 @@
     /// the state can outlive the callback by a few milliseconds.
     static let removalCheckDelay: TimeInterval = 0.1
 
-    /// How long a reappearing screen waits for a removal before it reports anyway. A cancelled
-    /// interactive pop hides the revealed screen again after about 0.9 seconds.
+    /// How long a reappearing screen waits for a removal before it checks again whether the
+    /// current screen is gone. It reports then only if the current screen was freed or hidden
+    /// without an `onDisappear` that resolved it; an interactive pop the user is still dragging,
+    /// or has cancelled, leaves the current screen in place, however long it takes.
     static let revealFallbackDelay: TimeInterval = 1.0
 
     /// How long a navigation type from an opt-in modifier waits for the screen change it labels. A
@@ -139,8 +141,14 @@
         return
       }
       schedule(Self.revealFallbackDelay) { [weak self] in
-        self?.resolve(now: now, tracker: tracker)
+        guard let self, !self.isCurrentOnScreen else { return }
+        self.resolve(now: now, tracker: tracker)
       }
+    }
+
+    /// Whether the current SwiftUI screen is alive and has not disappeared.
+    private var isCurrentOnScreen: Bool {
+      entries.contains { $0.state != nil && $0.state === current && $0.isVisible }
     }
 
     private var currentScreenName: String? {
