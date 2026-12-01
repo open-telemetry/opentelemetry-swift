@@ -37,8 +37,8 @@
 
     private final class Entry {
       weak var state: ScreenTraceState?
-      let screen: String
-      let attributes: [String: AttributeValue]
+      var screen: String
+      var attributes: [String: AttributeValue]
       var isVisible = true
 
       init(state: ScreenTraceState, screen: String, attributes: [String: AttributeValue]) {
@@ -80,6 +80,8 @@
       if let index = entries.firstIndex(where: { $0.state === state }) {
         let entry = entries.remove(at: index)
         entry.isVisible = true
+        entry.screen = screen
+        entry.attributes = attributes
         entries.append(entry)
         reveal(entry, now: now, tracker: tracker)
         return

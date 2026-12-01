@@ -55,6 +55,23 @@
       XCTAssertEqual(tracker.currentScreen, "Home")
     }
 
+    func testAReturningScreenReportsItsLatestAttributes() {
+      let home = ScreenTraceState()
+      var detail: ScreenTraceState? = ScreenTraceState()
+      stack.appear(home, screen: "Home", attributes: ["unread": .int(3)], now: Date(), tracker: tracker)
+      appear(detail!, "Detail")
+
+      stack.appear(home, screen: "Home", attributes: ["unread": .int(0)], now: Date(), tracker: tracker)
+      stack.disappear(detail!, now: Date(), tracker: tracker)
+      detail = nil
+      runScheduled()
+
+      guard case let .int(unread)? = navigationRecords().last?.attributes["unread"] else {
+        return XCTFail("expected unread on the pop back to Home")
+      }
+      XCTAssertEqual(unread, 0)
+    }
+
     func testRemovingSeveralScreensIsAPopTo() {
       let root = ScreenTraceState()
       var first: ScreenTraceState? = ScreenTraceState()
@@ -259,9 +276,12 @@
       blocks.forEach { $0() }
     }
 
+    private func navigationRecords() -> [ReadableLogRecord] {
+      logs.records.filter { $0.eventName == FederatedSemanticConventions.EventName.appNavigationComplete.rawValue }
+    }
+
     private func events() -> [Event] {
-      logs.records
-        .filter { $0.eventName == FederatedSemanticConventions.EventName.appNavigationComplete.rawValue }
+      navigationRecords()
         .map {
           Event(ScreenTestFixtures.string($0.attributes[FederatedSemanticConventions.App.navigationDestinationName.rawValue]),
                 ScreenTestFixtures.string($0.attributes[FederatedSemanticConventions.App.navigationType.rawValue]))
