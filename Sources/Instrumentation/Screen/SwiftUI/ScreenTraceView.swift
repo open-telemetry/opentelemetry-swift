@@ -85,9 +85,14 @@
     }
 
     /// Reports to the stack that the view disappeared, which may reveal the screen beneath it.
+    ///
+    /// A read still waiting for a frame is dropped for good: the frame it would end at no longer
+    /// shows this screen, so the screen records no span.
     func reportDisappearance(now: Date = Date(),
                              screenTracker: ScreenTracker? = nil,
                              stack: SwiftUIScreenStack = .shared) {
+      pendingDraw?.cancel()
+      pendingDraw = nil
       stack.disappear(self, now: now, tracker: screenTracker ?? ScreenTrackerProvider.getInstance())
     }
 
