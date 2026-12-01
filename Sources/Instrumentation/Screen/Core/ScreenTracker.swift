@@ -172,11 +172,11 @@ public final class ScreenTracker: @unchecked Sendable {
       .emit()
   }
 
-  static func logger(for type: ScreenType) -> Logger {
+  private static func logger(for type: ScreenType) -> Logger {
     OpenTelemetry.instance.loggerProvider.get(instrumentationScopeName: type.scope)
   }
 
-  static func tracer(for type: ScreenType) -> Tracer {
+  private static func tracer(for type: ScreenType) -> Tracer {
     OpenTelemetry.instance.tracerProvider.get(instrumentationName: type.scope)
   }
 
