@@ -37,12 +37,13 @@ Adopt it to rename a view controller or exclude it. It overrides `bundle` and `t
 <dt><code>customScreenName</code> <em>Read only</em></dt>
 <dd>The name to report. Defaults to <code>nil</code>: the class name, without module prefix or generic arguments.</dd>
 <dt><code>tracksScreen</code> <em>Read only</em></dt>
-<dd>Whether to report it. Defaults to <code>true</code>. Return <code>false</code> for sensitive or pass-through screens.</dd>
+<dd>Whether to report it. Required, with no default, so a subclass that returns <code>false</code> must <code>override</code> its parent's value and the opt-out takes effect. Return <code>false</code> for sensitive or pass-through screens.</dd>
 </dl>
 
 ```swift
 final class LoginViewController: UIViewController, ScreenTrackingCustomization {
   var customScreenName: String? { "Login" }
+  var tracksScreen: Bool { true }
 }
 
 final class DebugViewController: UIViewController, ScreenTrackingCustomization {

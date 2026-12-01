@@ -19,6 +19,15 @@ import OpenTelemetryApi
 
   private final class NamedViewController: UIViewController, ScreenTrackingCustomization {
     var customScreenName: String? { "Login" }
+    var tracksScreen: Bool { true }
+  }
+
+  private class CustomizedBaseViewController: UIViewController, ScreenTrackingCustomization {
+    var tracksScreen: Bool { true }
+  }
+
+  private final class PaymentViewController: CustomizedBaseViewController {
+    override var tracksScreen: Bool { false }
   }
 
   private final class SilentViewController: UIViewController, ScreenTrackingCustomization {
@@ -132,6 +141,13 @@ import OpenTelemetryApi
     func testSkipsAViewControllerThatOptsOut() {
       let handler = makeHandler()
       XCTAssertFalse(handler.tracksScreen(SilentViewController()))
+    }
+
+    @MainActor
+    func testSkipsASubclassThatOptsOutOfItsParentsCustomization() {
+      let handler = makeHandler()
+      XCTAssertTrue(handler.tracksScreen(CustomizedBaseViewController()))
+      XCTAssertFalse(handler.tracksScreen(PaymentViewController()))
     }
 
     @MainActor
