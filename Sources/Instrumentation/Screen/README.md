@@ -169,7 +169,7 @@ One log record per navigation, shaped as in [OpenTelemetry Android](https://gith
 
 <dl>
 <dt><code>app.navigation.destination.name</code> <em>Required</em></dt>
-<dd>The screen reached. Equals <code>app.screen.name</code>, so apps without <code>ScreenLogRecordProcessor</code> still get it.</dd>
+<dd>The screen reached. Equals <code>app.screen.name</code>, as in OpenTelemetry Android.</dd>
 <dt><code>app.screen.previous.name</code> <em>Conditionally required</em></dt>
 <dd>The screen left. Absent on the first navigation, which has no screen before it.</dd>
 <dt><code>app.screen.type</code> <em>Required</em></dt>
@@ -177,9 +177,11 @@ One log record per navigation, shaped as in [OpenTelemetry Android](https://gith
 <dt><code>app.navigation.type</code> <em>Conditionally required</em></dt>
 <dd>How the user got there, from the <a href="#navigation-types">navigation types</a>. <code>initial</code> on the first navigation of the process, whatever reported it. Absent when the front end cannot tell, and on every event when <code>tracksNavigation</code> is off.</dd>
 <dt><code>app.navigation.sequence</code> <em>Required</em></dt>
-<dd>The navigation's position within the session, starting at 1. Read from the tracker's <code>SessionManager</code>, the shared one unless given another; give <code>SessionLogRecordProcessor</code> the same one so <code>session.id</code> matches. Persisted in <code>UserDefaults</code> under one key, which a new session overwrites.</dd>
-<dt><code>app.screen.name</code> <em>Optional</em></dt>
-<dd>Stamped by <code>ScreenLogRecordProcessor</code> when installed. Equals the destination.</dd>
+<dd>The navigation's position within the session, starting at 1. Read from the tracker's <code>SessionManager</code>, the shared one unless given another. Persisted in <code>UserDefaults</code> under one key, which a new session overwrites.</dd>
+<dt><code>session.id</code>, <code>session.previous_id</code>, <code>session.sampling_decision</code> <em>Required</em></dt>
+<dd>The session the sequence counts, set by the tracker. <code>SessionLogRecordProcessor</code> and <code>SessionSamplingLogRecordProcessor</code> keep them, so the number and the session agree even when the session changes before the record reaches them. <code>session.previous_id</code> is absent for a session with no predecessor.</dd>
+<dt><code>app.screen.name</code> <em>Required</em></dt>
+<dd>Set by the tracker to the destination. <code>ScreenLogRecordProcessor</code> keeps it, so another navigation cannot rename the event before it is exported.</dd>
 <dt>Custom attributes <em>Optional</em></dt>
 <dd>From <code>otelScreen(_:attributes:)</code> or the <code>attributes</code> passed to <code>setCurrent</code>. UIKit adds none.</dd>
 </dl>

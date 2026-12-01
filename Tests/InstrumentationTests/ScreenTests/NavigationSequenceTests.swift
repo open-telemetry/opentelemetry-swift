@@ -113,6 +113,25 @@ final class NavigationSequenceTests: XCTestCase {
     XCTAssertEqual(events.map { sequence($0) }, [1, 1])
   }
 
+  func testEventCarriesTheSessionItWasNumberedInOverTheProcessors() throws {
+    let recording = RecordingLogRecordProcessor()
+    let otherManager = try SessionManager(persistence: InMemorySessionPersistence())
+    OpenTelemetry.registerLoggerProvider(loggerProvider: LoggerProviderBuilder()
+      .with(processors: [SessionLogRecordProcessor(nextProcessor: recording, sessionManager: otherManager)])
+      .build())
+
+    makeTracker().setCurrent(screen: "Stories", type: .uikit)
+
+    let event = try XCTUnwrap(recording.records.first {
+      $0.eventName == FederatedSemanticConventions.EventName.appNavigationComplete.rawValue
+    })
+    let session = try XCTUnwrap(sessionManager.peekSession())
+    XCTAssertEqual(ScreenTestFixtures.string(event.attributes[SemanticConventions.Session.id.rawValue]), session.id)
+    XCTAssertEqual(ScreenTestFixtures.string(event.attributes[SessionConstants.sessionSamplingDecision]),
+                   session.samplingDecision.rawValue)
+    XCTAssertEqual(sequence(event), 1)
+  }
+
   func testConcurrentChangesNumberTransitionsInOrder() {
     let tracker = makeTracker()
     let names = (0 ..< 200).map { "Screen\($0)" }

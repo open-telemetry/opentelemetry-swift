@@ -22,9 +22,8 @@ import Sessions
 /// passes it, and the event is emitted even when the name repeats, because a push of a second
 /// instance of the same screen is still a navigation.
 ///
-/// Each event carries `app.navigation.sequence`, its position within the current session. The
-/// tracker reads the session from the same `SessionManager` that `SessionLogRecordProcessor`
-/// stamps `session.id` from, so the two agree.
+/// Each event carries `app.navigation.sequence`, its position within the current session, and
+/// that session's `session.id`, so the number and the session always agree.
 public final class ScreenTracker: @unchecked Sendable {
   /// Guards the screens and the navigation count, so a transition and its number are taken
   /// together and numbers rise in transition order. Never held while calling out: reading the
@@ -113,7 +112,7 @@ public final class ScreenTracker: @unchecked Sendable {
     // screen again.
     let sessionManager = self.sessionManager ?? SessionManagerProvider.getInstance()
     let readSession = sessionManager.getSession()
-    let numbered: (previous: String?, navigation: NavigationType?, sequence: Int)? = lock.withLock {
+    let numbered: (previous: String?, navigation: NavigationType?, session: Session, sequence: Int)? = lock.withLock {
       // The first screen of the process is `initial` unless the caller says otherwise.
       let navigation = _tracksNavigation ? navigation ?? (_currentScreen == nil ? .initial : nil) : nil
       guard _currentScreen != screen || navigation != nil else { return nil }
@@ -123,12 +122,13 @@ public final class ScreenTracker: @unchecked Sendable {
       // A session started since the read above takes this number, so a late transition never
       // numbers an old session after a newer one has started counting.
       let session = sessionManager.peekSession() ?? readSession
-      return (_previousScreen, navigation, navigationSequence.next(sessionId: session.id))
+      return (_previousScreen, navigation, session, navigationSequence.next(sessionId: session.id))
     }
     guard let numbered else { return }
 
     emitNavigationComplete(screen: screen,
                            previousScreen: numbered.previous,
+                           session: numbered.session,
                            sequence: numbered.sequence,
                            navigation: numbered.navigation,
                            type: type,
@@ -141,18 +141,20 @@ public final class ScreenTracker: @unchecked Sendable {
 
   /// Emits one `app.navigation.complete` event, matching `opentelemetry-android`.
   ///
-  /// `app.screen.name` is not set here. The current screen is already this one, so
-  /// `ScreenLogRecordProcessor` stamps it, and an application running without that processor
-  /// still gets the destination name.
+  /// The event carries its own `app.screen.name` and the session it was numbered in. The
+  /// processors keep attributes a record already has, and by the time they run, another
+  /// navigation or a new session may have replaced what they would read.
   private func emitNavigationComplete(screen: String,
                                       previousScreen: String?,
+                                      session: Session,
                                       sequence: Int,
                                       navigation: NavigationType?,
                                       type: ScreenType,
                                       timestamp: Date,
                                       logger: Logger,
                                       attributes: [String: AttributeValue]) {
-    var eventAttributes = attributes
+    var eventAttributes = attributes.merging(session.samplingAttributes) { _, sessionValue in sessionValue }
+    eventAttributes[SemanticConventions.App.screenName.rawValue] = .string(screen)
     eventAttributes[FederatedSemanticConventions.App.navigationDestinationName.rawValue] = .string(screen)
     eventAttributes[FederatedSemanticConventions.App.screenType.rawValue] = .string(type.attributeValue)
     eventAttributes[FederatedSemanticConventions.App.navigationSequence.rawValue] = .int(sequence)

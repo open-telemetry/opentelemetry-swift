@@ -150,6 +150,14 @@ final class ScreenTrackerTests: XCTestCase {
     XCTAssertEqual(ScreenTestFixtures.string(event?.attributes[FederatedSemanticConventions.App.screenType.rawValue]), "uikit")
   }
 
+  func testEventNamesItsOwnScreenWithoutTheLogProcessor() {
+    tracker.setCurrent(screen: "Stories", type: .uikit)
+    tracker.setCurrent(screen: "Comments", type: .uikit)
+
+    XCTAssertEqual(navigationEvents().map { ScreenTestFixtures.string($0.attributes[SemanticConventions.App.screenName.rawValue]) },
+                   ["Stories", "Comments"])
+  }
+
   func testFirstScreenHasNoPreviousName() {
     tracker.setCurrent(screen: "Stories", type: .uikit)
 
