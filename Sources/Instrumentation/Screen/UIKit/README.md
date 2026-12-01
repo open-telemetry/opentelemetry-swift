@@ -122,7 +122,7 @@ A screen that appears with no matching call gets `modal` if UIKit flags it as be
 
 <dl>
 <dt>Gaps</dt>
-<dd>Custom containers that neither use these calls nor forward appearance callbacks report screens with no type, or not at all. A subclass that skips <code>super</code> is invisible. With several windows or scenes, a dismissal walks the presenter's window only. Unverified: iPad, popovers, nested sheets, split views, page view controllers, and <code>show</code> or <code>showDetailViewController</code>. SwiftUI's private containers call the same methods, but their calls never match a UIKit screen, so they label nothing; the SwiftUI front end reports those screens.</dd>
+<dd>Custom containers that neither use these calls nor forward appearance callbacks report screens with no type, or not at all. A subclass that skips <code>super</code> is invisible. A view controller that loads, appears or navigates off the main thread, which UIKit does not support, runs as if uninstrumented: it reports nothing and records no span. With several windows or scenes, a dismissal walks the presenter's window only. Unverified: iPad, popovers, nested sheets, split views, page view controllers, and <code>show</code> or <code>showDetailViewController</code>. SwiftUI's private containers call the same methods, but their calls never match a UIKit screen, so they label nothing; the SwiftUI front end reports those screens.</dd>
 <dt>Opting out</dt>
 <dd><code>ScreenTracker(tracksNavigation: false)</code>, set before <code>install</code>, leaves <code>viewDidDisappear(_:)</code> and the container calls unswizzled. The current screen is then the last one to appear, and events carry no type.</dd>
 </dl>

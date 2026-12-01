@@ -7,8 +7,9 @@ Register the processors every front end shares. See the [Screen README](../READM
 Register providers before installing a front end; the first screen can appear at once.
 
 ```swift
-import ScreenInstrumentation
+import OpenTelemetryApi
 import OpenTelemetrySdk
+import ScreenInstrumentation
 
 let tracerProvider = TracerProviderBuilder()
   .with(resource: resource)
@@ -30,7 +31,7 @@ Put `ScreenSpanProcessor` before the exporter, and wrap the exporter in `ScreenL
 
 Then install [UIKit](../UIKit/README.md), mark [SwiftUI](../SwiftUI/README.md) screens, or both. Mixed apps leave `tracksHostingControllers` off to avoid reporting a view twice.
 
-Navigation tracking is on by default. To turn it off, register a tracker before installing a front end:
+Navigation tracking is on by default. Turning it off keeps every `app.navigation.complete` event, but the front ends stop following the navigation stack: the current screen is the last one to appear, so a dismissed sheet stays current, and no event carries `app.navigation.type`. To turn it off, register a tracker before calling the UIKit `install()` or showing the first SwiftUI screen:
 
 ```swift
 ScreenTrackerProvider.register(screenTracker: ScreenTracker(tracksNavigation: false))

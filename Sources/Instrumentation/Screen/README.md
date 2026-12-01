@@ -96,6 +96,8 @@ Read arrival time from the event and drawing time from the span. Neither timesta
 `ScreenTrackerProvider` holds the one tracker the processors and front ends share. Register a tracker before anything reads it, or let the first caller create a default one.
 
 ```swift
+import OpenTelemetryApi
+import OpenTelemetrySdk
 import ScreenInstrumentation
 
 // 1. Optional: share a configured tracker.
