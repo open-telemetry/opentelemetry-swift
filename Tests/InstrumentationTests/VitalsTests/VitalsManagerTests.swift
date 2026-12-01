@@ -308,6 +308,30 @@ final class VitalsManagerTests: XCTestCase {
     XCTAssertEqual(values.all, [nil])
   }
 
+  /// The main thread is blocked here, so every background reader finds the first refresh pending.
+  @MainActor
+  func testBackgroundReadersShareOnePendingBatteryRefresh() {
+    let battery = FakeBattery(level: 0.4)
+    let manager = VitalsManager(FakeProcessReader(), battery: battery, configuration: VitalsConfig(batteryExpiration: 0))
+    let readFromBackground = {
+      let done = DispatchSemaphore(value: 0)
+      DispatchQueue.global().async {
+        DispatchQueue.concurrentPerform(iterations: 100) { _ in _ = manager.batteryCharge }
+        done.signal()
+      }
+      XCTAssertEqual(done.wait(timeout: .now() + 10), .success)
+      self.drainMainQueue()
+    }
+
+    readFromBackground()
+    XCTAssertEqual(battery.levelReads, 1)
+
+    readFromBackground()
+    XCTAssertEqual(battery.levelReads, 2)
+    XCTAssertEqual(manager.batteryCharge, 0.4)
+    XCTAssertEqual(battery.levelReads, 3)
+  }
+
   @MainActor
   func testTheChargeIsRoundedToThousandths() {
     let battery = FakeBattery(level: 0.8500001)

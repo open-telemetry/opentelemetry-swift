@@ -138,7 +138,7 @@ The module doesn't add up `thread_info` over `task_threads`, as many CPU readers
 <dt>Value</dt>
 <dd>DeviceKit's <code>batteryLevel</code>, in whole percent, over 100. On visionOS, where DeviceKit has no battery API, <code>UIDevice</code>'s level, rounded to thousandths. DeviceKit turns monitoring on and off for each reading and reports an unknown state as full, so the module asks it only when monitoring is on and <code>UIDevice</code> or <code>WKInterfaceDevice</code> reports a known state and level.</dd>
 <dt>Detection</dt>
-<dd>Read on the main thread, where the class must be used. Telemetry on the main thread reads it at once. Elsewhere it takes the last reading, if that is at most a minute old, or twice <code>batteryExpiration</code> if longer, and asks the main thread for another without waiting, since waiting could deadlock.</dd>
+<dd>Read on the main thread, where the class must be used. Telemetry on the main thread reads it at once. Elsewhere it takes the last reading, if that is at most a minute old, or twice <code>batteryExpiration</code> if longer, and asks the main thread for another without waiting, since waiting could deadlock. While one request waits, telemetry makes no other, even with a <code>batteryExpiration</code> of zero.</dd>
 <dt>Battery monitoring</dt>
 <dd>At the first reading, if monitoring is off, it is turned on. It is never turned on again, and never off. If the app turns it off later, readings stop. The module can't tell an app that turned monitoring off before that from one that never touched it.</dd>
 <dt>Gaps</dt>

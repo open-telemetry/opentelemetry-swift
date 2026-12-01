@@ -47,6 +47,7 @@ public final class VitalsManager: @unchecked Sendable {
   private var memoryAttempt: UInt64?
   private var memory: Int?
   private var batteryAttempt: UInt64?
+  private var isBatteryRefreshPending = false
   private var battery: (charge: Double, time: UInt64)?
 
   private struct CPUSample {
@@ -158,10 +159,13 @@ public final class VitalsManager: @unchecked Sendable {
     memory = processReader.memoryFootprint().map { Int(clamping: $0) }
   }
 
-  /// Claims the refresh, so of several threads only one carries it out.
+  /// Claims the refresh, so of several threads only one carries it out, and none claims another
+  /// while one waits for the main thread.
   private func claimBatteryRefreshIfDue(at now: UInt64) -> Bool {
-    guard configuration.battery, Self.isDue(batteryAttempt, after: batteryExpiration, at: now) else { return false }
+    guard configuration.battery, !isBatteryRefreshPending,
+          Self.isDue(batteryAttempt, after: batteryExpiration, at: now) else { return false }
     batteryAttempt = now
+    isBatteryRefreshPending = true
     return true
   }
 
@@ -200,6 +204,7 @@ public final class VitalsManager: @unchecked Sendable {
     let charge = batteryReader.charge()
     lock.withLock {
       battery = charge.map { ($0, processReader.now()) }
+      isBatteryRefreshPending = false
     }
   }
 
