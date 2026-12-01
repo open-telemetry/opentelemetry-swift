@@ -105,35 +105,41 @@ public final class VitalsManager: @unchecked Sendable {
     readings().batteryCharge
   }
 
-  /// The current readings as attributes to add to `existing`, without those that are unavailable.
+  /// The current readings as attributes to add to `existing`, without those that are unavailable,
+  /// and at most `capacity` of them.
   ///
-  /// The CPU attributes are parts of one measurement, so if one is there already, none is added. The
-  /// thread attributes, which describe the calling thread, go together in the same way.
-  func attributes(addingTo existing: [String: AttributeValue] = [:]) -> [String: AttributeValue] {
+  /// The CPU attributes are parts of one measurement, so they are added together or not at all: not
+  /// if one is there already, nor if all three don't fit. The thread attributes, which describe the
+  /// calling thread, go together in the same way. Groups that fit are added in the order CPU,
+  /// thread, memory, battery.
+  func attributes(addingTo existing: [String: AttributeValue] = [:],
+                  capacity: Int = .max) -> [String: AttributeValue] {
     let readings = readings()
-    var attributes: [String: AttributeValue] = [:]
+    var groups: [[String: AttributeValue]] = []
     if let cpu = readings.cpu {
-      let group: [String: AttributeValue] = [
+      groups.append([
         FederatedSemanticConventions.Process.cpuUtilization.rawValue: .double(cpu.utilization),
         FederatedSemanticConventions.Process.cpuUsedTime.rawValue: .double(cpu.usedTime),
         FederatedSemanticConventions.Process.cpuAvailableTime.rawValue: .double(cpu.availableTime)
-      ]
-      if group.keys.allSatisfy({ existing[$0] == nil }) {
-        attributes = group
-      }
+      ])
     }
     if configuration.thread, let identifier = Device.currentThreadID {
-      let group: [String: AttributeValue] = [
+      groups.append([
         SemanticConventions.Thread.id.rawValue: .int(Int(clamping: identifier)),
         FederatedSemanticConventions.Thread.isMain.rawValue: .bool(Device.isMainThread)
-      ]
-      if group.keys.allSatisfy({ existing[$0] == nil }) {
-        attributes.merge(group) { $1 }
-      }
+      ])
     }
-    attributes[FederatedSemanticConventions.Process.memoryUsage.rawValue] = readings.memoryUsage.map { .int($0) }
-    attributes[FederatedSemanticConventions.Hw.batteryCharge.rawValue] = readings.batteryCharge.map { .double($0) }
-    return attributes.filter { existing[$0.key] == nil }
+    if let memoryUsage = readings.memoryUsage {
+      groups.append([FederatedSemanticConventions.Process.memoryUsage.rawValue: .int(memoryUsage)])
+    }
+    if let batteryCharge = readings.batteryCharge {
+      groups.append([FederatedSemanticConventions.Hw.batteryCharge.rawValue: .double(batteryCharge)])
+    }
+    var attributes: [String: AttributeValue] = [:]
+    for group in groups where attributes.count + group.count <= capacity && group.keys.allSatisfy({ existing[$0] == nil }) {
+      attributes.merge(group) { $1 }
+    }
+    return attributes
   }
 
   func readings() -> Readings {

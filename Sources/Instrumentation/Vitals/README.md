@@ -86,6 +86,8 @@ A negative or undefined expiration counts as zero, which takes a new memory or b
 
 A span takes the readings current when it starts, a log record those current when it is emitted. An attribute already there is left alone, and the others are still added, except that the three CPU attributes go together: if one is there, none is added. The two thread attributes do the same.
 
+No group is added that would take a span or record past its attribute count limit: the span's [`SpanLimits`](../../OpenTelemetrySdk/Trace/SpanLimits.swift), or the `LogLimits` passed to `VitalsLogRecordProcessor(nextProcessor:vitalsManager:logLimits:)`. A log record can't tell a processor its limits, so pass the ones the logger provider was built with. Groups that fit are added in the order CPU, thread, memory, battery.
+
 Readings are taken on demand, and each is shared by all the telemetry until it expires. No timer runs. On an iPhone 16 Pro Max (iOS 27.2.1), in a release build, returning cached readings costs about 0.09 µs, a new memory reading 1.0 µs, a new battery reading 1.2 µs, and starting and ending a span 1.9 µs, against 1.1 µs without the processor. The thread attributes account for about 0.5 µs of that. Apple warns that [`task_info`](https://developer.apple.com/documentation/os/os_proc_available_memory), the source of the memory reading, "is an expensive call".
 
 ### `process.cpu.*`

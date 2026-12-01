@@ -8,7 +8,7 @@ import OpenTelemetryApi
 import OpenTelemetrySdk
 
 /// Adds CPU, memory and battery readings, and the current thread, to every span as it starts. A reading the span already
-/// carries is left alone.
+/// carries is left alone, and a group of attributes that would pass the span's attribute limit is left off whole.
 public final class VitalsSpanProcessor: SpanProcessor {
   public let isStartRequired = true
   public let isEndRequired = false
@@ -23,7 +23,8 @@ public final class VitalsSpanProcessor: SpanProcessor {
 
   public func onStart(parentContext: SpanContext?, span: ReadableSpan) {
     let manager = injectedManager ?? VitalsManagerProvider.getInstance()
-    for (key, value) in manager.attributes(addingTo: span.getAttributes()) {
+    let capacity = (span as? SpanSdk).map { $0.maxNumberOfAttributes - $0.totalAttributeCount } ?? .max
+    for (key, value) in manager.attributes(addingTo: span.getAttributes(), capacity: capacity) {
       span.setAttribute(key: key, value: value)
     }
   }

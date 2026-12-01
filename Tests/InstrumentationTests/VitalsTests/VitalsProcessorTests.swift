@@ -29,6 +29,16 @@ final class VitalsProcessorTests: XCTestCase {
     "hw.battery.charge": .double(0.5)
   ]
 
+  /// What fits in each number of free attribute slots, from 0 to 7: whole groups, in the order CPU,
+  /// thread, memory, battery.
+  private var fittingBySlots: [[String: AttributeValue]] {
+    let cpu = expected.filter { $0.key.hasPrefix("process.cpu.") }
+    let thread = expected.filter { [threadIDKey, isMainKey].contains($0.key) }
+    let memory = expected.filter { $0.key == memoryKey }
+    let union = { (groups: [[String: AttributeValue]]) in groups.reduce(into: [:]) { $0.merge($1) { $1 } } }
+    return [[:], memory, thread, cpu, union([cpu, memory]), union([cpu, thread]), union([cpu, thread, memory]), expected]
+  }
+
   private var process: FakeProcessReader!
 
   override func setUp() {
@@ -88,6 +98,17 @@ final class VitalsProcessorTests: XCTestCase {
 
       XCTAssertEqual(try attributes(of: span),
                      expected.filter { !cpuKeys.contains($0.key) }.merging([key: .double(7)]) { $1 })
+    }
+  }
+
+  func testASpanGetsOnlyTheGroupsThatFitItsAttributeLimit() throws {
+    for (slots, fitting) in fittingBySlots.enumerated() {
+      let limits = SpanLimits().settingAttributeCountLimit(UInt(1 + slots))
+      let span = span(VitalsSpanProcessor(vitalsManager: makeManager()), limits: limits) {
+        $0.setAttribute(key: "own", value: "kept")
+      }
+
+      XCTAssertEqual(try attributes(of: span), fitting.merging(["own": .string("kept")]) { $1 }, "\(slots) free")
     }
   }
 
@@ -175,6 +196,24 @@ final class VitalsProcessorTests: XCTestCase {
     XCTAssertEqual(next.records.map(\.attributes), [expected.merging([batteryKey: .double(0.1)]) { $1 }])
   }
 
+  func testALogRecordGetsOnlyTheGroupsThatFitItsLimits() {
+    for (slots, fitting) in fittingBySlots.enumerated() {
+      let next = RecordingLogRecordProcessor()
+      VitalsLogRecordProcessor(nextProcessor: next, vitalsManager: makeManager(), logLimits: LogLimits(maxAttributeCount: 1 + slots))
+        .onEmit(logRecord: record(["own": .string("kept")]))
+
+      XCTAssertEqual(next.records.map(\.attributes), [fitting.merging(["own": .string("kept")]) { $1 }], "\(slots) free")
+    }
+  }
+
+  func testALogRecordGetsNoReadingsWhenItsLimitAllowsNoAttributes() {
+    let next = RecordingLogRecordProcessor()
+    VitalsLogRecordProcessor(nextProcessor: next, vitalsManager: makeManager(), logLimits: LogLimits(maxAttributeCount: 0))
+      .onEmit(logRecord: record())
+
+    XCTAssertEqual(next.records.map(\.attributes), [[:]])
+  }
+
   func testARecordIsForwardedWhenNothingIsAvailable() {
     let next = RecordingLogRecordProcessor()
     let manager = VitalsManager(process, configuration: VitalsConfig(cpu: false, memory: false, battery: false, thread: false))
@@ -207,8 +246,10 @@ final class VitalsProcessorTests: XCTestCase {
 
   // MARK: - Helpers
 
-  private func span(_ processor: VitalsSpanProcessor, configure: (SpanBuilder) -> Void = { _ in }) -> Span {
-    let builder = TracerProviderBuilder().add(spanProcessor: processor).build()
+  private func span(_ processor: VitalsSpanProcessor,
+                    limits: SpanLimits = SpanLimits(),
+                    configure: (SpanBuilder) -> Void = { _ in }) -> Span {
+    let builder = TracerProviderBuilder().with(spanLimits: limits).add(spanProcessor: processor).build()
       .get(instrumentationName: "test").spanBuilder(spanName: "span")
     configure(builder)
     return builder.startSpan()
