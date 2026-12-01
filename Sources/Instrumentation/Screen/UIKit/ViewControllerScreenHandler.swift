@@ -189,9 +189,9 @@
     /// unanimated one can finish before `viewDidDisappear(_:)`, so a presentation this front end
     /// recorded that has lost its presenter counts as dismissed too.
     ///
-    /// A presentation whose content another front end reported, such as a `UIHostingController`
-    /// showing a SwiftUI screen, is never the current view controller, so its own disappearance
-    /// stands in for the screen's.
+    /// A presentation over a UIKit screen whose content another front end reported, such as a
+    /// `UIHostingController` showing a SwiftUI screen, is never the current view controller, so
+    /// its own disappearance stands in for the screen's.
     func onViewDidDisappear(_ viewController: UIViewController, now: Date = Date()) {
       guard screenTracker.tracksNavigation,
             viewController === currentViewController || showsAnotherFrontEndsScreen(viewController),
@@ -216,10 +216,14 @@
       screenTracker.setCurrent(screen: before.screen, type: before.type, navigation: .dismiss, timestamp: now)
     }
 
-    /// Whether `viewController` is a presentation this front end saw begin, and the current screen
-    /// has since become one that this front end did not report.
+    /// Whether `viewController` is a presentation this front end saw begin over a UIKit screen, and
+    /// the current screen has since become one that this front end did not report.
+    ///
+    /// A presentation that began over a SwiftUI screen is left to the SwiftUI front end: SwiftUI
+    /// presents its own sheets through `present`, and reports their dismissal itself.
     private func showsAnotherFrontEndsScreen(_ viewController: UIViewController) -> Bool {
-      guard let before = screensBeforePresentation[ObjectIdentifier(viewController)] else { return false }
+      guard let before = screensBeforePresentation[ObjectIdentifier(viewController)],
+            before.type == .uikit else { return false }
       return screenTracker.currentScreenType != .uikit && screenTracker.currentScreen != before.screen
     }
 

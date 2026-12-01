@@ -512,6 +512,20 @@ import OpenTelemetryApi
     }
 
     @MainActor
+    func testDismissingASheetSwiftUIPresentedOverItsOwnScreenIsLeftToSwiftUI() {
+      let handler = makeHandler()
+      tracker.setCurrent(screen: "Settings", type: .swiftui)
+      let sheet = DemoHostingController()
+
+      handler.recordPresentation(of: sheet, by: UIViewController())
+      tracker.setCurrent(screen: "Session Config", type: .swiftui)
+      handler.onViewDidDisappear(sheet)
+
+      XCTAssertEqual(navigationEvents().count, 2)
+      XCTAssertEqual(tracker.currentScreen, "Session Config")
+    }
+
+    @MainActor
     func testDismissingAnUntrackedPresentationThatChangedNothingReportsNothing() {
       let handler = makeHandler()
       let home = StoriesViewController()
