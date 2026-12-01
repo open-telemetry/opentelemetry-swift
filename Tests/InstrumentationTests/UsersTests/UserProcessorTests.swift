@@ -18,7 +18,7 @@ final class UserProcessorTests: XCTestCase {
     try super.setUpWithError()
     previous = UserManagerProvider.holder.replace(with: nil)
     manager = UserManager(userDefaults: try makeDefaults())
-    manager.setUserHash("user-1")
+    manager.replaceUserHash("user-1")
   }
 
   override func tearDown() {
@@ -38,7 +38,7 @@ final class UserProcessorTests: XCTestCase {
 
   func testASpanKeepsTheUserWhoStartedIt() throws {
     let span = span(UserSpanProcessor(userManager: manager))
-    manager.setUserHash("user-2")
+    manager.replaceUserHash("user-2")
 
     XCTAssertEqual(try attributes(of: span)[key], .string("user-1"))
   }
@@ -72,7 +72,7 @@ final class UserProcessorTests: XCTestCase {
   func testSpansStartedWhileManagersAreRegisteredCarryOneOfTheirHashes() throws {
     let managers = try ["user-a", "user-b"].map { hash in
       let manager = UserManager(userDefaults: try makeDefaults())
-      manager.setUserHash(hash)
+      manager.replaceUserHash(hash)
       return manager
     }
     UserManagerProvider.register(userManager: managers[0])
@@ -108,6 +108,37 @@ final class UserProcessorTests: XCTestCase {
     UserLogRecordProcessor(nextProcessor: next, userManager: manager).onEmit(logRecord: record([key: .string("producer")]))
 
     XCTAssertEqual(next.records.map { $0.attributes[key] }, [.string("producer")])
+  }
+
+  func testALogRecordAtTheAttributeCountLimitGetsNoUserHash() {
+    let next = RecordingLogRecordProcessor()
+    LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeCount: 1))
+      .with(processors: [UserLogRecordProcessor(nextProcessor: next, userManager: manager,
+                                                logLimits: LogLimits(maxAttributeCount: 1))])
+      .build().get(instrumentationScopeName: "test").logRecordBuilder()
+      .setAttributes(["own": .string("kept")])
+      .emit()
+
+    XCTAssertEqual(next.records.map(\.attributes), [["own": .string("kept")]])
+  }
+
+  func testALogRecordUnderAZeroAttributeLimitGetsNoUserHash() {
+    let next = RecordingLogRecordProcessor()
+    LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeCount: 0))
+      .with(processors: [UserLogRecordProcessor(nextProcessor: next, userManager: manager,
+                                                logLimits: LogLimits(maxAttributeCount: 0))])
+      .build().get(instrumentationScopeName: "test").logRecordBuilder()
+      .emit()
+
+    XCTAssertEqual(next.records.map(\.attributes), [[:]])
+  }
+
+  func testTheLogProcessorTruncatesTheUserHashToTheLengthLimit() {
+    let next = RecordingLogRecordProcessor()
+    UserLogRecordProcessor(nextProcessor: next, userManager: manager, logLimits: LogLimits(maxAttributeLength: 4))
+      .onEmit(logRecord: record())
+
+    XCTAssertEqual(next.records.map { $0.attributes[key] }, [.string("user")])
   }
 
   func testTheLogProcessorReadsAManagerRegisteredAfterIt() {
@@ -150,11 +181,11 @@ final class UserProcessorTests: XCTestCase {
                                    file: StaticString = #filePath, line: UInt = #line,
                                    stampedHash: @escaping @Sendable () -> AttributeValue?) {
     let hashes = (0 ..< 500).map { "user-\($0)" }
-    manager.setUserHash(hashes[0])
+    manager.replaceUserHash(hashes[0])
     let failures = Recorder()
     DispatchQueue.concurrentPerform(iterations: 8) { thread in
       if thread == 0 {
-        hashes.dropFirst().forEach(manager.setUserHash)
+        hashes.dropFirst().forEach(manager.replaceUserHash)
         return
       }
       var latest = 0

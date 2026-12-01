@@ -13,7 +13,7 @@ import Foundation
 ///
 /// The first manager to find nothing stored generates a random value and stores it, so telemetry
 /// from one installation correlates before the app knows who the user is. Raw identifiers passed to
-/// `setRawUserHash(_:)` are hashed at once, and never stored, stamped or logged.
+/// `setHashedUser(_:)` are hashed at once, and never stored, stamped or logged.
 ///
 /// Use one manager per storage key, in one process: each reads storage only when it is created.
 ///
@@ -48,10 +48,10 @@ public final class UserManager: NSObject, @unchecked Sendable {
   /// Restores the stored hash, or generates and stores a random one.
   ///
   /// - Parameters:
-  ///   - hashKey: The secret that keys `setRawUserHash(_:)`. Pass one to give a user the same hash
+  ///   - hashKey: The secret that keys `setHashedUser(_:)`. Pass one to give a user the same hash
   ///     on every device. Defaults to a random key of this installation, which gives a user a
   ///     different hash on each. An empty key counts as none. A new key takes effect at the next
-  ///     `setRawUserHash(_:)`.
+  ///     `setHashedUser(_:)`.
   ///   - userDefaults: Where the hash is stored.
   ///   - storageKey: The key it is stored under.
   public convenience init(hashKey: Data? = nil,
@@ -91,26 +91,20 @@ public final class UserManager: NSObject, @unchecked Sendable {
     ///
     /// - Warning: This method receives personal data. The hash it makes is a pseudonym, not
     ///   anonymous data: it still links one user's telemetry, and whoever holds the key can test
-    ///   guesses at an identifier. Pass only what you may process for this purpose. If you can hash
-    ///   on a server, use `setUserHash(_:)` and keep raw identifiers out of this library.
+    ///   guesses at an identifier. Pass only what you may process for this purpose.
     ///
     /// - Parameter identifiers: What identifies the user. A list with nothing in it, or only empty
     ///   strings, changes nothing.
-    public func setRawUserHash(_ identifiers: [String]) {
+    public func setHashedUser(_ identifiers: [String]) {
       guard identifiers.contains(where: { !$0.isEmpty }) else { return }
       let key = SymmetricKey(data: hashKey ?? installationKey())
       let code = HMAC<SHA256>.authenticationCode(for: Self.encode(identifiers), using: key)
-      setUserHash(Self.hex(Data(code)))
+      replaceUserHash(Self.hex(Data(code)))
     }
   #endif
 
-  /// Sets a hash the app computed, stamped exactly as given.
-  ///
-  /// - Warning: Nothing is hashed here. A raw identifier passed by mistake is stored and exported.
-  ///
-  /// - Parameter hash: A value the app has made safe to export. An empty string changes nothing.
-  public func setUserHash(_ hash: String) {
-    guard !hash.isEmpty else { return }
+  /// Sets and stores `hash`, and posts `didChangeNotification` if it changed.
+  func replaceUserHash(_ hash: String) {
     let changed: Bool = lock.withLock {
       pendingWrites[storageKey] = hash
       guard _userHash != hash else { return false }
@@ -126,7 +120,7 @@ public final class UserManager: NSObject, @unchecked Sendable {
   /// Replaces the hash with a new random value, for example after the user signs out. The key of
   /// this installation stays, so a user who signs in again gets the same hash.
   public func reset() {
-    setUserHash(Self.hex(Self.randomBytes()))
+    replaceUserHash(Self.hex(Self.randomBytes()))
   }
 
   /// Writes what is pending, in the order it was set. If another call is already writing, it takes

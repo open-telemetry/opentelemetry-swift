@@ -15,7 +15,7 @@ struct UserChange {
   let after: String
   /// `user.hash` on a span started after the change, read back from the span.
   let stamped: String?
-  /// Whether any raw identifier is in the app's UserDefaults.
+  /// Whether any raw identifier is a value in the app's UserDefaults.
   let isRawStored: Bool
 
   var isChanged: Bool { before != after }
@@ -31,9 +31,9 @@ struct UserChange {
     let stamped = (span as? ReadableSpan)?.getAttributes()[SemanticConventions.User.hash.rawValue]?.description
     span.end()
     let defaults = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "") ?? [:]
-    let stored = defaults.values.map { "\($0)" }
+    let stored = defaults.values.compactMap { $0 as? String }
     return UserChange(action: action, before: before, after: manager.userHash, stamped: stamped,
-                      isRawStored: raw.contains { identifier in stored.contains { $0.contains(identifier) } })
+                      isRawStored: raw.contains { stored.contains($0) })
   }
 }
 
@@ -41,7 +41,6 @@ struct UserIdEditorView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var accountId = ""
   @State private var email = ""
-  @State private var hash = ""
   @State private var userHash = UserManagerProvider.getInstance().userHash
   @State private var changeCount = 0
   @State private var change: UserChange?
@@ -75,28 +74,15 @@ struct UserIdEditorView: View {
         Section {
           field("Account ID", text: $accountId)
           field("Email", text: $email)
-          Button("Hash and Set") {
+          Button("Set Hashed User") {
             let identifiers = identifiers
-            apply("setRawUserHash", raw: identifiers) { $0.setRawUserHash(identifiers) }
+            apply("setHashedUser", raw: identifiers) { $0.setHashedUser(identifiers) }
           }
           .disabled(identifiers.isEmpty)
         } header: {
           Text("Raw identifiers")
         } footer: {
           Text("Hashed at once with a key of this installation. Never stored, stamped or logged.")
-        }
-
-        Section {
-          field("Hash", text: $hash)
-          Button("Set Hash") {
-            let hash = hash
-            apply("setUserHash") { $0.setUserHash(hash) }
-          }
-          .disabled(hash.isEmpty)
-        } header: {
-          Text("A hash made elsewhere")
-        } footer: {
-          Text("Stamped exactly as given, so don't enter a raw identifier here.")
         }
 
         Section {

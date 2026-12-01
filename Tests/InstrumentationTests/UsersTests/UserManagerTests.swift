@@ -41,26 +41,9 @@ final class UserManagerTests: XCTestCase {
     XCTAssertNotEqual(first.userHash, second.userHash)
   }
 
-  func testSetReplacesAndStoresTheHash() {
-    let manager = UserManager(userDefaults: defaults)
-    manager.setUserHash("user-1")
-
-    XCTAssertEqual(manager.userHash, "user-1")
-    XCTAssertEqual(UserManager(userDefaults: defaults).userHash, "user-1")
-  }
-
-  func testSettingAnEmptyHashChangesNothing() {
-    let manager = UserManager(userDefaults: defaults)
-    let original = manager.userHash
-    manager.setUserHash("")
-
-    XCTAssertEqual(manager.userHash, original)
-    XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), original)
-  }
-
   func testResetGeneratesAndStoresANewHash() {
     let manager = UserManager(userDefaults: defaults)
-    manager.setUserHash("user-1")
+    manager.replaceUserHash("user-1")
     manager.reset()
 
     assertRandomHash(manager.userHash)
@@ -75,10 +58,9 @@ final class UserManagerTests: XCTestCase {
     ) { _ in seen.append(manager.userHash) }
     defer { NotificationCenter.default.removeObserver(observer) }
 
-    manager.setUserHash("user-1")
-    manager.setUserHash("user-1")
-    manager.setUserHash("")
-    manager.setUserHash("user-2")
+    manager.replaceUserHash("user-1")
+    manager.replaceUserHash("user-1")
+    manager.replaceUserHash("user-2")
 
     XCTAssertEqual(seen.values, ["user-1", "user-2"])
   }
@@ -91,9 +73,9 @@ final class UserManagerTests: XCTestCase {
 
   func testSettingTheCurrentHashOverwritesAnotherManagersValue() {
     let manager = UserManager(userDefaults: defaults)
-    manager.setUserHash("user-1")
+    manager.replaceUserHash("user-1")
     UserManager(userDefaults: defaults).reset()
-    manager.setUserHash("user-1")
+    manager.replaceUserHash("user-1")
 
     XCTAssertEqual(UserManager(userDefaults: defaults).userHash, "user-1")
   }
@@ -105,10 +87,10 @@ final class UserManagerTests: XCTestCase {
     let seen = Recorder()
     defaults.onNextSet = {
       seen.append(manager.userHash)
-      manager.setUserHash("user-2")
+      manager.replaceUserHash("user-2")
     }
 
-    manager.setUserHash("user-1")
+    manager.replaceUserHash("user-1")
 
     XCTAssertEqual(seen.values, ["user-1"])
     XCTAssertEqual(manager.userHash, "user-2")
@@ -124,13 +106,13 @@ final class UserManagerTests: XCTestCase {
     let outcome = Recorder()
     defaults.onNextSet = {
       DispatchQueue.global().async {
-        manager.setUserHash("user-2")
+        manager.replaceUserHash("user-2")
         otherCallReturned.signal()
       }
       outcome.append(otherCallReturned.wait(timeout: .now() + 5) == .success ? "returned" : "deadlocked")
     }
     DispatchQueue.global().async {
-      manager.setUserHash("user-1")
+      manager.replaceUserHash("user-1")
       writeFinished.fulfill()
     }
 
@@ -142,7 +124,7 @@ final class UserManagerTests: XCTestCase {
 
   func testConcurrentChangesLeaveMemoryAndStorageInAgreement() {
     let manager = UserManager(userDefaults: defaults)
-    DispatchQueue.concurrentPerform(iterations: 200) { manager.setUserHash("user-\($0)") }
+    DispatchQueue.concurrentPerform(iterations: 200) { manager.replaceUserHash("user-\($0)") }
 
     XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), manager.userHash)
   }
@@ -150,7 +132,7 @@ final class UserManagerTests: XCTestCase {
   func testEachConcurrentChangePostsOneNotification() {
     let manager = UserManager(userDefaults: defaults)
     let posted = recordNotifications(from: manager)
-    DispatchQueue.concurrentPerform(iterations: 200) { manager.setUserHash("user-\($0)") }
+    DispatchQueue.concurrentPerform(iterations: 200) { manager.replaceUserHash("user-\($0)") }
 
     XCTAssertEqual(posted.values.count, 200)
   }
@@ -159,7 +141,7 @@ final class UserManagerTests: XCTestCase {
     for round in 0 ..< 500 {
       let manager = UserManager(userDefaults: defaults)
       let posted = recordNotifications(from: manager)
-      performTogether(threads: 4) { manager.setUserHash("user-\(round)") }
+      performTogether(threads: 4) { manager.replaceUserHash("user-\(round)") }
 
       XCTAssertEqual(posted.values, ["user-\(round)"])
     }
@@ -186,9 +168,18 @@ final class UserManagerTests: XCTestCase {
       XCTAssertEqual(hash(identifiers), "37380a703a390f8bbc1782cc6665c86e72416f93d0d998cb53cdf24b34bbef1e")
     }
 
+    func testAHashedUserReplacesAndStoresTheHash() {
+      let manager = UserManager(userDefaults: defaults)
+      let original = manager.userHash
+      manager.setHashedUser(identifiers)
+
+      XCTAssertNotEqual(manager.userHash, original)
+      XCTAssertEqual(UserManager(userDefaults: defaults).userHash, manager.userHash)
+    }
+
     func testNoRawIdentifierIsStored() {
       let manager = UserManager(userDefaults: defaults)
-      manager.setRawUserHash(identifiers)
+      manager.setHashedUser(identifiers)
 
       let stored = String(describing: defaults.persistentDomain(forName: defaults.name) ?? [:]) + String(describing: UserDefaults.standard.dictionaryRepresentation())
       XCTAssertTrue(stored.contains(manager.userHash))
@@ -217,7 +208,7 @@ final class UserManagerTests: XCTestCase {
       let first = hash(identifiers, hashKey: nil)
       let manager = UserManager(userDefaults: defaults)
       manager.reset()
-      manager.setRawUserHash(identifiers)
+      manager.setHashedUser(identifiers)
 
       XCTAssertEqual(manager.userHash, first)
     }
@@ -229,7 +220,7 @@ final class UserManagerTests: XCTestCase {
         defaults.removeObject(forKey: manager.installationKeyStorageKey)
         let seen = Recorder()
         DispatchQueue.concurrentPerform(iterations: 16) { _ in
-          manager.setRawUserHash(identifiers)
+          manager.setHashedUser(identifiers)
           seen.append(manager.userHash)
         }
         XCTAssertEqual(Set(seen.values).count, 1)
@@ -243,13 +234,13 @@ final class UserManagerTests: XCTestCase {
         defaults.removeObject(forKey: manager.installationKeyStorageKey)
         DispatchQueue.concurrentPerform(iterations: 16) {
           if $0.isMultiple(of: 2) {
-            manager.setRawUserHash(identifiers)
+            manager.setHashedUser(identifiers)
           } else {
             manager.reset()
           }
         }
         XCTAssertEqual(defaults.string(forKey: UserManager.defaultStorageKey), manager.userHash)
-        manager.setRawUserHash(identifiers)
+        manager.setHashedUser(identifiers)
 
         XCTAssertEqual(manager.userHash, hash(identifiers, hashKey: nil))
       }
@@ -276,15 +267,15 @@ final class UserManagerTests: XCTestCase {
     func testNoRawIdentifiersChangeNothing() {
       let manager = UserManager(userDefaults: defaults)
       let original = manager.userHash
-      manager.setRawUserHash([])
-      manager.setRawUserHash(["", ""])
+      manager.setHashedUser([])
+      manager.setHashedUser(["", ""])
 
       XCTAssertEqual(manager.userHash, original)
     }
 
     private func hash(_ identifiers: [String], hashKey: Data? = Data("app-key".utf8), defaults: UserDefaults? = nil) -> String {
       let manager = UserManager(hashKey: hashKey, userDefaults: defaults ?? self.defaults)
-      manager.setRawUserHash(identifiers)
+      manager.setHashedUser(identifiers)
       return manager.userHash
     }
   #endif
