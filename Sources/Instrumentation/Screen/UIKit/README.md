@@ -2,7 +2,7 @@
 
 Status: experimental. Shared names and processors: [Screen README](../README.md).
 
-The **`ScreenInstrumentationUIKit`** module reports every `UIViewController` as a screen. It swizzles `viewDidLoad`, `viewWillAppear(_:)` and `viewDidAppear(_:)` and names each screen after its class. Each appearance sets the current screen, and a dismissed sheet makes the screen beneath it current again. With navigation tracking on, the default, it also swizzles `viewDidDisappear(_:)` and the container calls that navigate, and reports each event's [navigation type](#navigation-types). Each instance records one `app.screen.time_to_first_draw` span, from `viewDidLoad` to the first frame displayed after its first `viewWillAppear(_:)`.
+The UIKit front end reports the app's own view controllers as screens, named after their classes. It skips navigation, tab, split and page view controllers, including the app's subclasses of them, and reports the screens inside instead. It also skips children of a screen, such as a pane or a mini player, and view controllers in a window above `.normal`, such as a toast. `ScreenTrackingCustomization` opts any of them back in. It swizzles `viewDidAppear(_:)`, `viewDidDisappear(_:)` and `present(_:animated:completion:)` to put each screen on the tracker's stack and take it off, so a dismissed sheet makes the screen beneath it current again. With `recordsNavigation` on, the default, it also swizzles the container calls that navigate, and reports each event's [navigation type](#navigation-types). With `recordsTimeToFirstDraw` on, the default, it swizzles `viewDidLoad` and `viewWillAppear(_:)`, and each instance records one `app.screen.time_to_first_draw` span, from `viewDidLoad` to the first frame displayed after its first `viewWillAppear(_:)`. A view controller loaded before the current screen became current, such as a preloaded tab, starts at `viewWillAppear(_:)` instead.
 
 The span ends at the first frame, before the transition animation finishes.
 
@@ -11,20 +11,20 @@ The span ends at the first frame, before the transition animation finishes.
 Register the [processors](../docs/setup.md), then install on the main thread:
 
 ```swift
-import ScreenInstrumentationUIKit
+import ScreenInstrumentation
 
-ScreenInstrumentationUIKit.install()
+ScreenInstrumentation.install()
 ```
 
 ## Instance properties
 
-### `ScreenUIKitConfig`
+### `ScreenInstrumentationConfiguration.UIKitOptions`
+
+Pass it as `uiKit` in the [configuration](../README.md#screeninstrumentationconfiguration). `nil` swizzles nothing.
 
 <dl>
 <dt><code>bundle</code></dt>
 <dd>The bundle whose classes are tracked. Defaults to <code>.main</code>, which excludes framework view controllers.</dd>
-<dt><code>recordsTimeToFirstDraw</code></dt>
-<dd>When set, overrides the tracker's <code>recordsTimeToFirstDraw</code>, so it governs SwiftUI too. Defaults to <code>nil</code>, which keeps the tracker's setting.</dd>
 <dt><code>tracksHostingControllers</code></dt>
 <dd>Reports <code>UIHostingController</code>s as UIKit screens. Defaults to <code>false</code>; <a href="../SwiftUI/README.md"><code>otelScreen</code></a> names them better.</dd>
 </dl>
@@ -57,7 +57,7 @@ final class DebugViewController: UIViewController, ScreenTrackingCustomization {
 <dt>Scope</dt>
 <dd><code>io.opentelemetry.screen.uikit</code></dd>
 <dt>Start time</dt>
-<dd><code>viewDidLoad</code>, when the subclass calls <code>super</code>.</dd>
+<dd><code>viewDidLoad</code>, when the subclass calls <code>super</code>. <code>viewWillAppear(_:)</code> for a view controller loaded before the current screen became current.</dd>
 <dt>End time</dt>
 <dd>The first frame displayed after the first <code>viewWillAppear(_:)</code>, read from the display link.</dd>
 <dt>Attributes</dt>
@@ -113,25 +113,25 @@ The type comes from the container call that caused the navigation, not from the 
 | `replace` | `setViewControllers` that swaps only the top                                                                                              |
 | `reset`   | `setViewControllers` that replaces the whole stack; a new `UIWindow.rootViewController`                                                   |
 | `modal`   | `present(_:animated:completion:)`                                                                                                         |
-| `dismiss` | The current screen's `viewDidDisappear(_:)` while it, or a container holding it, is being dismissed                                       |
+| `dismiss` | A screen's `viewDidDisappear(_:)` while it, or a container holding it, is being dismissed                                                |
 | `switch`  | The `selectedIndex` and `selectedViewController` setters of `UITabBarController`; code that sets `selectedIndex` bypasses the other       |
 
-A dismissal reveals the screen found by walking down from the presenter's window: presentations, skipping the one going away, then the top of each navigation controller and the selection of each tab bar controller. When that screen is SwiftUI's, which this front end does not track, the dismissal returns to the screen that was current when the presentation began. A presented view controller this front end does not track, such as a `UIHostingController` whose SwiftUI screen became current, counts as the current screen for its own dismissal.
+A screen popped or dismissed, or held by a container that is, leaves the stack, and the newest screen still visible beneath it becomes current, whichever front end reported it. A presented `UIHostingController` this front end does not track holds a SwiftUI screen, which reports itself: its presentation labels that screen `modal`, and its dismissal labels the screen it reveals `dismiss`.
 
-A screen that appears with no matching call gets `modal` if UIKit flags it as being presented, `push` if it flags it as moving to a parent, and no type otherwise. A screen that is already current and appears again reports nothing, which covers a cancelled interactive pop or swipe-down. Calls on a container not yet in a window are ignored: a container builds its first stack before it shows.
+A screen that appears with no matching call gets `modal` if UIKit flags it as being presented, `push` if it flags it as moving to a parent, and otherwise `pop` or `pop_to` if screens above it left, or no type. A screen that is already current and appears again reports nothing, which covers a cancelled interactive pop or swipe-down. Calls on a container not yet in a window are ignored: a container builds its first stack before it shows.
 
 <dl>
 <dt>Gaps</dt>
-<dd>Custom containers that neither use these calls nor forward appearance callbacks report screens with no type, or not at all. A subclass that skips <code>super</code> is invisible. A view controller that loads, appears or navigates off the main thread, which UIKit does not support, runs as if uninstrumented: it reports nothing and records no span. With several windows or scenes, a dismissal walks the presenter's window only. Unverified: iPad, popovers, nested sheets, split views, page view controllers, and <code>show</code> or <code>showDetailViewController</code>. SwiftUI's private containers call the same methods, but their calls never match a UIKit screen, so they label nothing; the SwiftUI front end reports those screens.</dd>
+<dd>The screens inside a custom container, such as a side menu, are its children, so they report nothing until they adopt <code>ScreenTrackingCustomization</code> and return <code>true</code> from <code>tracksScreen</code>. Custom containers that neither use these calls nor forward appearance callbacks report screens with no type, or not at all. A subclass that skips <code>super</code> is invisible. A view controller that loads, appears or navigates off the main thread, which UIKit does not support, runs as if uninstrumented: it reports nothing and records no span. Unverified: iPad, popovers, nested sheets, split views, page view controllers, and <code>show</code> or <code>showDetailViewController</code>. SwiftUI's private containers call the same methods, but their calls never match a UIKit screen, so they label nothing; the SwiftUI front end reports those screens.</dd>
 <dt>Opting out</dt>
-<dd><code>ScreenTracker(tracksNavigation: false)</code>, set before <code>install</code>, leaves <code>viewDidDisappear(_:)</code> and the container calls unswizzled. The current screen is then the last one to appear, and events carry no type.</dd>
+<dd><code>recordsNavigation: false</code> leaves the container calls unswizzled and emits no event; the stack still names the current screen. <code>uiKit: nil</code> swizzles nothing at all.</dd>
 </dl>
 
 ## Instance methods
 
 <dl>
-<dt><code>ScreenInstrumentationUIKit.install(config:screenTracker:)</code> <em>Static</em></dt>
-<dd>Swizzles once per process; later calls return. Always swizzles <code>viewDidLoad</code>, <code>viewWillAppear(_:)</code> and <code>viewDidAppear(_:)</code>; when the tracker's <code>tracksNavigation</code> is on, also <code>viewDidDisappear(_:)</code>, <code>present(_:animated:completion:)</code>, the push, pop and <code>setViewControllers</code> calls of <code>UINavigationController</code>, both selection setters of <code>UITabBarController</code>, and <code>UIWindow.rootViewController</code>. Registers <code>screenTracker</code> as shared if given. Call on the main thread after registering providers. To avoid swizzling, do not link the module.</dd>
+<dt><code>ScreenInstrumentation.install(configuration:)</code> <em>Static</em></dt>
+<dd>Swizzles once per process when <code>uiKit</code> is set; later calls return. Always swizzles <code>viewDidAppear(_:)</code>, <code>viewDidDisappear(_:)</code> and <code>present(_:animated:completion:)</code>; with <code>recordsTimeToFirstDraw</code>, also <code>viewDidLoad</code> and <code>viewWillAppear(_:)</code>; with <code>recordsNavigation</code>, also the push, pop and <code>setViewControllers</code> calls of <code>UINavigationController</code>, both selection setters of <code>UITabBarController</code>, and <code>UIWindow.rootViewController</code>. Call on the main thread after registering providers. To avoid swizzling, pass <code>uiKit: nil</code>.</dd>
 </dl>
 
 ## Specifications

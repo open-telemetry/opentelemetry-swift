@@ -6,9 +6,9 @@ What this instrumentation does not see, and how to run its tests so a failure is
 
 <dl>
 <dt>Navigation types are partial in SwiftUI</dt>
-<dd>Without the opt-in modifiers, SwiftUI reports a sheet as a push, its dismissal as a pop, and a tab switch, replace or reset with no type. See each front end's navigation types for what it detects and misses: <a href="../UIKit/README.md#navigation-types">UIKit</a>, <a href="../SwiftUI/README.md#navigation-types">SwiftUI</a>.</dd>
-<dt>With navigation tracking off, a dismissed sheet leaves the screen behind</dt>
-<dd>The presenter gets no new <code>viewDidAppear(_:)</code> or <code>onAppear</code> when a sheet goes away, so <code>ScreenTracker(tracksNavigation: false)</code> keeps naming the sheet. With tracking on, the default, each front end finds the revealed screen itself.</dd>
+<dd>Without the opt-in modifiers, SwiftUI reports a sheet UIKit does not see as a push, its dismissal as a pop, and a tab switch, replace or reset with no type. See each front end's navigation types for what it detects and misses: <a href="../UIKit/README.md#navigation-types">UIKit</a>, <a href="../SwiftUI/README.md#navigation-types">SwiftUI</a>.</dd>
+<dt>A screen that never reports leaving stays on the stack</dt>
+<dd>A child view controller or a view controller in a window above <code>.normal</code> that opts in with <code>ScreenTrackingCustomization</code> stays visible to the stack until it disappears or is freed. A dismissal that would reveal an older screen reveals it instead.</dd>
 <dt>Work started before a screen appears belongs to the previous screen</dt>
 <dd>A request made from <code>viewDidLoad</code> or <code>viewWillAppear</code> carries the screen the user is still looking at. That is accurate about what was on screen and wrong about what caused the request.</dd>
 <dt>A subclass that skips <code>super.viewDidAppear(_:)</code> is invisible</dt>
@@ -22,10 +22,10 @@ What this instrumentation does not see, and how to run its tests so a failure is
 The UIKit tests drive a real `UIViewController`, so they run on the main actor.
 
 ```sh
-arch -arm64 swift test --enable-all-traits --filter Screen  # 85 tests; macOS skips the UIKit suite
+arch -arm64 swift test --enable-all-traits --filter Screen  # macOS skips the UIKit suite
 arch -arm64 xcodebuild test -scheme opentelemetry-swift-Package \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:ScreenTests
-                                                  # 124 tests
+                                                  # 140 tests
 ```
 
 The two counts differ by the UIKit-only tests, and that difference is the point: `swift test` runs on macOS, where `canImport(UIKit)` is false, so every UIKit path and its tests compile out. A green macOS run says nothing about lifecycle behaviour. Run the simulator suite as well for any change touching it.

@@ -12,7 +12,6 @@ import OpenTelemetryProtocolExporterHttp
 import OpenTelemetrySdk
 import ResourceExtension
 import ScreenInstrumentation
-import ScreenInstrumentationUIKit
 import Sessions
 import Users
 import UIKit
@@ -81,22 +80,21 @@ enum TelemetryConfig {
     IntegrationTestScenario.isEnabled ? IntegrationTestScenario.sessionConfig : SessionConfigStore.load()
   }
 
-  // The UIKit front end reads these at install, so edits made in Settings are persisted by
+  // Screen instrumentation reads these at install, so edits made in Settings are persisted by
   // ScreenConfigStore and applied on next launch.
   static var screenConfig: ScreenConfigStore.Values {
     IntegrationTestScenario.isEnabled ? ScreenConfigStore.Values() : ScreenConfigStore.load()
   }
 
-  static var screenTracker: ScreenTracker {
-    ScreenTracker(recordsTimeToFirstDraw: screenConfig.recordsTimeToFirstDraw,
-                  tracksNavigation: screenConfig.tracksNavigation)
-  }
-
-  static var screenUIKitConfig: ScreenUIKitConfig {
+  static var screenInstrumentationConfiguration: ScreenInstrumentationConfiguration {
     let config = screenConfig
-    return ScreenUIKitConfig(bundle: config.uikitBundle.bundle,
-                             recordsTimeToFirstDraw: config.uikitRecordsTimeToFirstDraw.value,
-                             tracksHostingControllers: config.tracksHostingControllers)
+    return ScreenInstrumentationConfiguration(
+      recordsNavigation: config.recordsNavigation,
+      recordsTimeToFirstDraw: config.recordsTimeToFirstDraw,
+      uiKit: config.tracksUIKit
+        ? .init(bundle: config.uikitBundle.bundle, tracksHostingControllers: config.tracksHostingControllers)
+        : nil
+    )
   }
 
   static var crashConfig: KSCrashInstrumentationConfig {
@@ -185,8 +183,7 @@ enum Telemetry {
     // Installed after the providers are registered, because the first screen appears right
     // after this returns. Swizzling UIViewController reports the UIKit screens; the Settings
     // tab is SwiftUI and reports itself through .otelScreen in SettingsView.
-    ScreenInstrumentationUIKit.install(config: TelemetryConfig.screenUIKitConfig,
-                                       screenTracker: TelemetryConfig.screenTracker)
+    ScreenInstrumentation.install(configuration: TelemetryConfig.screenInstrumentationConfiguration)
 
     // Installed after the session manager and logger provider are registered:
     // crashes from the previous run are reported on install, and each crash
@@ -337,7 +334,7 @@ enum SessionConfigStore {
 }
 
 // Screen settings edited from the Settings tab. Read once at startup by
-// TelemetryConfig.screenTracker and TelemetryConfig.screenUIKitConfig.
+// TelemetryConfig.screenInstrumentationConfiguration.
 enum ScreenConfigStore {
   private static let key = "HackerNewsDemo.screen.config"
 
@@ -361,26 +358,11 @@ enum ScreenConfigStore {
     }
   }
 
-  /// An optional override: `inherit` keeps the tracker's own value.
-  enum Override: String, Codable, CaseIterable {
-    case inherit
-    case on
-    case off
-
-    var value: Bool? {
-      switch self {
-      case .inherit: nil
-      case .on: true
-      case .off: false
-      }
-    }
-  }
-
   struct Values: Codable, Equatable {
-    var tracksNavigation = true
+    var recordsNavigation = true
     var recordsTimeToFirstDraw = true
+    var tracksUIKit = true
     var uikitBundle = UIKitBundle.main
-    var uikitRecordsTimeToFirstDraw = Override.inherit
     var tracksHostingControllers = false
     var stampsSpans = true
     var stampsLogs = true
@@ -391,10 +373,10 @@ enum ScreenConfigStore {
     init(from decoder: Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
       let defaults = Values()
-      tracksNavigation = try container.decodeIfPresent(Bool.self, forKey: .tracksNavigation) ?? defaults.tracksNavigation
+      recordsNavigation = try container.decodeIfPresent(Bool.self, forKey: .recordsNavigation) ?? defaults.recordsNavigation
       recordsTimeToFirstDraw = try container.decodeIfPresent(Bool.self, forKey: .recordsTimeToFirstDraw) ?? defaults.recordsTimeToFirstDraw
+      tracksUIKit = try container.decodeIfPresent(Bool.self, forKey: .tracksUIKit) ?? defaults.tracksUIKit
       uikitBundle = try container.decodeIfPresent(UIKitBundle.self, forKey: .uikitBundle) ?? defaults.uikitBundle
-      uikitRecordsTimeToFirstDraw = try container.decodeIfPresent(Override.self, forKey: .uikitRecordsTimeToFirstDraw) ?? defaults.uikitRecordsTimeToFirstDraw
       tracksHostingControllers = try container.decodeIfPresent(Bool.self, forKey: .tracksHostingControllers) ?? defaults.tracksHostingControllers
       stampsSpans = try container.decodeIfPresent(Bool.self, forKey: .stampsSpans) ?? defaults.stampsSpans
       stampsLogs = try container.decodeIfPresent(Bool.self, forKey: .stampsLogs) ?? defaults.stampsLogs

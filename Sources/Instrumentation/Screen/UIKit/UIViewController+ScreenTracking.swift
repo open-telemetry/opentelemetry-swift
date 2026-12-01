@@ -30,23 +30,27 @@
     /// The handler the swizzled methods call. Set once by `install`, read on the main thread.
     fileprivate static var screenHandler: ViewControllerScreenHandler?
 
-    /// Exchanges `viewDidLoad`, `viewWillAppear(_:)` and `viewDidAppear(_:)` with the shims below,
-    /// and, when `tracksNavigation` is on, `viewDidDisappear(_:)` and the container calls that
-    /// navigate.
+    /// Exchanges the lifecycle methods with the shims below: `viewDidAppear(_:)`,
+    /// `viewDidDisappear(_:)` and `present(_:animated:completion:)` always, `viewDidLoad` and
+    /// `viewWillAppear(_:)` when the tracker records time to first draw, and the container calls
+    /// that label a navigation when it records navigation.
     ///
     /// Exchanging on `UIViewController` itself covers every view controller at once. A subclass
     /// that overrides a method reaches the shim through its `super` call, so a subclass that
     /// skips `super` is invisible to this instrumentation.
-    static func installScreenTracking(handler: ViewControllerScreenHandler, tracksNavigation: Bool) {
+    static func installScreenTracking(handler: ViewControllerScreenHandler) {
       screenHandler = handler
-      exchange(#selector(UIViewController.viewDidLoad), with: #selector(UIViewController.otelTraceViewDidLoad))
-      exchange(#selector(UIViewController.viewWillAppear(_:)), with: #selector(UIViewController.otelTraceViewWillAppear(_:)))
       exchange(#selector(UIViewController.viewDidAppear(_:)), with: #selector(UIViewController.otelTraceViewDidAppear(_:)))
-      guard tracksNavigation else { return }
-
       exchange(#selector(UIViewController.viewDidDisappear(_:)), with: #selector(UIViewController.otelTraceViewDidDisappear(_:)))
       exchange(#selector(UIViewController.present(_:animated:completion:)),
                with: #selector(UIViewController.otelTracePresent(_:animated:completion:)))
+
+      if handler.recordsTimeToFirstDraw {
+        exchange(#selector(UIViewController.viewDidLoad), with: #selector(UIViewController.otelTraceViewDidLoad))
+        exchange(#selector(UIViewController.viewWillAppear(_:)), with: #selector(UIViewController.otelTraceViewWillAppear(_:)))
+      }
+
+      guard handler.recordsNavigation else { return }
       exchange(#selector(UINavigationController.pushViewController(_:animated:)),
                with: #selector(UINavigationController.otelTracePushViewController(_:animated:)),
                on: UINavigationController.self)
@@ -127,7 +131,6 @@
                                                     completion: (() -> Void)?) {
       if Thread.isMainThread {
         MainActor.assumeIsolated {
-          UIViewController.screenHandler?.recordNavigation(.modal, target: viewController, in: self)
           UIViewController.screenHandler?.recordPresentation(of: viewController, by: self)
         }
       }

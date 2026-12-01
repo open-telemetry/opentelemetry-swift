@@ -4,7 +4,7 @@
  */
 
 import OpenTelemetryApi
-import ScreenInstrumentationSwiftUI
+import ScreenInstrumentation
 import protocol OpenTelemetrySdk.ReadableSpan
 import SwiftUI
 import Users

@@ -4,12 +4,12 @@ Status: experimental. Names may change in any release. Conventions are at `devel
 
 The **`ScreenTracker`** class answers two questions about the screens a user sees: where the user went, and how long each screen took to draw. An event answers the first and a span the second. The tracker also stamps `app.screen.name` on every other span and log record.
 
-This module imports neither UIKit nor SwiftUI. A front end feeds it; link only the one you use:
+`ScreenInstrumentation.install(configuration:)` creates the tracker. Two front ends in this module feed it:
 
-- [**UIKit**](UIKit/README.md): reports every view controller by swizzling.
-- [**SwiftUI**](SwiftUI/README.md): reports views marked with a modifier. Swizzles nothing.
+- [**UIKit**](UIKit/README.md): reports every view controller by swizzling, unless `configuration.uiKit` is `nil`.
+- [**SwiftUI**](SwiftUI/README.md): reports views marked with a modifier. Swizzles nothing, and works without `install`.
 
-Each front end documents its own lifecycle. iOS is the primary platform.
+The tracker's own code imports neither UIKit nor SwiftUI. Each front end documents its own lifecycle. iOS is the primary platform.
 
 A user's journey, as events and spans:
 
@@ -25,7 +25,9 @@ One push, close up: where the event and the span end for each front end.
 
 A navigation is a change of the current screen. Each one emits an [`app.navigation.complete`](#appnavigationcomplete) event naming the screen reached and the screen left. In order, the events trace the user's path; the gaps between them give the time spent on each screen. A pop back counts like any other move. Setting the current screen to itself emits nothing, so a redisplay is not a navigation.
 
-The front ends follow the navigation stack, so the current screen is the one on top. A dismissed sheet makes the screen beneath it current again, even though neither UIKit nor SwiftUI tells the presenter it reappeared. When a front end can tell how the user got there, the event says so in `app.navigation.type`. Navigation tracking is on by default; `ScreenTracker(tracksNavigation: false)` turns it off.
+Both front ends report into one stack in the tracker. Each screen is an entry, held weakly through the view controller or SwiftUI state that shows it, and the current screen is the one that appeared most recently among those still visible. So a screen leaving, however it leaves, makes the one beneath it current again, whichever front end reported either: a dismissed sheet reveals its presenter even though neither UIKit nor SwiftUI tells the presenter it reappeared. And a late report from one front end never replaces a newer screen from the other. When a front end can tell how the user got there, the event says so in `app.navigation.type`.
+
+`recordsNavigation: false` stops the front ends' events. The stack still runs, so spans and log records still carry the right `app.screen.name`, and `setCurrent` still emits.
 
 Each event carries `app.navigation.sequence`, its position within the session: 1, 2, 3 and so on. A gap in the numbers within one `session.id` means events were lost. The count persists with the session's identifier, so it continues after a restart that resumes the session, and starts again at 1 in a new one.
 
@@ -55,8 +57,8 @@ Each front end detects a different set. ✓ means detected; a blank means the ev
 | `pop_to`  | ✓     | ✓                  | ✓                             | if passed    |
 | `replace` | ✓     |                    | ✓, with `.id(route)`          | if passed    |
 | `reset`   | ✓     |                    | ✓, with `.id(route)`          | if passed    |
-| `modal`   | ✓     | reported as `push` | ✓                             | if passed    |
-| `dismiss` | ✓     | reported as `pop`  | ✓                             | if passed    |
+| `modal`   | ✓     | ✓, when UIKit presents it; else `push` | ✓                             | if passed    |
+| `dismiss` | ✓     | ✓, when UIKit dismisses it; else `pop` | ✓                             | if passed    |
 | `switch`  | ✓     |                    | ✓                             | if passed    |
 
 See [UIKit](UIKit/README.md#navigation-types) and [SwiftUI](SwiftUI/README.md#navigation-types) for how each detects them and what each misses.
@@ -78,7 +80,8 @@ The first diagram above shows the difference over a journey: four navigations, t
 | Pop back to a screen               | ✓                          | —                               |
 | New instance of the current screen | ✓, when the type is known  | ✓                               |
 | `setCurrent` without a front end   | ✓                          | —                               |
-| `recordsTimeToFirstDraw = false`   | ✓                          | —                               |
+| `recordsTimeToFirstDraw: false`    | ✓                          | Only from `recordTimeToFirstDraw` |
+| `recordsNavigation: false`         | Only from `setCurrent`     | ✓                               |
 | Duration                           | —                          | ✓                               |
 | Previous screen                    | ✓                          | —                               |
 | Position in the session            | ✓                          | —                               |
@@ -93,17 +96,14 @@ Read arrival time from the event and drawing time from the span. Neither timesta
 
 ## Usage
 
-`ScreenTrackerProvider` holds the one tracker the processors and front ends share. Register a tracker before anything reads it, or let the first caller create a default one.
+`ScreenTrackerProvider` holds the one tracker the processors and front ends share. `install` registers it; before that, the first caller creates one with the default configuration.
 
 ```swift
 import OpenTelemetryApi
 import OpenTelemetrySdk
 import ScreenInstrumentation
 
-// 1. Optional: share a configured tracker.
-ScreenTrackerProvider.register(screenTracker: ScreenTracker(recordsTimeToFirstDraw: true))
-
-// 2. Stamp app.screen.name on every span and log record.
+// 1. Stamp app.screen.name on every span and log record.
 let tracerProvider = TracerProviderBuilder()
   .add(spanProcessor: ScreenSpanProcessor())
   .add(spanProcessor: BatchSpanProcessor(spanExporter: spanExporter))
@@ -116,15 +116,38 @@ let loggerProvider = LoggerProviderBuilder()
 OpenTelemetry.registerTracerProvider(tracerProvider: tracerProvider)
 OpenTelemetry.registerLoggerProvider(loggerProvider: loggerProvider)
 
-// 3. Install a front end, or report screens yourself.
+// 2. Install, before the first screen appears.
+ScreenInstrumentation.install(configuration: .init(recordsTimeToFirstDraw: false))
+
+// 3. Report screens no front end sees.
 let tracker = ScreenTrackerProvider.getInstance()
 tracker.setCurrent(screen: "Checkout") // a manual screen
 print(tracker.currentScreen ?? "nil") // "Checkout"
 ```
 
-Put `ScreenSpanProcessor` before the exporter, and wrap the exporter in `ScreenLogRecordProcessor`, so the attribute is set before batching. Both processors read the shared tracker at each span or log record unless given one, so a tracker registered later still reaches them. See [Setup](docs/setup.md).
+Put `ScreenSpanProcessor` before the exporter, and wrap the exporter in `ScreenLogRecordProcessor`, so the attribute is set before batching. Both processors read the shared tracker at each span or log record unless given one, so the tracker `install` registers still reaches them. See [Setup](docs/setup.md).
+
+## Static methods
+
+<dl>
+<dt><code>ScreenInstrumentation.install(configuration:)</code></dt>
+<dd>Creates and registers the shared tracker, and swizzles <code>UIViewController</code> when <code>configuration.uiKit</code> is set. Only the first call takes effect. Call it on the main thread, after registering the providers and before the first screen appears.</dd>
+</dl>
 
 ## Instance properties
+
+### `ScreenInstrumentationConfiguration`
+
+Each setting stops the instrumentation itself, not only its output: with a signal off, nothing is swizzled and no frame is read for it. Calls the app makes itself always record.
+
+<dl>
+<dt><code>recordsNavigation</code></dt>
+<dd>Whether the front ends emit <code>app.navigation.complete</code>. Defaults to <code>true</code>. Off, the stack still names the current screen, and UIKit swizzles none of the container calls that only label a navigation.</dd>
+<dt><code>recordsTimeToFirstDraw</code></dt>
+<dd>Whether the front ends record <code>app.screen.time_to_first_draw</code>. Defaults to <code>true</code>. Off, UIKit swizzles neither <code>viewDidLoad</code> nor <code>viewWillAppear(_:)</code>, and neither front end reads a frame.</dd>
+<dt><code>uiKit</code></dt>
+<dd>How <a href="UIKit/README.md#instance-properties">UIKit screens</a> are tracked, or <code>nil</code> to swizzle nothing. Defaults to <code>UIKitOptions()</code>.</dd>
+</dl>
 
 ### `ScreenTracker`
 
@@ -135,19 +158,17 @@ Put `ScreenSpanProcessor` before the exporter, and wrap the exporter in `ScreenL
 <dd>What reported <code>currentScreen</code>: <code>.uikit</code>, <code>.swiftui</code> or <code>.manual</code>, or <code>nil</code> before the first screen appears.</dd>
 <dt><code>previousScreen</code> <em>Read only</em></dt>
 <dd>The screen before <code>currentScreen</code>, or <code>nil</code>.</dd>
-<dt><code>recordsTimeToFirstDraw</code></dt>
-<dd>Whether screens record <code>app.screen.time_to_first_draw</code>. Defaults to <code>true</code>. Applies to both front ends. Set it before the first screen appears.</dd>
-<dt><code>tracksNavigation</code></dt>
-<dd>Whether the front ends follow the navigation stack and report <code>app.navigation.type</code>. Defaults to <code>true</code>. Turned off, the current screen is the last one to appear, a dismissed sheet leaves its name behind, and no event carries a type. The UIKit front end reads it at install, so set it before installing.</dd>
+<dt><code>recordsNavigation</code>, <code>recordsTimeToFirstDraw</code> <em>Read only</em></dt>
+<dd>The configuration <code>install</code> was given.</dd>
 </dl>
 
 ## Instance methods
 
 <dl>
 <dt><code>setCurrent(screen:type:navigation:timestamp:attributes:)</code></dt>
-<dd>Sets the current screen, emits <code>app.navigation.complete</code>, and posts <code>ScreenChangeNotification</code>. Does nothing if the screen is already current and no <code>navigation</code> is given; with one, the event is emitted anyway, because a push of a second instance of the same screen is still a navigation. Pass <code>navigation</code> when the app knows how the user got there. Call it for screens no front end reports, such as a game's scenes or a custom container. <code>type</code> defaults to <code>.manual</code>, so <code>setCurrent(screen: "Checkout")</code> reports a <code>manual</code> screen under the <code>io.opentelemetry.screen</code> scope; the front ends pass <code>.uikit</code> or <code>.swiftui</code>. A manual screen counts in <code>app.navigation.sequence</code> like any other.</dd>
+<dd>Sets the current screen, emits <code>app.navigation.complete</code> whatever <code>recordsNavigation</code> says, and posts <code>ScreenChangeNotification</code>. Does nothing if the screen is already current and no <code>navigation</code> is given; with one, the event is emitted anyway, because a push of a second instance of the same screen is still a navigation. Pass <code>navigation</code> when the app knows how the user got there. Call it for screens no front end reports, such as a game's scenes or a custom container. The screen goes on the stack like any other: a front end's screen that appears later covers it, and leaving reveals it again. Each call replaces the last manual screen. <code>type</code> defaults to <code>.manual</code>, so <code>setCurrent(screen: "Checkout")</code> reports a <code>manual</code> screen under the <code>io.opentelemetry.screen</code> scope. A manual screen counts in <code>app.navigation.sequence</code> like any other.</dd>
 <dt><code>recordTimeToFirstDraw(screen:type:loadTime:drawTime:attributes:)</code></dt>
-<dd>Records one span from <code>loadTime</code> to <code>drawTime</code>, unless <code>recordsTimeToFirstDraw</code> is <code>false</code>. Call it once per screen instance.</dd>
+<dd>Records one span from <code>loadTime</code> to <code>drawTime</code>, whatever <code>recordsTimeToFirstDraw</code> says. Call it once per screen instance.</dd>
 </dl>
 
 ## Events
@@ -177,7 +198,7 @@ One log record per navigation, shaped as in [OpenTelemetry Android](https://gith
 <dt><code>app.screen.type</code> <em>Required</em></dt>
 <dd><code>uikit</code>, <code>swiftui</code>, or <code>manual</code> for a screen the app reported through <code>setCurrent</code>.</dd>
 <dt><code>app.navigation.type</code> <em>Conditionally required</em></dt>
-<dd>How the user got there, from the <a href="#navigation-types">navigation types</a>. <code>initial</code> on the first navigation of the process, whatever reported it. Absent when the front end cannot tell, and on every event when <code>tracksNavigation</code> is off.</dd>
+<dd>How the user got there, from the <a href="#navigation-types">navigation types</a>. <code>initial</code> on the first navigation of the process, whatever reported it. Absent when the front end cannot tell.</dd>
 <dt><code>app.navigation.sequence</code> <em>Required</em></dt>
 <dd>The navigation's position within the session, starting at 1. Read from the tracker's <code>SessionManager</code>, the shared one unless given another. Persisted in <code>UserDefaults</code> under one key, which a new session overwrites.</dd>
 <dt><code>session.id</code>, <code>session.previous_id</code>, <code>session.sampling_decision</code> <em>Required</em></dt>
@@ -204,7 +225,7 @@ One root span per screen instance, with no children. A returning screen records 
 <dt>Instrumentation scope</dt>
 <dd><code>io.opentelemetry.screen.uikit</code> for a UIKit screen, <code>io.opentelemetry.screen.swiftui</code> for a SwiftUI one, <code>io.opentelemetry.screen</code> for one the app records itself with <code>recordTimeToFirstDraw</code>.</dd>
 <dt>Start time</dt>
-<dd>UIKit: <code>viewDidLoad</code>. SwiftUI: when the parent's <code>body</code> builds the <code>ScreenTraceView</code> value.</dd>
+<dd>UIKit: <code>viewDidLoad</code>. SwiftUI: when the parent's <code>body</code> builds the <code>ScreenTraceView</code> value. A screen built before the current screen became current, such as a tab built at launch or a destination built with its link, starts when it is shown instead: <code>viewWillAppear(_:)</code> or <code>onAppear</code>.</dd>
 <dt>End time</dt>
 <dd>The first frame displayed after the first <code>viewWillAppear(_:)</code> (UIKit) or the first <code>onAppear</code> (SwiftUI). On macOS and watchOS, SwiftUI ends at <code>onAppear</code>. Neither includes the transition animation.</dd>
 </dl>
@@ -241,11 +262,13 @@ The module uses the current names, not the deprecated `screen.name` and `last.sc
 
 ## Compatibility
 
-| Module                         | Builds on      | Reports screens on                                                         |
-| ------------------------------ | -------------- | -------------------------------------------------------------------------- |
-| `ScreenInstrumentation`        | Every platform | Wherever the app calls `setCurrent`                                        |
-| `ScreenInstrumentationUIKit`   | Every platform | [iOS, iPadOS, Mac Catalyst, tvOS, visionOS](UIKit/README.md#compatibility) |
-| `ScreenInstrumentationSwiftUI` | Every platform | [Every SwiftUI platform](SwiftUI/README.md#compatibility)                  |
+`ScreenInstrumentation` builds on every platform. Each source reports where it can:
+
+| Source       | Reports screens on                                                         |
+| ------------ | -------------------------------------------------------------------------- |
+| `setCurrent` | Every platform                                                             |
+| UIKit        | [iOS, iPadOS, Mac Catalyst, tvOS, visionOS](UIKit/README.md#compatibility) |
+| SwiftUI      | [Every SwiftUI platform](SwiftUI/README.md#compatibility)                  |
 
 Minimums: iOS 15, macOS 12, tvOS 15, watchOS 8, visionOS 1.
 

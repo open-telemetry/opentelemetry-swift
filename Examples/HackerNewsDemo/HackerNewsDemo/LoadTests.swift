@@ -5,7 +5,7 @@
 
 import InstrumentationSemanticConventions
 import OpenTelemetryApi
-import ScreenInstrumentationSwiftUI
+import ScreenInstrumentation
 import SwiftUI
 import Vitals
 

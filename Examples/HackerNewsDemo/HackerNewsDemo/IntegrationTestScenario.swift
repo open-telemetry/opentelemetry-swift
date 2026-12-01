@@ -11,7 +11,7 @@ import notify
 import OpenTelemetryApi
 import OpenTelemetryProtocolExporterHttp
 import OpenTelemetrySdk
-import ScreenInstrumentationSwiftUI
+import ScreenInstrumentation
 import Sessions
 import SwiftUI
 import UIKit

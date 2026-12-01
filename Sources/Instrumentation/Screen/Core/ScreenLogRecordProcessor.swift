@@ -21,10 +21,14 @@ public class ScreenLogRecordProcessor: LogRecordProcessor {
     injectedTracker ?? ScreenTrackerProvider.getInstance()
   }
 
-  /// - Parameters:
-  ///   - nextProcessor: The processor to forward to.
-  ///   - screenTracker: The tracker to read. Defaults to the shared one, read at each emit.
-  public init(nextProcessor: LogRecordProcessor, screenTracker: ScreenTracker? = nil) {
+  /// Reads the shared tracker at each emit.
+  ///
+  /// - Parameter nextProcessor: The processor to forward to.
+  public convenience init(nextProcessor: LogRecordProcessor) {
+    self.init(nextProcessor: nextProcessor, screenTracker: nil)
+  }
+
+  init(nextProcessor: LogRecordProcessor, screenTracker: ScreenTracker?) {
     self.nextProcessor = nextProcessor
     injectedTracker = screenTracker
   }

@@ -6,7 +6,6 @@
 import SwiftUI
 import InstrumentationSemanticConventions
 import ScreenInstrumentation
-import ScreenInstrumentationSwiftUI
 import Sessions
 import Users
 import OpenTelemetryApi
@@ -257,15 +256,15 @@ struct SettingsView: View {
     ]
   }
 
-  // Shows the values that will be used on the next launch, since the UIKit front end reads
+  // Shows the values that will be used on the next launch, since screen instrumentation reads
   // them at install.
   private var screenConfigSummary: String {
     let config = ScreenConfigStore.load()
     func onOff(_ value: Bool) -> String { value ? "on" : "off" }
     return [
-      "nav \(onOff(config.tracksNavigation))",
+      "nav \(onOff(config.recordsNavigation))",
       "ttfd \(onOff(config.recordsTimeToFirstDraw))",
-      "uikit \(config.uikitBundle.label)",
+      "uikit \(config.tracksUIKit ? config.uikitBundle.label : "off")",
       "hosting \(onOff(config.tracksHostingControllers))",
       "spans \(onOff(config.stampsSpans))",
       "logs \(onOff(config.stampsLogs))"
@@ -412,16 +411,17 @@ struct ScreenConfigEditorView: View {
     NavigationView {
       Form {
         Section {
-          ConfigToggle(title: "Track navigation", isOn: $config.tracksNavigation)
+          ConfigToggle(title: "Record navigation", isOn: $config.recordsNavigation)
           ConfigToggle(title: "Record time to first draw", isOn: $config.recordsTimeToFirstDraw)
         } header: {
-          Text("ScreenTracker")
+          Text("ScreenInstrumentationConfiguration")
         } footer: {
-          Text("Track navigation follows the stack and reports app.navigation.type; when off, the current screen is the last one to appear. Time to first draw records an app.screen.time_to_first_draw span per screen.")
+          Text("Record navigation emits app.navigation.complete for the screens UIKit and SwiftUI report; when off, screens still stamp app.screen.name. Time to first draw records an app.screen.time_to_first_draw span per screen. Off, neither swizzles nor reads frames for it.")
             .font(.system(.caption2, design: .monospaced))
         }
 
         Section {
+          ConfigToggle(title: "Track UIKit", isOn: $config.tracksUIKit)
           Picker(selection: $config.uikitBundle) {
             ForEach(ScreenConfigStore.UIKitBundle.allCases, id: \.self) { bundle in
               Text(bundle.label).tag(bundle)
@@ -429,18 +429,13 @@ struct ScreenConfigEditorView: View {
           } label: {
             ConfigLabel("Bundle")
           }
-          Picker(selection: $config.uikitRecordsTimeToFirstDraw) {
-            ForEach(ScreenConfigStore.Override.allCases, id: \.self) { value in
-              Text(value.rawValue).tag(value)
-            }
-          } label: {
-            ConfigLabel("Time to first draw")
-          }
+          .disabled(!config.tracksUIKit)
           ConfigToggle(title: "Track hosting controllers", isOn: $config.tracksHostingControllers)
+            .disabled(!config.tracksUIKit)
         } header: {
-          Text("ScreenUIKitConfig")
+          Text("UIKitOptions")
         } footer: {
-          Text("Bundle picks whose view controllers count: the app's, or UIKit's own (share sheets, alerts). Time to first draw overrides the tracker's setting unless inherit. Hosting controllers reports SwiftUI hosts by class name, so Settings reports both SettingsHostingController and Settings.")
+          Text("Track UIKit off swizzles nothing, so only SwiftUI screens report. Bundle picks whose view controllers count: the app's, or UIKit's own (share sheets, alerts). Hosting controllers reports SwiftUI hosts by class name, so Settings reports both SettingsHostingController and Settings.")
             .font(.system(.caption2, design: .monospaced))
         }
 

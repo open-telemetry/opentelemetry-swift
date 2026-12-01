@@ -76,11 +76,12 @@ final class ScreenTrackerTests: XCTestCase {
                    "modal")
   }
 
-  func testTurningNavigationOffDropsInitial() {
-    tracker = ScreenTracker(tracksNavigation: false)
+  func testTurningNavigationOffKeepsAManualFirstScreenInitial() {
+    tracker = ScreenTracker(configuration: .init(recordsNavigation: false))
     tracker.setCurrent(screen: "Checkout")
 
-    XCTAssertNil(navigationEvents().first?.attributes[FederatedSemanticConventions.App.navigationType.rawValue])
+    XCTAssertEqual(ScreenTestFixtures.string(navigationEvents().first?.attributes[FederatedSemanticConventions.App.navigationType.rawValue]),
+                   "initial")
   }
 
   func testANavigationToTheSameNameIsStillReported() {
@@ -92,13 +93,21 @@ final class ScreenTrackerTests: XCTestCase {
     XCTAssertEqual(tracker.previousScreen, "Comments")
   }
 
-  func testTurningNavigationOffDropsTheTypeAndTheRepeat() {
-    tracker = ScreenTracker(tracksNavigation: false)
-    tracker.setCurrent(screen: "Comments", type: .uikit, navigation: .push)
-    tracker.setCurrent(screen: "Comments", type: .uikit, navigation: .push)
+  func testTurningNavigationOffStillReportsEveryManualNavigation() {
+    tracker = ScreenTracker(configuration: .init(recordsNavigation: false))
+    tracker.setCurrent(screen: "Comments", navigation: .push)
+    tracker.setCurrent(screen: "Comments", navigation: .push)
 
-    XCTAssertEqual(navigationEvents().count, 1)
-    XCTAssertNil(navigationEvents().first?.attributes[FederatedSemanticConventions.App.navigationType.rawValue])
+    XCTAssertEqual(navigationEvents().map { ScreenTestFixtures.string($0.attributes[FederatedSemanticConventions.App.navigationType.rawValue]) },
+                   ["push", "push"])
+  }
+
+  func testTurningTimingOffStillRecordsAManualFirstDraw() {
+    tracker = ScreenTracker(configuration: .init(recordsTimeToFirstDraw: false))
+    let loaded = Date()
+    tracker.recordTimeToFirstDraw(screen: "Checkout", type: .manual, loadTime: loaded, drawTime: loaded.addingTimeInterval(0.1))
+
+    XCTAssertEqual(spans.spans.count, 1)
   }
 
   func testSetCurrentWithoutATypeReportsAManualScreen() {

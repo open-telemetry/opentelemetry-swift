@@ -1,10 +1,10 @@
 # Setup
 
-Register the processors every front end shares. See the [Screen README](../README.md).
+Register the processors every front end shares, then install. See the [Screen README](../README.md).
 
 ## Registering the processors
 
-Register providers before installing a front end; the first screen can appear at once.
+Register providers before installing; the first screen can appear at once.
 
 ```swift
 import OpenTelemetryApi
@@ -29,13 +29,25 @@ OpenTelemetry.registerLoggerProvider(loggerProvider: loggerProvider)
 
 Put `ScreenSpanProcessor` before the exporter, and wrap the exporter in `ScreenLogRecordProcessor`, so the attribute is set before batching.
 
-Then install [UIKit](../UIKit/README.md), mark [SwiftUI](../SwiftUI/README.md) screens, or both. Mixed apps leave `tracksHostingControllers` off to avoid reporting a view twice.
+## Installing
 
-Navigation tracking is on by default. Turning it off keeps every `app.navigation.complete` event, but the front ends stop following the navigation stack: the current screen is the last one to appear, so a dismissed sheet stays current, and no event carries `app.navigation.type`. To turn it off, register a tracker before calling the UIKit `install()` or showing the first SwiftUI screen:
+Install on the main thread, before the first screen appears, then mark [SwiftUI](../SwiftUI/README.md) screens. [UIKit](../UIKit/README.md) screens need nothing more. Mixed apps leave `tracksHostingControllers` off to avoid reporting a view twice.
 
 ```swift
-ScreenTrackerProvider.register(screenTracker: ScreenTracker(tracksNavigation: false))
+ScreenInstrumentation.install()
 ```
+
+Each signal can be turned off, which stops its instrumentation, not only its output. Calls the app makes itself, to `setCurrent(screen:)` and `recordTimeToFirstDraw`, still record.
+
+```swift
+// SwiftUI only: swizzle nothing.
+ScreenInstrumentation.install(configuration: .init(uiKit: nil))
+
+// app.screen.name on every signal, but no navigation events and no first-draw spans.
+ScreenInstrumentation.install(configuration: .init(recordsNavigation: false, recordsTimeToFirstDraw: false))
+```
+
+An app that marks SwiftUI screens and never calls `install` gets the default configuration, without swizzling.
 
 ## Reading the current screen
 

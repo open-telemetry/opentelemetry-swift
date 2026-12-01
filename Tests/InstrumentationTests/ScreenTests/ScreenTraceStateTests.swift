@@ -8,7 +8,6 @@
 import OpenTelemetryApi
   @testable import OpenTelemetrySdk
   @testable import ScreenInstrumentation
-@testable import ScreenInstrumentationSwiftUI
   import InstrumentationCommon
   import XCTest
 
@@ -50,6 +49,21 @@ import OpenTelemetryApi
       XCTAssertEqual(span.startTime, loaded)
       XCTAssertEqual(span.endTime, loaded.addingTimeInterval(0.13))
       XCTAssertEqual(ScreenTestFixtures.string(span.attributes[FederatedSemanticConventions.App.screenType.rawValue]), "swiftui")
+    }
+
+    func testAScreenBuiltBeforeTheCurrentScreenTimesFromItsAppearance() {
+      let launch = Date(timeIntervalSince1970: 1_700_000_000)
+      let settingsTab = ScreenTraceState(loadTime: launch)
+      tracker.setCurrent(screen: "Stories", type: .swiftui, timestamp: launch.addingTimeInterval(0.5))
+
+      settingsTab.reportAppearance(screen: "Settings",
+                                   attributes: [:],
+                                   now: launch.addingTimeInterval(9),
+                                   screenTracker: tracker,
+                                   firstFrameReader: frames)
+      frames.fire(at: launch.addingTimeInterval(9.1))
+
+      XCTAssertEqual(timeToFirstDrawSpans().first?.startTime, launch.addingTimeInterval(9))
     }
 
     func testSecondAppearanceReportsNoSecondSpan() {
@@ -150,6 +164,26 @@ import OpenTelemetryApi
       frames.fire(at: Date())
 
       XCTAssertEqual(timeToFirstDrawSpans().count, 1)
+    }
+
+    func testTurningTimingOffReadsNoFrameButKeepsTheScreen() {
+      tracker = ScreenTracker(configuration: .init(recordsTimeToFirstDraw: false))
+      let state = ScreenTraceState()
+
+      state.reportAppearance(screen: "Settings", attributes: [:], screenTracker: tracker, firstFrameReader: frames)
+
+      XCTAssertEqual(frames.pendingCount, 0)
+      frames.fire(at: Date())
+      XCTAssertTrue(timeToFirstDrawSpans().isEmpty)
+      XCTAssertEqual(navigationEvents().count, 1)
+    }
+
+    func testTurningTimingOffRecordsNoSpanEvenWithoutAFrameReader() {
+      tracker = ScreenTracker(configuration: .init(recordsTimeToFirstDraw: false))
+
+      ScreenTraceState().reportAppearance(screen: "Settings", attributes: [:], screenTracker: tracker, firstFrameReader: nil)
+
+      XCTAssertTrue(timeToFirstDrawSpans().isEmpty)
     }
 
     private func navigationEvents() -> [ReadableLogRecord] {

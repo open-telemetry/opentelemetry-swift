@@ -6,7 +6,6 @@
 #if canImport(UIKit) && !os(watchOS)
   import Foundation
   import InstrumentationCommon
-  import ScreenInstrumentation
   import OpenTelemetryApi
   import UIKit
 
@@ -17,6 +16,8 @@
   final class ScreenTrackingState {
     /// When `viewDidLoad` ran, which starts the time to first draw.
     let loadTime: Date
+    /// When the time to first draw starts, chosen when the screen is first shown.
+    var drawStart: Date?
     var didStartFirstDraw = false
 
     init(loadTime: Date) {
@@ -54,40 +55,34 @@
     }
   }
 
-  /// What was on screen when a presentation began, held weakly so it keeps nothing alive.
-  final class PresentationRecord {
-    weak var presented: UIViewController?
-    weak var window: UIWindow?
-    let screen: String
-    let type: ScreenType
+  /// A view controller this front end saw presented, held weakly so it keeps nothing alive.
+  private final class Presentation {
+    weak var viewController: UIViewController?
 
-    init(presented: UIViewController, window: UIWindow?, screen: String, type: ScreenType) {
-      self.presented = presented
-      self.window = window
-      self.screen = screen
-      self.type = type
+    init(_ viewController: UIViewController) {
+      self.viewController = viewController
     }
   }
 
-  /// Turns view controller lifecycle calls into screen changes and
+  /// Turns view controller lifecycle calls into reports to the screen tracker's stack and
   /// `app.screen.time_to_first_draw` spans.
   ///
   /// The swizzled methods do nothing but call in here, so the whole decision — whether to track
   /// the screen, what to call it, what to record — is testable without swizzling anything.
   @MainActor
   final class ViewControllerScreenHandler {
-    private let config: ScreenUIKitConfig
+    private let options: ScreenInstrumentationConfiguration.UIKitOptions
     private let screenTracker: ScreenTracker
     private let firstFrameReader: FirstFrameReader
     private var pendingDraws: [ObjectIdentifier: PendingDraw] = [:]
     private var backgroundObserver: NSObjectProtocol?
     private var pendingNavigations: [PendingNavigation] = []
-    /// The screen that was current when each live presentation began, keyed by the presented
-    /// view controller. A dismissal that reveals a screen this front end does not track, such as
-    /// a SwiftUI one, returns to it.
-    private var screensBeforePresentation: [ObjectIdentifier: PresentationRecord] = [:]
-    /// The view controller this front end last reported as current.
-    private weak var currentViewController: UIViewController?
+    /// Live presentations, so a dismissal that finished before `viewDidDisappear(_:)` is still
+    /// seen as one.
+    private var presentations: [Presentation] = []
+    /// Whether each class counts as a screen, for classes that do not adopt
+    /// `ScreenTrackingCustomization`. The bundle lookup and superclass walk run once per class.
+    private var tracksClass: [ObjectIdentifier: Bool] = [:]
     /// Pending calls kept at once. A call whose screen never appears, such as a push onto a
     /// container that is torn down, would otherwise stay forever.
     private static let maxPendingNavigations = 8
@@ -96,11 +91,11 @@
     ///   - firstFrameReader: Reports the frame that first displays a screen.
     ///   - notificationCenter: Where to observe the app entering the background, which cancels
     ///     reads still waiting for a frame.
-    init(config: ScreenUIKitConfig,
+    init(options: ScreenInstrumentationConfiguration.UIKitOptions,
          screenTracker: ScreenTracker,
          firstFrameReader: FirstFrameReader = DisplayLinkFirstFrameReader(),
          notificationCenter: NotificationCenter = .default) {
-      self.config = config
+      self.options = options
       self.screenTracker = screenTracker
       self.firstFrameReader = firstFrameReader
       backgroundObserver = notificationCenter.addObserver(
@@ -112,13 +107,21 @@
       }
     }
 
+    var recordsTimeToFirstDraw: Bool {
+      screenTracker.recordsTimeToFirstDraw
+    }
+
+    var recordsNavigation: Bool {
+      screenTracker.recordsNavigation
+    }
+
     /// Records when the screen was created, which starts the time to first draw.
     ///
     /// The current screen is not changed here. A view controller can load long before it
     /// appears, and loads without ever appearing, so loading is not evidence that the user is
     /// looking at it.
     func onViewDidLoad(_ viewController: UIViewController, now: Date = Date()) {
-      guard tracksScreen(viewController) else { return }
+      guard recordsTimeToFirstDraw, tracksScreen(viewController) else { return }
 
       viewController.screenTrackingState = ScreenTrackingState(loadTime: now)
     }
@@ -127,17 +130,19 @@
     ///
     /// UIKit calls `viewWillAppear(_:)` before it configures the transition's animations, in the
     /// same transaction as the first layout, so the next frame displayed is the screen's first.
-    func onViewWillAppear(_ viewController: UIViewController) {
+    func onViewWillAppear(_ viewController: UIViewController, now: Date = Date()) {
       // A view controller that loaded before install() has no state, so it has no load time and
       // no measurable first draw.
-      guard tracksScreen(viewController),
+      guard recordsTimeToFirstDraw,
+            tracksScreen(viewController),
             let state = viewController.screenTrackingState,
             !state.didStartFirstDraw else { return }
       state.didStartFirstDraw = true
 
       let screen = screenName(viewController)
-      let loadTime = state.loadTime
       let tracker = screenTracker
+      let loadTime = state.drawStart ?? tracker.firstDrawStart(loadTime: state.loadTime, shownTime: now)
+      state.drawStart = loadTime
       let pending = PendingDraw(state: state)
       let key = ObjectIdentifier(pending)
       let read = firstFrameReader.readFirstFrame { [weak self] drawTime in
@@ -153,78 +158,62 @@
       pendingDraws[key] = pending
     }
 
-    /// Reports the screen as current, with the kind of navigation that brought it when known.
+    /// Reports the screen to the stack, with the kind of navigation that brought it when known.
     ///
     /// A view controller that is already current reports nothing, which covers a cancelled
     /// interactive pop or swipe-down: UIKit calls `viewDidAppear(_:)` again on the screen the user
     /// never left.
     func onViewDidAppear(_ viewController: UIViewController, now: Date = Date()) {
       guard tracksScreen(viewController) else { return }
-      let screen = screenName(viewController)
-
-      guard screenTracker.tracksNavigation else {
-        screenTracker.setCurrent(screen: screen, type: .uikit, timestamp: now)
-        return
-      }
-      if viewController === currentViewController, screenTracker.currentScreen == screen {
-        return
-      }
-
       // With nothing current yet, leave the type to the tracker, which labels the first screen of
       // the process `initial`.
-      let navigation = consumeNavigation(leadingTo: viewController)
+      let navigation = recordsNavigation
+        ? consumeNavigation(leadingTo: viewController)
         ?? (screenTracker.currentScreen == nil ? nil : Self.inferredNavigation(for: viewController))
-      currentViewController = viewController
-      screenTracker.setCurrent(screen: screen, type: .uikit, navigation: navigation, timestamp: now)
+        : nil
+      screenTracker.appear(viewController,
+                           screen: screenName(viewController),
+                           type: .uikit,
+                           navigation: navigation,
+                           timestamp: now)
     }
 
-    /// Reports the screen a dismissal reveals.
+    /// Reports that the screen left: removed when it, or a container holding it, is popped or
+    /// dismissed, and only covered otherwise.
     ///
-    /// Dismissing a `.pageSheet`, `.formSheet` or `.overFullScreen` presentation calls no
-    /// `viewDidAppear(_:)` on the presenter, so without this the tracker would keep naming the
-    /// dismissed screen. When the current screen disappears because it, or a container holding it,
-    /// is being dismissed, walk down from its window's root to the screen now showing.
+    /// UIKit calls `viewDidDisappear(_:)` on the screen that leaves before `viewDidAppear(_:)` on
+    /// the one that replaces it, so the stack waits for that appearance rather than briefly making
+    /// a screen underneath current. Dismissing a presentation that kept its presenter on screen,
+    /// such as a `.pageSheet`, calls no `viewDidAppear(_:)` on the presenter, so that dismissal
+    /// makes the presenter current at once, whichever front end reported it.
     ///
     /// A dismissal shows as `isBeingDismissed` on the presented view controller or a parent. An
     /// unanimated one can finish before `viewDidDisappear(_:)`, so a presentation this front end
-    /// recorded that has lost its presenter counts as dismissed too.
+    /// saw that has lost its presenter counts as dismissed too.
     ///
-    /// A presentation over a UIKit screen whose content another front end reported, such as a
-    /// `UIHostingController` showing a SwiftUI screen, is never the current view controller, so
-    /// its own disappearance stands in for the screen's.
+    /// A hosting controller this front end does not track holds a SwiftUI screen, which reports
+    /// its own disappearance; its dismissal labels the screen that disappearance reveals.
     func onViewDidDisappear(_ viewController: UIViewController, now: Date = Date()) {
-      guard screenTracker.tracksNavigation,
-            viewController === currentViewController || showsAnotherFrontEndsScreen(viewController),
-            let dismissed = dismissedAncestor(of: viewController) else { return }
-
-      let before = screensBeforePresentation.removeValue(forKey: ObjectIdentifier(dismissed))
-      let root = dismissed.presentingViewController?.viewIfLoaded?.window?.rootViewController
-        ?? before?.window?.rootViewController
-      currentViewController = nil
-      if let root {
-        let revealed = Self.visibleLeaf(from: root, excluding: dismissed)
-        if tracksScreen(revealed) {
-          currentViewController = revealed
-          screenTracker.setCurrent(screen: screenName(revealed), type: .uikit, navigation: .dismiss, timestamp: now)
-          return
-        }
+      let dismissed = dismissedAncestor(of: viewController)
+      if tracksScreen(viewController) {
+        let removed = dismissed != nil || Self.ancestors(of: viewController).contains(where: \.isMovingFromParent)
+        screenTracker.disappear(viewController,
+                                removed: removed,
+                                revealing: dismissed == nil ? nil : .dismiss,
+                                settles: dismissed.map(Self.keptItsPresenterOnScreen) ?? false,
+                                timestamp: now)
+      } else if recordsNavigation, dismissed === viewController, Self.isHostingController(type(of: viewController)) {
+        screenTracker.expect(.dismiss, labelsNewScreens: false, now: now)
       }
-      // A revealed screen this front end does not track, such as a SwiftUI one, gets no
-      // callback of its own, so return to the screen that was current when the presentation
-      // began.
-      guard let before else { return }
-      screenTracker.setCurrent(screen: before.screen, type: before.type, navigation: .dismiss, timestamp: now)
     }
 
-    /// Whether `viewController` is a presentation this front end saw begin over a UIKit screen, and
-    /// the current screen has since become one that this front end did not report.
-    ///
-    /// A presentation that began over a SwiftUI screen is left to the SwiftUI front end: SwiftUI
-    /// presents its own sheets through `present`, and reports their dismissal itself.
-    private func showsAnotherFrontEndsScreen(_ viewController: UIViewController) -> Bool {
-      guard let before = screensBeforePresentation[ObjectIdentifier(viewController)],
-            before.type == .uikit else { return false }
-      return screenTracker.currentScreenType != .uikit && screenTracker.currentScreen != before.screen
+    /// Whether `presented` left its presenter in the window, so the presenter gets no
+    /// `viewDidAppear(_:)` when it is dismissed.
+    static func keptItsPresenterOnScreen(_ presented: UIViewController) -> Bool {
+      switch presented.modalPresentationStyle {
+      case .fullScreen, .currentContext: false
+      default: true
+      }
     }
 
     /// The outermost of `viewController` and its parents that is being, or has been, dismissed.
@@ -234,19 +223,23 @@
         return dismissing
       }
       return chain.last { candidate in
-        candidate.presentingViewController == nil && screensBeforePresentation[ObjectIdentifier(candidate)] != nil
+        candidate.presentingViewController == nil && presentations.contains { $0.viewController === candidate }
       }
     }
 
-    /// Remembers the current screen and the presenter's window as `presented` goes up, for its
-    /// dismissal to return to.
+    /// Remembers that `presented` went up, and labels the screen it leads to `modal`.
+    ///
+    /// A hosting controller this front end does not track holds a SwiftUI screen, which reports
+    /// itself, so the label waits for the next new screen instead.
     func recordPresentation(of presented: UIViewController, by presenter: UIViewController) {
-      guard screenTracker.tracksNavigation,
-            let screen = screenTracker.currentScreen,
-            let type = screenTracker.currentScreenType else { return }
-      screensBeforePresentation = screensBeforePresentation.filter { $0.value.presented != nil }
-      screensBeforePresentation[ObjectIdentifier(presented)] = PresentationRecord(
-        presented: presented, window: presenter.viewIfLoaded?.window, screen: screen, type: type)
+      presentations.removeAll { $0.viewController == nil }
+      presentations.append(Presentation(presented))
+      guard recordsNavigation else { return }
+      if !tracksScreen(presented), Self.isHostingController(type(of: presented)) {
+        screenTracker.expect(.modal)
+      } else {
+        recordNavigation(.modal, target: presented, in: presenter)
+      }
     }
 
     // MARK: - Container calls
@@ -254,12 +247,20 @@
     /// Remembers that a container call will lead to `target`, unless navigation tracking is off
     /// or the container is not on screen. A container builds its first stack before it is in a
     /// window, and those calls are set-up, not navigation.
+    ///
+    /// A tab that shows a hosting controller this front end does not track holds a SwiftUI screen,
+    /// which reports itself, so a switch to it labels the next screen to change instead.
     @discardableResult
     func recordNavigation(_ type: NavigationType?,
                           target: UIViewController?,
                           in container: UIViewController?) -> PendingNavigation? {
-      guard screenTracker.tracksNavigation, let type, let target else { return nil }
+      guard recordsNavigation, let type, let target else { return nil }
       if let container, container.viewIfLoaded?.window == nil { return nil }
+      let shown = Self.shownViewController(of: target)
+      if type == .switch, !tracksScreen(shown), Self.isHostingController(Swift.type(of: shown)) {
+        screenTracker.expect(.switch)
+        return nil
+      }
 
       pendingNavigations.removeAll { $0.target == nil }
       if pendingNavigations.count >= Self.maxPendingNavigations {
@@ -329,6 +330,18 @@
       }
     }
 
+    /// The view controller `viewController` shows: the top of a navigation stack or the selected
+    /// tab, followed down.
+    static func shownViewController(of viewController: UIViewController) -> UIViewController {
+      if let navigation = viewController as? UINavigationController, let top = navigation.topViewController {
+        return shownViewController(of: top)
+      }
+      if let tabs = viewController as? UITabBarController, let selected = tabs.selectedViewController {
+        return shownViewController(of: selected)
+      }
+      return viewController
+    }
+
     /// `viewController` and its parents, innermost first.
     static func ancestors(of viewController: UIViewController) -> [UIViewController] {
       var chain: [UIViewController] = []
@@ -338,30 +351,6 @@
         current = candidate.parent
       }
       return chain
-    }
-
-    /// The screen showing under `root`: follow presentations, skipping `dismissed`, then the top
-    /// of each navigation controller and the selection of each tab bar controller.
-    static func visibleLeaf(from root: UIViewController, excluding dismissed: UIViewController?) -> UIViewController {
-      var current = root
-      var visited: Set<ObjectIdentifier> = [ObjectIdentifier(root)]
-      while true {
-        let next: UIViewController?
-        if let presented = current.presentedViewController,
-           presented !== dismissed,
-           !presented.isBeingDismissed,
-           !visited.contains(ObjectIdentifier(presented)) {
-          next = presented
-        } else if let navigation = current as? UINavigationController {
-          next = navigation.topViewController
-        } else if let tabs = current as? UITabBarController {
-          next = tabs.selectedViewController
-        } else {
-          next = nil
-        }
-        guard let next, visited.insert(ObjectIdentifier(next)).inserted else { return current }
-        current = next
-      }
     }
 
     /// Drops every read still waiting for a frame. A display link pauses in the background, so a
@@ -379,20 +368,51 @@
     /// Whether to report `viewController` at all.
     ///
     /// A view controller that adopts `ScreenTrackingCustomization` decides for itself. Otherwise
-    /// the class must come from the configured bundle itself, not a framework embedded in it,
-    /// which keeps `UINavigationController`, `UITabBarController` and the rest of the frameworks'
-    /// plumbing out of the data. A SwiftUI hosting controller is excluded unless
-    /// `tracksHostingControllers` is on, because the `.otelScreen` modifier already names what it
-    /// hosts.
+    /// it must be a screen of the app's own:
+    /// - Its class comes from the configured bundle itself, not a framework embedded in it, which
+    ///   keeps the frameworks' plumbing out of the data.
+    /// - It is not a navigation, tab, split or page view controller, including the app's own
+    ///   subclasses. The screens inside them are reported instead.
+    /// - It is not a SwiftUI hosting controller, unless `tracksHostingControllers` is on, because
+    ///   the `.otelScreen` modifier already names what it hosts.
+    /// - It is not a child of a screen, such as a pane or a mini player, which is part of its
+    ///   parent's screen.
+    /// - It is not in a window above `.normal`, such as a toast or an alert.
     func tracksScreen(_ viewController: UIViewController) -> Bool {
       if let customized = viewController as? ScreenTrackingCustomization {
         return customized.tracksScreen
       }
-      let viewControllerClass: AnyClass = type(of: viewController)
-      if !config.tracksHostingControllers, Self.isHostingController(viewControllerClass) {
+      guard tracksScreenClass(type(of: viewController)) else { return false }
+      if let parent = viewController.parent, !Self.isContainer(parent) {
         return false
       }
-      return Bundle(for: viewControllerClass).bundlePath == config.bundle.bundlePath
+      if let window = viewController.viewIfLoaded?.window, window.windowLevel > .normal {
+        return false
+      }
+      return true
+    }
+
+    private func tracksScreenClass(_ viewControllerClass: AnyClass) -> Bool {
+      let key = ObjectIdentifier(viewControllerClass)
+      if let tracks = tracksClass[key] {
+        return tracks
+      }
+      let tracks = !(viewControllerClass is UINavigationController.Type)
+        && !(viewControllerClass is UITabBarController.Type)
+        && !(viewControllerClass is UISplitViewController.Type)
+        && !(viewControllerClass is UIPageViewController.Type)
+        && (options.tracksHostingControllers || !Self.isHostingController(viewControllerClass))
+        && Bundle(for: viewControllerClass).bundlePath == options.bundle.bundlePath
+      tracksClass[key] = tracks
+      return tracks
+    }
+
+    /// Whether `viewController` holds other screens rather than showing one.
+    static func isContainer(_ viewController: UIViewController) -> Bool {
+      viewController is UINavigationController
+        || viewController is UITabBarController
+        || viewController is UISplitViewController
+        || viewController is UIPageViewController
     }
 
     /// The name to report for `viewController`.

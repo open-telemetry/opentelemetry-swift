@@ -8,7 +8,6 @@
 import OpenTelemetryApi
   @testable import OpenTelemetrySdk
   @testable import ScreenInstrumentation
-@testable import ScreenInstrumentationUIKit
   import InstrumentationCommon
   import UIKit
   import XCTest
@@ -41,12 +40,17 @@ import OpenTelemetryApi
   /// that name exercises the same branch.
   private class UIHostingControllerStub: UIViewController {}
 
+  private final class AppNavigationController: UINavigationController {}
+
+  private final class AppTabBarController: UITabBarController {}
+
   final class ViewControllerScreenHandlerTests: XCTestCase {
     private var tracker: ScreenTracker!
     private var logs: RecordingLogRecordProcessor!
     private var spans: RecordingSpanProcessor!
     private var frames: FakeFirstFrameReader!
     private var notificationCenter: NotificationCenter!
+    private var scheduled: [@Sendable () -> Void] = []
 
     override func setUp() {
       super.setUp()
@@ -56,13 +60,14 @@ import OpenTelemetryApi
       tracker = ScreenTracker()
       frames = FakeFirstFrameReader()
       notificationCenter = NotificationCenter()
+      scheduled = []
     }
 
     /// The test bundle, not the app bundle: that is where these view controllers live.
     @MainActor
-    private func makeHandler(_ config: ScreenUIKitConfig? = nil) -> ViewControllerScreenHandler {
+    private func makeHandler(_ options: ScreenInstrumentationConfiguration.UIKitOptions? = nil) -> ViewControllerScreenHandler {
       ViewControllerScreenHandler(
-        config: config ?? ScreenUIKitConfig(bundle: Bundle(for: ViewControllerScreenHandlerTests.self)),
+        options: options ?? .init(bundle: Bundle(for: ViewControllerScreenHandlerTests.self)),
         screenTracker: tracker,
         firstFrameReader: frames,
         notificationCenter: notificationCenter
@@ -74,9 +79,9 @@ import OpenTelemetryApi
     @MainActor
     func testAViewLoadedOffTheMainThreadLoadsUntracked() {
       let handler = makeHandler()
-      UIViewController.installScreenTracking(handler: handler, tracksNavigation: true)
+      UIViewController.installScreenTracking(handler: handler)
       // Exchanging again puts the original implementations back for the other tests.
-      defer { UIViewController.installScreenTracking(handler: handler, tracksNavigation: true) }
+      defer { UIViewController.installScreenTracking(handler: handler) }
       let viewController = StoriesViewController()
 
       let loaded = expectation(description: "viewDidLoad off the main thread")
@@ -132,7 +137,7 @@ import OpenTelemetryApi
       let testBundlePath = Bundle(for: ViewControllerScreenHandlerTests.self).bundlePath
       let parentPath = (testBundlePath as NSString).deletingLastPathComponent
       let parent = try XCTUnwrap(Bundle(path: parentPath))
-      let handler = makeHandler(ScreenUIKitConfig(bundle: parent))
+      let handler = makeHandler(.init(bundle: parent))
 
       XCTAssertFalse(handler.tracksScreen(StoriesViewController()))
     }
@@ -158,7 +163,7 @@ import OpenTelemetryApi
 
     @MainActor
     func testTracksAHostingControllerWhenConfiguredTo() {
-      let handler = makeHandler(ScreenUIKitConfig(
+      let handler = makeHandler(.init(
         bundle: Bundle(for: ViewControllerScreenHandlerTests.self),
         tracksHostingControllers: true
       ))
@@ -167,6 +172,80 @@ import OpenTelemetryApi
     }
 
     // MARK: - Lifecycle
+
+    @MainActor
+    func testSkipsTheAppsOwnContainersButNotTheScreensInside() {
+      let handler = makeHandler()
+      let stories = StoriesViewController()
+      let navigation = AppNavigationController(rootViewController: stories)
+      let tabs = AppTabBarController()
+      tabs.viewControllers = [navigation]
+
+      XCTAssertFalse(handler.tracksScreen(navigation))
+      XCTAssertFalse(handler.tracksScreen(tabs))
+      XCTAssertTrue(handler.tracksScreen(stories))
+    }
+
+    @MainActor
+    func testSkipsAChildOfAScreenUnlessItOptsIn() {
+      let handler = makeHandler()
+      let parent = StoriesViewController()
+      let pane = CommentsViewController()
+      let named = NamedViewController()
+      parent.addChild(pane)
+      parent.addChild(named)
+
+      XCTAssertTrue(handler.tracksScreen(parent))
+      XCTAssertFalse(handler.tracksScreen(pane))
+      XCTAssertTrue(handler.tracksScreen(named))
+    }
+
+    @MainActor
+    func testSkipsAViewControllerInAWindowAboveNormal() {
+      let handler = makeHandler()
+      let toast = CommentsViewController()
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 80))
+      window.windowLevel = .alert
+      window.addSubview(toast.view)
+
+      XCTAssertFalse(handler.tracksScreen(toast))
+
+      window.windowLevel = .normal
+      XCTAssertTrue(handler.tracksScreen(toast))
+    }
+
+    @MainActor
+    func testAViewControllerLoadedBeforeTheCurrentScreenTimesFromItsAppearance() {
+      let handler = makeHandler()
+      let launch = Date(timeIntervalSince1970: 1_700_000_000)
+      let home = StoriesViewController()
+      let settingsTab = CommentsViewController()
+      handler.onViewDidLoad(home, now: launch)
+      handler.onViewDidLoad(settingsTab, now: launch)
+      handler.onViewDidAppear(home, now: launch.addingTimeInterval(0.5))
+
+      handler.onViewWillAppear(settingsTab, now: launch.addingTimeInterval(9))
+      frames.fire(at: launch.addingTimeInterval(9.1))
+
+      let span = timeToFirstDrawSpans().first
+      XCTAssertEqual(span?.startTime, launch.addingTimeInterval(9))
+      XCTAssertEqual(span?.endTime, launch.addingTimeInterval(9.1))
+    }
+
+    @MainActor
+    func testAViewControllerLoadedAfterTheCurrentScreenTimesFromItsLoad() {
+      let handler = makeHandler()
+      let launch = Date(timeIntervalSince1970: 1_700_000_000)
+      let home = StoriesViewController()
+      let detail = CommentsViewController()
+      handler.onViewDidAppear(home, now: launch)
+
+      handler.onViewDidLoad(detail, now: launch.addingTimeInterval(2))
+      handler.onViewWillAppear(detail, now: launch.addingTimeInterval(2.2))
+      frames.fire(at: launch.addingTimeInterval(2.3))
+
+      XCTAssertEqual(timeToFirstDrawSpans().first?.startTime, launch.addingTimeInterval(2))
+    }
 
     @MainActor
     func testLoadingDoesNotChangeTheCurrentScreen() {
@@ -254,16 +333,18 @@ import OpenTelemetryApi
     @MainActor
     func testTimingCanBeTurnedOffWithoutLosingTheScreen() {
       // The tracker owns this, so turning it off reaches SwiftUI screens too.
-      tracker.recordsTimeToFirstDraw = false
+      tracker = ScreenTracker(configuration: .init(recordsTimeToFirstDraw: false))
       let handler = makeHandler()
       let viewController = StoriesViewController()
 
       handler.onViewDidLoad(viewController)
       handler.onViewWillAppear(viewController)
+      XCTAssertEqual(frames.pendingCount, 0)
       frames.fire(at: Date())
       handler.onViewDidAppear(viewController)
 
       XCTAssertEqual(tracker.currentScreen, "StoriesViewController")
+      XCTAssertNil(viewController.screenTrackingState)
       XCTAssertTrue(timeToFirstDrawSpans().isEmpty)
     }
 
@@ -423,15 +504,15 @@ import OpenTelemetryApi
     }
 
     @MainActor
-    func testTurningNavigationOffDropsTheType() {
-      tracker = ScreenTracker(tracksNavigation: false)
+    func testTurningNavigationOffEmitsNoEventButKeepsTheScreen() {
+      tracker = ScreenTracker(configuration: .init(recordsNavigation: false))
       let handler = makeHandler()
       let comments = CommentsViewController()
 
       XCTAssertNil(handler.recordNavigation(.push, target: comments, in: nil))
       handler.onViewDidAppear(comments)
 
-      XCTAssertEqual(navigationTypes(), [nil])
+      XCTAssertTrue(navigationEvents().isEmpty)
       XCTAssertEqual(tracker.currentScreen, "CommentsViewController")
     }
 
@@ -459,19 +540,75 @@ import OpenTelemetryApi
     }
 
     @MainActor
-    func testTheVisibleLeafFollowsNavigationAndTabContainers() {
-      let stories = StoriesViewController()
-      let comments = CommentsViewController()
-      let navigation = UINavigationController(rootViewController: stories)
-      navigation.pushViewController(comments, animated: false)
-      let settings = StoriesViewController()
-      let tabs = UITabBarController()
-      tabs.viewControllers = [navigation, settings]
-      tabs.selectedIndex = 0
+    func testADismissedSheetReturnsToItsPresenterWithoutAnAppearance() {
+      // A page sheet leaves its presenter visible, so UIKit calls no viewDidAppear on it.
+      let handler = makeHandler()
+      let home = StoriesViewController()
+      let sheet = CommentsViewController()
+      handler.onViewDidAppear(home)
 
-      XCTAssertTrue(ViewControllerScreenHandler.visibleLeaf(from: tabs, excluding: nil) === comments)
-      tabs.selectedIndex = 1
-      XCTAssertTrue(ViewControllerScreenHandler.visibleLeaf(from: tabs, excluding: nil) === settings)
+      handler.recordPresentation(of: sheet, by: home)
+      handler.recordNavigation(.modal, target: sheet, in: nil)
+      handler.onViewDidAppear(sheet)
+      handler.onViewDidDisappear(sheet)
+
+      XCTAssertEqual(navigationTypes(), ["initial", "modal", "dismiss"])
+      XCTAssertEqual(tracker.currentScreen, "StoriesViewController")
+    }
+
+    @MainActor
+    func testAPushOverAPresentedScreenReportsOnlyThePushedScreen() {
+      // UIKit calls viewDidDisappear on the covered screen before viewDidAppear on the pushed one,
+      // while the SwiftUI presenter underneath stays visible.
+      let handler = makeHandler()
+      let settings = ScreenTraceState()
+      let list = StoriesViewController()
+      let detail = CommentsViewController()
+      appear(settings, "Settings")
+      handler.recordNavigation(.modal, target: list, in: nil)
+      handler.onViewDidAppear(list)
+
+      handler.recordNavigation(.push, target: detail, in: nil)
+      handler.onViewDidDisappear(list)
+      handler.onViewDidAppear(detail)
+
+      XCTAssertEqual(navigationTypes(), ["initial", "modal", "push"])
+      XCTAssertEqual(tracker.currentScreen, "CommentsViewController")
+    }
+
+    @MainActor
+    func testASwitchToASwiftUITabLabelsItsScreen() {
+      let handler = makeHandler()
+      let home = StoriesViewController()
+      let settingsTab = UINavigationController(rootViewController: DemoHostingController())
+      let settings = ScreenTraceState()
+      handler.onViewDidAppear(home)
+
+      handler.recordNavigation(.switch, target: settingsTab, in: nil)
+      handler.onViewDidDisappear(home)
+      appear(settings, "Settings")
+
+      XCTAssertEqual(navigationTypes(), ["initial", "switch"])
+      XCTAssertEqual(tracker.currentScreen, "Settings")
+    }
+
+    @MainActor
+    func testAFullScreenDismissalWaitsForThePresenterToAppear() {
+      let handler = makeHandler()
+      let home = StoriesViewController()
+      let cover = CommentsViewController()
+      cover.modalPresentationStyle = .fullScreen
+      handler.onViewDidAppear(home)
+      handler.recordPresentation(of: cover, by: home)
+      handler.recordNavigation(.modal, target: cover, in: nil)
+      handler.onViewDidAppear(cover)
+
+      handler.onViewDidDisappear(cover)
+      XCTAssertEqual(navigationTypes(), ["initial", "modal"])
+      handler.onViewDidAppear(home)
+
+      XCTAssertEqual(navigationTypes(), ["initial", "modal", "dismiss"])
+      XCTAssertEqual(tracker.currentScreen, "StoriesViewController")
     }
 
     @MainActor
@@ -500,29 +637,39 @@ import OpenTelemetryApi
       let handler = makeHandler()
       let home = StoriesViewController()
       let sheet = DemoHostingController()
+      var promo: ScreenTraceState? = ScreenTraceState()
       handler.onViewDidAppear(home)
 
       handler.recordPresentation(of: sheet, by: home)
-      tracker.setCurrent(screen: "Promo", type: .swiftui)
+      appear(promo!, "Promo")
       handler.onViewDidDisappear(sheet)
+      disappear(promo!)
+      promo = nil
+      runScheduled()
 
-      XCTAssertEqual(navigationTypes().last, "dismiss")
+      XCTAssertEqual(navigationTypes(), ["initial", "modal", "dismiss"])
       XCTAssertEqual(tracker.currentScreen, "StoriesViewController")
       XCTAssertEqual(tracker.currentScreenType, .uikit)
     }
 
     @MainActor
     func testDismissingASheetSwiftUIPresentedOverItsOwnScreenIsLeftToSwiftUI() {
+      // Both front ends see the dismissal; the stack reports it once.
       let handler = makeHandler()
-      tracker.setCurrent(screen: "Settings", type: .swiftui)
+      let settings = ScreenTraceState()
+      var sessionConfig: ScreenTraceState? = ScreenTraceState()
       let sheet = DemoHostingController()
+      appear(settings, "Settings")
 
       handler.recordPresentation(of: sheet, by: UIViewController())
-      tracker.setCurrent(screen: "Session Config", type: .swiftui)
+      appear(sessionConfig!, "Session Config")
       handler.onViewDidDisappear(sheet)
+      disappear(sessionConfig!)
+      sessionConfig = nil
+      runScheduled()
 
-      XCTAssertEqual(navigationEvents().count, 2)
-      XCTAssertEqual(tracker.currentScreen, "Session Config")
+      XCTAssertEqual(navigationTypes(), ["initial", "modal", "dismiss"])
+      XCTAssertEqual(tracker.currentScreen, "Settings")
     }
 
     @MainActor
@@ -554,6 +701,25 @@ import OpenTelemetryApi
     @MainActor
     func testAScreenWithNoFlagsAndNoCallHasNoInferredType() {
       XCTAssertNil(ViewControllerScreenHandler.inferredNavigation(for: StoriesViewController()))
+    }
+
+    private func appear(_ state: ScreenTraceState, _ screen: String) {
+      state.reportAppearance(screen: screen,
+                             attributes: [:],
+                             screenTracker: tracker,
+                             firstFrameReader: nil,
+                             schedule: { [unowned self] _, block in scheduled.append(block) })
+    }
+
+    private func disappear(_ state: ScreenTraceState) {
+      state.reportDisappearance(screenTracker: tracker,
+                                schedule: { [unowned self] _, block in scheduled.append(block) })
+    }
+
+    private func runScheduled() {
+      let blocks = scheduled
+      scheduled = []
+      blocks.forEach { $0() }
     }
 
     private func navigationTypes() -> [String?] {

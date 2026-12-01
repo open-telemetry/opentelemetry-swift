@@ -23,9 +23,12 @@ public class ScreenSpanProcessor: SpanProcessor {
     injectedTracker ?? ScreenTrackerProvider.getInstance()
   }
 
-  /// - Parameter screenTracker: The tracker to read. Defaults to the shared one, read at each
-  ///   span start.
-  public init(screenTracker: ScreenTracker? = nil) {
+  /// Reads the shared tracker at each span start.
+  public convenience init() {
+    self.init(screenTracker: nil)
+  }
+
+  init(screenTracker: ScreenTracker?) {
     injectedTracker = screenTracker
   }
 

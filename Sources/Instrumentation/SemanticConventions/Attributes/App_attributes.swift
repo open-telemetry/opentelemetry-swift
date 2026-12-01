@@ -19,7 +19,7 @@ extension FederatedSemanticConventions {
       attributes[FederatedSemanticConventions.App.navigationDestinationName.rawValue] = "Settings"
       ```
 
-     - Note: Carries the same value as `app.screen.name` on the `app.navigation.complete` event, which is what OpenTelemetry Android's registry does. The event repeats it so that an application running without `ScreenLogRecordProcessor`, which is what stamps `app.screen.name`, still reports where the navigation went.
+     - Note: Carries the same value as `app.screen.name` on the `app.navigation.complete` event, which is what OpenTelemetry Android's registry does.
 
      - Requires: Value type should be `String`
     */

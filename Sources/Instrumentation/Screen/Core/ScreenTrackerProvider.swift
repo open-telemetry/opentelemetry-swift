@@ -8,12 +8,11 @@ import Foundation
 /// Thread-safe access to the one `ScreenTracker` the process shares.
 ///
 /// The processors and both instrumentation paths must agree on one tracker, otherwise a span
-/// carries a screen name from a tracker that no instrumentation feeds. Register one early, or
-/// let the first caller create it.
+/// carries a screen name from a tracker that no instrumentation feeds.
+/// `ScreenInstrumentation.install(configuration:)` registers it; before that, the first caller
+/// creates one with the default configuration.
 ///
 /// ```swift
-/// let tracker = ScreenTracker()
-/// ScreenTrackerProvider.register(screenTracker: tracker)
 /// let screen = ScreenTrackerProvider.getInstance().currentScreen
 /// ```
 public enum ScreenTrackerProvider {
@@ -21,7 +20,7 @@ public enum ScreenTrackerProvider {
   private static let lock = NSLock()
 
   /// Registers `screenTracker` as the shared tracker, replacing any earlier one.
-  public static func register(screenTracker: ScreenTracker) {
+  static func register(screenTracker: ScreenTracker) {
     lock.withLock { _instance = screenTracker }
   }
 

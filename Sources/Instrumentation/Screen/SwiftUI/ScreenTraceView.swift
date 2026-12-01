@@ -7,7 +7,6 @@
   import Combine
   import Foundation
   import InstrumentationCommon
-  import ScreenInstrumentation
   import OpenTelemetryApi
   import SwiftUI
   #if canImport(UIKit) && !os(watchOS)
@@ -21,10 +20,29 @@
   /// mutated value in `@State` would. It also holds the reporting itself, which lets the tests
   /// exercise it without rendering anything.
   final class ScreenTraceState: @unchecked Sendable {
+    /// How long after an `onDisappear` to look for freed states. A main-loop turn is not enough:
+    /// the state can outlive the callback by a few milliseconds.
+    static let removalCheckDelay: TimeInterval = 0.1
+
+    /// How long a returning screen waits for the screen above it to leave before the tracker
+    /// checks again whether that screen is gone. SwiftUI reports the returning screen about half a
+    /// second before the one above it disappears. The check only drops a screen whose state was
+    /// freed without an `onDisappear`; an interactive pop the user is still dragging, or has
+    /// cancelled, leaves the current screen in place, however long it takes.
+    static let revealFallbackDelay: TimeInterval = 1.0
+
+    /// Runs `block` on the main queue after `delay`.
+    static func scheduleOnMainQueue(_ delay: TimeInterval, _ block: @escaping @Sendable () -> Void) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: block)
+    }
+
     /// When the `ScreenTraceView` value SwiftUI kept for this identity was built, which starts the
     /// time to first draw. `@State` builds a new instance with every view value, and SwiftUI keeps
     /// the one from the value it inserts, so later rebuilds do not move this.
     let loadTime: Date
+    private var hasAppeared = false
+    /// When the time to first draw starts, chosen when the screen first appears.
+    private var drawStart: Date?
     private var didStartFirstDraw = false
     private var pendingDraw: FirstFrameRead?
 
@@ -42,24 +60,38 @@
       #endif
     }
 
-    /// Reports the screen to the stack, then waits for its first draw.
+    /// Reports the screen to the tracker's stack, then waits for its first draw.
     ///
     /// SwiftUI can call `onAppear` again for the same identity, so the span is reported once
-    /// while the screen change is not: coming back to a screen is a navigation. `onAppear`
-    /// completes before the first rendered frame, so the span ends at the next frame displayed.
+    /// while the screen change is not: coming back to a screen is a navigation. A returning screen
+    /// waits behind the SwiftUI screens above it until they leave. `onAppear` completes before
+    /// the first rendered frame, so the span ends at the next frame displayed.
     func reportAppearance(screen: String,
                           attributes: [String: AttributeValue],
                           now: Date = Date(),
                           screenTracker: ScreenTracker? = nil,
                           firstFrameReader: FirstFrameReader? = ScreenTraceState.defaultFirstFrameReader,
-                          stack: SwiftUIScreenStack = .shared) {
+                          schedule: (TimeInterval, @escaping @Sendable () -> Void) -> Void = ScreenTraceState.scheduleOnMainQueue) {
       let tracker = screenTracker ?? ScreenTrackerProvider.getInstance()
-      stack.appear(self, screen: screen, attributes: attributes, now: now, tracker: tracker)
+      let loadTime = drawStart ?? tracker.firstDrawStart(loadTime: loadTime, shownTime: now)
+      drawStart = loadTime
+      // The tracker labels the first screen of the process `initial`.
+      let isNew = !hasAppeared && tracker.currentScreen != nil
+      let isWaiting = tracker.appear(self,
+                                     screen: screen,
+                                     type: .swiftui,
+                                     navigation: isNew ? .push : nil,
+                                     attributes: attributes,
+                                     waitsForCoveringScreens: true,
+                                     timestamp: now)
+      hasAppeared = true
+      if isWaiting {
+        schedule(Self.revealFallbackDelay) { tracker.resolve(timestamp: now) }
+      }
 
-      guard !didStartFirstDraw else { return }
+      guard tracker.recordsTimeToFirstDraw, !didStartFirstDraw else { return }
       didStartFirstDraw = true
 
-      let loadTime = loadTime
       guard let firstFrameReader else {
         tracker.recordTimeToFirstDraw(screen: screen,
                                       type: .swiftui,
@@ -84,16 +116,23 @@
       }
     }
 
-    /// Reports to the stack that the view disappeared, which may reveal the screen beneath it.
+    /// Reports to the tracker that the view disappeared, then checks shortly after whether it was
+    /// removed or only covered, which may reveal the screen beneath it.
+    ///
+    /// A covered view keeps its `@State`, so this state stays alive; a removed view's state is
+    /// freed in the same moment as its `onDisappear`. The number of screens freed tells a pop
+    /// from a pop to an earlier screen.
     ///
     /// A read still waiting for a frame is dropped for good: the frame it would end at no longer
     /// shows this screen, so the screen records no span.
     func reportDisappearance(now: Date = Date(),
                              screenTracker: ScreenTracker? = nil,
-                             stack: SwiftUIScreenStack = .shared) {
+                             schedule: (TimeInterval, @escaping @Sendable () -> Void) -> Void = ScreenTraceState.scheduleOnMainQueue) {
       pendingDraw?.cancel()
       pendingDraw = nil
-      stack.disappear(self, now: now, tracker: screenTracker ?? ScreenTrackerProvider.getInstance())
+      let tracker = screenTracker ?? ScreenTrackerProvider.getInstance()
+      tracker.disappear(self, removed: false, settles: false, timestamp: now)
+      schedule(Self.removalCheckDelay) { tracker.resolve(timestamp: now) }
     }
 
     /// Drops a read still waiting for a frame. A display link pauses in the background, so a read
@@ -109,8 +148,8 @@
 
   /// Reports its content as a screen: an `app.navigation.complete` event when it becomes the
   /// current screen, and one `app.screen.time_to_first_draw` span measuring from the view's
-  /// creation to the first frame that displayed it. With navigation tracking on, its disappearance
-  /// can make the screen beneath it current again, such as when a sheet is dismissed.
+  /// creation to the first frame that displayed it. Its disappearance can make the screen beneath
+  /// it current again, such as when a sheet is dismissed.
   ///
   /// Use the `otelScreen(_:attributes:)` modifier instead unless you need the wrapper form.
   ///

@@ -40,9 +40,9 @@ final class ScreenNavigationTests: XCTestCase {
     Navigation(destination: "NavProbeLoginViewController", type: "reset", screenType: uikit),
     // A page sheet's presenter gets no viewDidAppear, and it is a SwiftUI screen.
     Navigation(destination: "Settings", type: "dismiss", screenType: swiftui),
-    // SwiftUI stack in a presented hosting controller. Its presentation is UIKit's, so the
-    // SwiftUI front end sees only a new screen.
-    Navigation(destination: "Probe List", type: "push", screenType: swiftui),
+    // SwiftUI stack in a presented hosting controller. UIKit sees the presentation and labels
+    // the SwiftUI screen it leads to.
+    Navigation(destination: "Probe List", type: "modal", screenType: swiftui),
     Navigation(destination: "Probe Detail", type: "push", screenType: swiftui),
     Navigation(destination: "Probe Author", type: "push", screenType: swiftui),
     Navigation(destination: "Probe List", type: "pop_to", screenType: swiftui),

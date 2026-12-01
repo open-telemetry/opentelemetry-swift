@@ -2,7 +2,7 @@
 
 Status: experimental. Shared names and processors: [Screen README](../README.md).
 
-The **`ScreenInstrumentationSwiftUI`** module reports SwiftUI views marked as screens. `otelScreen(_:attributes:)` wraps a view in a `ScreenTraceView`. A new screen becomes current when it appears; when a screen is removed, such as by a pop or a dismissed sheet, the screen beneath it becomes current again. Events carry a [navigation type](#navigation-types) when one can be told. Each view identity records one `app.screen.time_to_first_draw` span, from when the view was built to the first frame displayed after its first `onAppear`. It swizzles nothing.
+The SwiftUI front end reports SwiftUI views marked as screens. `otelScreen(_:attributes:)` wraps a view in a `ScreenTraceView`. A new screen becomes current when it appears; when a screen is removed, such as by a pop or a dismissed sheet, the screen beneath it becomes current again. Events carry a [navigation type](#navigation-types) when one can be told. Each view identity records one `app.screen.time_to_first_draw` span, from when the view was built to the first frame displayed after its first `onAppear`. It swizzles nothing.
 
 On macOS and watchOS, which have no display link, the span ends at `onAppear` instead.
 
@@ -11,7 +11,7 @@ On macOS and watchOS, which have no display link, the span ends at `onAppear` in
 Register the [processors](../docs/setup.md), then mark each screen:
 
 ```swift
-import ScreenInstrumentationSwiftUI
+import ScreenInstrumentation
 
 SettingsView()
   .otelScreen("Settings")
@@ -62,7 +62,7 @@ A returning screen sets the current screen but records no span. A recreated view
 
 ### Navigation types
 
-SwiftUI reports no navigation, only each view's `onAppear` and `onDisappear`, so this front end reads the stack from two facts measured on iOS 18.5 and 27. A covered view keeps its `@State`; a removed view's state is freed in the same moment as its own `onDisappear`. And that `onDisappear` arrives well after the revealed view's `onAppear`: about half a second on a pop. So a brand-new screen reports a push at once, while a screen that reappears waits for the removal. 0.1 seconds after each `onDisappear`, the number of screens freed tells a pop from a pop to an earlier screen. A main-loop turn is not long enough.
+SwiftUI reports no navigation, only each view's `onAppear` and `onDisappear`, so this front end reads the stack from two facts measured on iOS 18.5 and 27. A covered view keeps its `@State`; a removed view's state is freed in the same moment as its own `onDisappear`. And that `onDisappear` arrives well after the revealed view's `onAppear`: about half a second on a pop. So a brand-new screen reports a push at once, while a screen that reappears waits on the tracker's stack behind the SwiftUI screens above it until they leave. 0.1 seconds after each `onDisappear`, the number of screens freed tells a pop from a pop to an earlier screen. A main-loop turn is not long enough. A UIKit screen that appeared meanwhile stays current: the stack orders screens by appearance, whichever front end reported them.
 
 | Value     | Automatic                                                | With an opt-in modifier                                                 |
 | --------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -72,8 +72,8 @@ SwiftUI reports no navigation, only each view's `onAppear` and `onDisappear`, so
 | `pop_to`  | Several screens are freed at once                        | The path loses several elements                                         |
 | `replace` | Not detected                                             | The path swaps its last element; needs `.id(route)` on each destination |
 | `reset`   | Not detected                                             | The path is replaced; needs `.id(route)` on each destination            |
-| `modal`   | Reported as `push`                                       | `otelModal(_:)` sees `true`, or `otelModal(item:)` an item              |
-| `dismiss` | Reported as `pop`                                        | `otelModal(_:)` sees `false`, or `otelModal(item:)` `nil`               |
+| `modal`   | UIKit tracking sees a hosting controller presented; else `push` | `otelModal(_:)` sees `true`, or `otelModal(item:)` an item       |
+| `dismiss` | UIKit tracking sees a hosting controller dismissed; else `pop`  | `otelModal(_:)` sees `false`, or `otelModal(item:)` `nil`        |
 | `switch`  | Not detected; the screen changes with no type            | `otelTabSelection(_:)` sees a new selection                             |
 
 ```swift
@@ -92,9 +92,9 @@ Each modifier watches the value with `onChange`, which sees every change, whethe
 
 <dl>
 <dt>Gaps</dt>
-<dd>Without the modifiers: replace, reset, tab switches and split-view selection go undetected, and a replace or reset whose destination keeps its view type fires no callbacks at all, so the current screen goes stale. Pushing several screens in one step reports the wrong top. A SwiftUI screen presented by UIKit, such as a <code>UIHostingController</code> passed to <code>present</code>, reports <code>push</code>, not <code>modal</code>. A list row marked as a screen reports a false screen each time it scrolls into view. A pop is reported about half a second after the revealed screen appears. Unverified: iPad and regular-width split views, <code>NavigationPath</code>, and real devices.</dd>
+<dd>Without the modifiers: replace, reset, tab switches and split-view selection go undetected, and a replace or reset whose destination keeps its view type fires no callbacks at all, so the current screen goes stale. Pushing several screens in one step reports the wrong top. Without UIKit tracking, a sheet reports <code>push</code>, not <code>modal</code>. A list row marked as a screen reports a false screen each time it scrolls into view. A pop is reported about half a second after the revealed screen appears. Unverified: iPad and regular-width split views, <code>NavigationPath</code>, and real devices.</dd>
 <dt>Opting out</dt>
-<dd><code>ScreenTracker(tracksNavigation: false)</code> reports every appearance as the current screen, ignores disappearances, and drops the type, as before navigation tracking.</dd>
+<dd><code>recordsNavigation: false</code> emits no event; the stack still names the current screen. <code>recordsTimeToFirstDraw: false</code> reads no frame.</dd>
 </dl>
 
 ## Instance methods

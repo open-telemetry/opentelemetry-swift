@@ -4,7 +4,6 @@
  */
 
 #if canImport(SwiftUI)
-  import ScreenInstrumentation
   import SwiftUI
 
   // SwiftUI's own callbacks cannot tell a replace or reset from a push, a sheet from a push, or a
@@ -25,7 +24,7 @@
     /// reports no change at all. Give each destination `.id(route)` so the change reaches the
     /// screen tracker.
     func otelNavigationPath<Element: Equatable>(_ path: [Element]) -> some View {
-      modifier(NavigationChangeModifier(value: path, stack: .shared, classify: SwiftUIScreenStack.navigation(from:to:)))
+      modifier(NavigationChangeModifier(value: path, classify: SwiftUINavigation.navigation(from:to:)))
     }
 
     /// Labels a sheet or full-screen cover: modal when `isPresented` becomes `true`, dismiss when
@@ -36,7 +35,7 @@
     /// .otelModal(showsSettings)
     /// ```
     func otelModal(_ isPresented: Bool) -> some View {
-      modifier(NavigationChangeModifier(value: isPresented, stack: .shared, classify: SwiftUIScreenStack.navigation(presenting:to:)))
+      modifier(NavigationChangeModifier(value: isPresented, classify: SwiftUINavigation.navigation(presenting:to:)))
     }
 
     /// Labels a sheet or full-screen cover shown for an optional item: modal when the item is set,
@@ -57,25 +56,27 @@
     ///   .otelTabSelection(tab)
     /// ```
     func otelTabSelection<Selection: Equatable>(_ selection: Selection) -> some View {
-      modifier(NavigationChangeModifier(value: selection, stack: .shared, classify: SwiftUIScreenStack.navigation(selecting:to:)))
+      modifier(NavigationChangeModifier(value: selection, classify: SwiftUINavigation.navigation(selecting:to:)))
     }
   }
 
   /// Remembers a navigation value and labels each change of it.
   final class NavigationChangeObserver<Value: Equatable> {
     private var previous: Value
-    private let stack: SwiftUIScreenStack
+    private let screenTracker: ScreenTracker?
     private let classify: (Value, Value) -> NavigationType?
 
-    init(initial: Value, stack: SwiftUIScreenStack, classify: @escaping (Value, Value) -> NavigationType?) {
+    init(initial: Value,
+         screenTracker: ScreenTracker? = nil,
+         classify: @escaping (Value, Value) -> NavigationType?) {
       previous = initial
-      self.stack = stack
+      self.screenTracker = screenTracker
       self.classify = classify
     }
 
     func observe(_ value: Value) {
       if let navigation = classify(previous, value) {
-        stack.expect(navigation)
+        (screenTracker ?? ScreenTrackerProvider.getInstance()).expect(navigation)
       }
       previous = value
     }
@@ -86,9 +87,9 @@
     let value: Value
     @State private var observer: NavigationChangeObserver<Value>
 
-    init(value: Value, stack: SwiftUIScreenStack, classify: @escaping (Value, Value) -> NavigationType?) {
+    init(value: Value, classify: @escaping (Value, Value) -> NavigationType?) {
       self.value = value
-      _observer = State(initialValue: NavigationChangeObserver(initial: value, stack: stack, classify: classify))
+      _observer = State(initialValue: NavigationChangeObserver(initial: value, classify: classify))
     }
 
     func body(content: Content) -> some View {
@@ -100,7 +101,8 @@
     }
   }
 
-  extension SwiftUIScreenStack {
+  /// How a change of the app's navigation state classifies.
+  enum SwiftUINavigation {
     /// The kind of navigation that changing a path from `old` to `new` makes, or `nil` when the
     /// top does not change.
     static func navigation<Element: Equatable>(from old: [Element], to new: [Element]) -> NavigationType? {
