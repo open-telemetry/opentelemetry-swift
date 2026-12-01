@@ -80,8 +80,7 @@ final class ScreenNavigationTests: XCTestCase {
     let sequences = events.compactMap {
       $0.record.attributes.int(FederatedSemanticConventions.App.navigationSequence.rawValue)
     }
-    XCTAssertEqual(sequences, Array(1 ... Int64(sequences.count)))
-    XCTAssertEqual(sequences.count, Self.expected.count)
+    XCTAssertEqual(sequences, Array(1 ... Int64(Self.expected.count)))
   }
 
   /// Each event names the screen it left, so the journey can be rebuilt from the events alone.
