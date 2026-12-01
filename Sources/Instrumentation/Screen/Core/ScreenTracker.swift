@@ -99,13 +99,11 @@ public final class ScreenTracker: @unchecked Sendable {
   ///   - navigation: How the user got there, when known. Ignored when `tracksNavigation` is
   ///     off. With a value, the event is emitted even if `screen` is already current.
   ///   - timestamp: When the screen appeared. Defaults to now.
-  ///   - logger: Where to emit `app.navigation.complete`. Defaults to the scope for `type`.
   ///   - attributes: Extra attributes for the event.
   public func setCurrent(screen: String,
                          type: ScreenType = .manual,
                          navigation: NavigationType? = nil,
                          timestamp: Date = Date(),
-                         logger: Logger? = nil,
                          attributes: [String: AttributeValue] = [:]) {
     // Read before taking `lock`: starting a session emits events that `ScreenLogRecordProcessor`
     // stamps by reading `currentScreen`, and posts a notification whose observers may set the
@@ -133,7 +131,6 @@ public final class ScreenTracker: @unchecked Sendable {
                            navigation: numbered.navigation,
                            type: type,
                            timestamp: timestamp,
-                           logger: logger ?? Self.logger(for: type),
                            attributes: attributes)
 
     NotificationCenter.default.post(name: ScreenChangeNotification, object: screen)
@@ -151,7 +148,6 @@ public final class ScreenTracker: @unchecked Sendable {
                                       navigation: NavigationType?,
                                       type: ScreenType,
                                       timestamp: Date,
-                                      logger: Logger,
                                       attributes: [String: AttributeValue]) {
     var eventAttributes = attributes.merging(session.samplingAttributes) { _, sessionValue in sessionValue }
     eventAttributes[SemanticConventions.App.screenName.rawValue] = .string(screen)
@@ -165,7 +161,7 @@ public final class ScreenTracker: @unchecked Sendable {
       eventAttributes[FederatedSemanticConventions.App.navigationType.rawValue] = .string(navigation.attributeValue)
     }
 
-    logger.logRecordBuilder()
+    Self.logger(for: type).logRecordBuilder()
       .setEventName(FederatedSemanticConventions.EventName.appNavigationComplete.rawValue)
       .setTimestamp(timestamp)
       .setAttributes(eventAttributes)

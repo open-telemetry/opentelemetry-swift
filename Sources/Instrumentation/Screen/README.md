@@ -142,7 +142,7 @@ Put `ScreenSpanProcessor` before the exporter, and wrap the exporter in `ScreenL
 ## Instance methods
 
 <dl>
-<dt><code>setCurrent(screen:type:navigation:timestamp:logger:attributes:)</code></dt>
+<dt><code>setCurrent(screen:type:navigation:timestamp:attributes:)</code></dt>
 <dd>Sets the current screen, emits <code>app.navigation.complete</code>, and posts <code>ScreenChangeNotification</code>. Does nothing if the screen is already current and no <code>navigation</code> is given; with one, the event is emitted anyway, because a push of a second instance of the same screen is still a navigation. Pass <code>navigation</code> when the app knows how the user got there. Call it for screens no front end reports, such as a game's scenes or a custom container. <code>type</code> defaults to <code>.manual</code>, so <code>setCurrent(screen: "Checkout")</code> reports a <code>manual</code> screen under the <code>io.opentelemetry.screen</code> scope; the front ends pass <code>.uikit</code> or <code>.swiftui</code>. A manual screen counts in <code>app.navigation.sequence</code> like any other.</dd>
 <dt><code>recordTimeToFirstDraw(screen:type:loadTime:drawTime:attributes:)</code></dt>
 <dd>Records one span from <code>loadTime</code> to <code>drawTime</code>, unless <code>recordsTimeToFirstDraw</code> is <code>false</code>. Call it once per screen instance.</dd>
@@ -160,7 +160,7 @@ One log record per navigation, shaped as in [OpenTelemetry Android](https://gith
 <dt>Event name</dt>
 <dd><code>app.navigation.complete</code>.</dd>
 <dt>Instrumentation scope</dt>
-<dd><code>io.opentelemetry.screen.uikit</code> for a UIKit screen, <code>io.opentelemetry.screen.swiftui</code> for a SwiftUI one, <code>io.opentelemetry.screen</code> for a manual one. A <code>logger</code> passed to <code>setCurrent</code> overrides it.</dd>
+<dd><code>io.opentelemetry.screen.uikit</code> for a UIKit screen, <code>io.opentelemetry.screen.swiftui</code> for a SwiftUI one, <code>io.opentelemetry.screen</code> for a manual one.</dd>
 <dt>Timestamp</dt>
 <dd>When the screen became current. UIKit: <code>viewDidAppear(_:)</code>, or the dismissed screen's <code>viewDidDisappear(_:)</code> for a dismissal. SwiftUI: <code>onAppear</code> for a new screen, or the removed screen's <code>onDisappear</code> for a pop. Manual: the <code>timestamp</code> passed to <code>setCurrent</code>.</dd>
 </dl>
