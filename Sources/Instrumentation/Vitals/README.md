@@ -6,7 +6,7 @@ The **`VitalsManager`** class reads how hard the app is working the device: the 
 
 ![A timeline of five spans. The first, half a second in, carries memory and battery but no CPU. The second, at 2 seconds, carries a CPU reading of 2 seconds used of 8 available, 0.25, for the two seconds before it. The third, half a second later, carries the same cached readings. The fourth comes after the app was suspended until 100 seconds; its CPU window is over a minute long, so it carries no CPU. The fifth, a second later, carries 3 seconds of 4, 0.75, for that second.](img/vitals-timeline.svg)
 
-![Each attribute, the reading behind it, the call that reading makes and the module the call comes from. CPU time used comes from getrusage, and CPU time available from mach_continuous_time and ProcessInfo; utilization is computed from them. Memory comes from task_info. Battery comes from DeviceKit, guarded by UIKit or WatchKit, and on visionOS from UIKit alone. The thread comes from pthread_threadid_np and pthread_main_np.](img/vitals-dependencies.svg)
+![Each attribute, the reading behind it, the call that reading makes and the module the call comes from. CPU time used comes from getrusage, and CPU time available from mach_continuous_time and ProcessInfo; utilization is computed from them. Memory comes from task_info. Battery comes from UIKit, or WatchKit on watchOS. The thread comes from pthread_threadid_np and pthread_main_np.](img/vitals-dependencies.svg)
 
 Register both processors, ahead of the exporter:
 
@@ -138,7 +138,7 @@ The module doesn't add up `thread_info` over `task_threads`, as many CPU readers
 <dt>Scope</dt>
 <dd>The device.</dd>
 <dt>Value</dt>
-<dd>DeviceKit's <code>batteryLevel</code>, in whole percent, over 100. On visionOS, where DeviceKit has no battery API, <code>UIDevice</code>'s level, rounded to thousandths. DeviceKit turns monitoring on and off for each reading and reports an unknown state as full, so the module asks it only when monitoring is on and <code>UIDevice</code> or <code>WKInterfaceDevice</code> reports a known state and level.</dd>
+<dd>The <code>batteryLevel</code> of <code>UIDevice</code>, or of <code>WKInterfaceDevice</code> on watchOS, rounded to thousandths. None while the battery state is unknown or the level is negative, as both are while monitoring is off.</dd>
 <dt>Detection</dt>
 <dd>Read on the main thread, where the class must be used. Telemetry on the main thread reads it at once. Elsewhere it takes the last reading, if that is at most a minute old, or twice <code>batteryExpiration</code> if longer, and asks the main thread for another without waiting, since waiting could deadlock. While one request waits, telemetry makes no other, even with a <code>batteryExpiration</code> of zero.</dd>
 <dt>Battery monitoring</dt>
@@ -177,7 +177,7 @@ The module doesn't add up `thread_info` over `task_threads`, as many CPU readers
 
 ### Dependencies
 
-[Drawn above](#vitals). The readings are internal extensions of DeviceKit's `Device`, in `Device+Vitals.swift`.
+[Drawn above](#vitals). The process and thread readings are in `Device.swift`, the battery reading in `BatteryReader.swift`.
 
 | Attribute                      | Depends on                                                                              | Kind         | Swift module | Source                                                                                                                                             |
 | ------------------------------ | --------------------------------------------------------------------------------------- | ------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -186,15 +186,14 @@ The module doesn't add up `thread_info` over `task_threads`, as many CPU readers
 |                                | `ProcessInfo.activeProcessorCount`                                                      | Framework    | `Foundation` | [`activeProcessorCount`](https://developer.apple.com/documentation/foundation/processinfo/activeprocessorcount)                                    |
 | `process.cpu.utilization`      | The two above                                                                           | Computed     | —            | —                                                                                                                                                  |
 | `process.memory.usage`         | `task_info(TASK_VM_INFO)`, field `phys_footprint`                                       | Mach call    | `Darwin`     | [XNU `task.defs`](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task.defs); the field, not documented                        |
-| `hw.battery.charge`            | `Device.batteryLevel` on iOS, Catalyst and watchOS                                      | Third party  | `DeviceKit`  | [DeviceKit](https://github.com/devicekit/DeviceKit) 5.10.0 exactly, MIT                                                                            |
-|                                | `UIDevice`: state and monitoring, and the level itself on visionOS                      | Framework    | `UIKit`      | [`UIDevice`](https://developer.apple.com/documentation/uikit/uidevice)                                                                             |
-|                                | `WKInterfaceDevice`: state and monitoring, on watchOS                                   | Framework    | `WatchKit`   | [`WKInterfaceDevice`](https://developer.apple.com/documentation/watchkit/wkinterfacedevice)                                                        |
+| `hw.battery.charge`            | `UIDevice`: state, level and monitoring, on iOS, Catalyst and visionOS                  | Framework    | `UIKit`      | [`UIDevice`](https://developer.apple.com/documentation/uikit/uidevice)                                                                             |
+|                                | `WKInterfaceDevice`, the same, on watchOS                                               | Framework    | `WatchKit`   | [`WKInterfaceDevice`](https://developer.apple.com/documentation/watchkit/wkinterfacedevice)                                                        |
 |                                | `DispatchQueue.main`, off the main thread                                               | Framework    | `Dispatch`   | [`DispatchQueue`](https://developer.apple.com/documentation/dispatch/dispatchqueue)                                                                |
 | `thread.id`                    | `pthread_threadid_np`                                                                   | pthread call | `Darwin`     | `man pthread_threadid_np`                                                                                                                          |
 | `thread.is_main`               | `pthread_main_np`                                                                       | pthread call | `Darwin`     | `man pthread_main_np`                                                                                                                              |
 | `process.pid`, on the resource | `ProcessInfo.processIdentifier`                                                         | Framework    | `Foundation` | [`processIdentifier`](https://developer.apple.com/documentation/foundation/processinfo/processidentifier); in `ResourceExtension`, not this module |
 
-Every attribute also needs `OpenTelemetryApi`, `OpenTelemetrySdk` and `InstrumentationSemanticConventions`. Of DeviceKit, only the battery level is used. Its privacy manifest, which declares disk space, ships with the app, and turning the battery off still links it.
+Every attribute also needs `OpenTelemetryApi`, `OpenTelemetrySdk` and `InstrumentationSemanticConventions`. The module has no third-party dependency.
 
 ### Records about the past
 
@@ -262,6 +261,5 @@ On an iPhone 16 Pro Max (iOS 27.2.1), charging, the battery reading matched `UID
 - [Sessions](../Sessions/README.md): the other processors that stamp every span and log record
 - [MetricKit](../MetricKit/README.md): the system's own aggregated CPU and memory metrics
 - [Resource extension](../SDKResourceExtension/README.md): the device model and OS
-- [DeviceKit](https://github.com/devicekit/DeviceKit): the battery reading, and the `Device` type that `Device+Vitals.swift` extends, internally, with the CPU and memory readings DeviceKit lacks
 - [`UIDevice`](https://developer.apple.com/documentation/uikit/uidevice) and [Reducing your app's memory use](https://developer.apple.com/documentation/xcode/reducing-your-app-s-memory-use)
 - [AwsOtelSwift `AwsDeviceKitManager`](https://github.com/aws-observability/aws-otel-swift/blob/main/Sources/AwsOpenTelemetryCore/DeviceKit/AwsDeviceKitManager.swift): the design this module started from, which stamps CPU in cores, resident memory in MB and the same battery attribute

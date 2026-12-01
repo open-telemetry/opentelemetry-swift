@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import DeviceKit
-
 /// Reads this process's use of the device. Every method can be called from any thread, and none
 /// calls out to code that could start a span.
 protocol ProcessReader: Sendable {

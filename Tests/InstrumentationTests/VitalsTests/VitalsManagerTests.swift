@@ -339,6 +339,14 @@ final class VitalsManagerTests: XCTestCase {
     XCTAssertEqual(VitalsManager(FakeProcessReader(), battery: battery).batteryCharge, 0.85)
   }
 
+  @MainActor
+  func testABatteryInAnUnknownStateIsUnavailable() {
+    let battery = FakeBattery(level: 0.5)
+    battery.isBatteryStateKnown = false
+
+    XCTAssertNil(VitalsManager(FakeProcessReader(), battery: battery).batteryCharge)
+  }
+
   // MARK: - Battery monitoring
 
   @MainActor

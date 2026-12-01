@@ -70,6 +70,7 @@ final class FakeProcessReader: ProcessReader, @unchecked Sendable {
 @MainActor
 final class FakeBattery: BatteryDevice {
   var level: Float
+  var isBatteryStateKnown = true
   var monitoringWrites: [Bool] = []
   var levelReads = 0
   var onMonitoringChange: () -> Void = {}

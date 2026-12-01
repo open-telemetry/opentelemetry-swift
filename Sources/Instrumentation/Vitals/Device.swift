@@ -4,16 +4,10 @@
  */
 
 @preconcurrency import Darwin
-import DeviceKit
 import Foundation
-#if os(iOS)
-  import UIKit
-#elseif os(watchOS)
-  import WatchKit
-#endif
 
-/// The readings DeviceKit lacks, and a battery reading without its side effects.
-extension Device {
+/// The process and thread readings, from Darwin and Foundation.
+enum Device {
   /// Nanoseconds on a clock that keeps counting while the device sleeps.
   static var monotonicTime: UInt64 {
     clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
@@ -54,22 +48,4 @@ extension Device {
   static var isMainThread: Bool {
     pthread_main_np() == 1
   }
-
-  #if os(iOS) || os(watchOS)
-    /// The battery charge, from 0 to 1, or nil if unknown. DeviceKit's `batteryLevel` turns
-    /// monitoring on for each reading and reports an unknown state as full, so this asks it only
-    /// when monitoring is on and the state and level are known.
-    @MainActor
-    static var knownBatteryCharge: Double? {
-      #if os(iOS)
-        let device = UIDevice.current
-      #else
-        let device = WKInterfaceDevice.current()
-      #endif
-      guard device.isBatteryMonitoringEnabled, device.batteryState != .unknown, device.batteryLevel >= 0 else {
-        return nil
-      }
-      return current.batteryLevel.map { Double($0) / 100 }
-    }
-  #endif
 }

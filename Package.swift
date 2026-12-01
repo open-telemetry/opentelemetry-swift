@@ -580,7 +580,6 @@ extension Package {
           url: "https://github.com/kstenerud/KSCrash.git",
           .upToNextMinor(from: "2.6.0")
         ),
-        .package(url: "https://github.com/devicekit/DeviceKit.git", exact: "5.10.0"),
       ])
       products.append(contentsOf: [
         .library(name: "JaegerExporter", targets: ["JaegerExporter"]),
@@ -807,7 +806,6 @@ extension Package {
             "OpenTelemetryApi",
             "OpenTelemetrySdk",
             "InstrumentationSemanticConventions",
-            .product(name: "DeviceKit", package: "DeviceKit"),
           ],
           path: "Sources/Instrumentation/Vitals",
           exclude: ["README.md", "img"]

@@ -3,9 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#if os(iOS) || os(watchOS)
-  import DeviceKit
-#endif
 #if os(iOS) || os(visionOS)
   import UIKit
 #elseif os(watchOS)
@@ -17,29 +14,20 @@
 protocol BatteryDevice: AnyObject {
   var isBatteryMonitoringEnabled: Bool { get set }
 
+  /// Whether the battery state, such as charging or unplugged, is known.
+  var isBatteryStateKnown: Bool { get }
+
   /// From 0 to 1, or negative if unknown.
   var batteryLevel: Float { get }
-
-  /// From 0 to 1, or nil if unknown.
-  func knownCharge() -> Double?
 }
 
-extension BatteryDevice {
-  func knownCharge() -> Double? {
-    let level = Double(batteryLevel)
-    return level >= 0 ? level : nil
-  }
-}
-
-#if os(iOS)
+#if os(iOS) || os(visionOS)
   extension UIDevice: BatteryDevice {
-    func knownCharge() -> Double? { Device.knownBatteryCharge }
+    var isBatteryStateKnown: Bool { batteryState != .unknown }
   }
-#elseif os(visionOS)
-  extension UIDevice: BatteryDevice {}
 #elseif os(watchOS)
   extension WKInterfaceDevice: BatteryDevice {
-    func knownCharge() -> Double? { Device.knownBatteryCharge }
+    var isBatteryStateKnown: Bool { batteryState != .unknown }
   }
 #endif
 
@@ -66,7 +54,9 @@ final class BatteryReader {
         device.isBatteryMonitoringEnabled = true
       }
     }
-    return device.knownCharge().map { ($0 * Self.precision).rounded() / Self.precision }
+    let level = Double(device.batteryLevel)
+    guard level >= 0, device.isBatteryStateKnown else { return nil }
+    return (level * Self.precision).rounded() / Self.precision
   }
 
   /// The device's battery, or nil where the platform has no API for one.
