@@ -190,7 +190,7 @@ One log record per navigation, shaped as in [OpenTelemetry Android](https://gith
 
 ### `app.screen.time_to_first_draw`
 
-One span per screen instance, with no children. A returning screen records nothing; so does a screen that never appears. If the app enters the background before the first frame, the read is cancelled and the screen's next appearance measures again, from the same load time.
+One root span per screen instance, with no children. A returning screen records nothing; so does a screen that never appears. If the app enters the background before the first frame, the read is cancelled and the screen's next appearance measures again, from the same load time.
 
 #### Span properties
 

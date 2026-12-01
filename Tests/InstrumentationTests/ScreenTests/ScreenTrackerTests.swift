@@ -227,6 +227,23 @@ final class ScreenTrackerTests: XCTestCase {
     XCTAssertEqual(ScreenTestFixtures.string(span.attributes[FederatedSemanticConventions.App.screenType.rawValue]), "uikit")
   }
 
+  func testTimeToFirstDrawIsARootSpanWhateverIsActive() {
+    let active = OpenTelemetry.instance.tracerProvider.get(instrumentationName: "test").spanBuilder(spanName: "active").startSpan()
+    let loaded = Date()
+    OpenTelemetry.instance.contextProvider.withActiveSpan(active) {
+      tracker.recordTimeToFirstDraw(screen: "Stories",
+                                    type: .uikit,
+                                    loadTime: loaded,
+                                    drawTime: loaded.addingTimeInterval(0.1))
+    }
+    active.end()
+
+    let span = spans.spans.first { $0.name == FederatedSemanticConventions.SpanName.appScreenTimeToFirstDraw.rawValue }
+    XCTAssertNotNil(span)
+    XCTAssertNil(span?.parentSpanId)
+    XCTAssertNotEqual(span?.traceId, active.context.traceId)
+  }
+
   func testTimeToFirstDrawCarriesExtraAttributes() {
     let loaded = Date()
     tracker.recordTimeToFirstDraw(screen: "Settings",

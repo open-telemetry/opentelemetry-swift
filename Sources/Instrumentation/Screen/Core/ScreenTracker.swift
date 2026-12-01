@@ -183,6 +183,9 @@ public final class ScreenTracker: @unchecked Sendable {
   /// Records one `app.screen.time_to_first_draw` span, from a screen's creation to the first
   /// frame that displayed it.
   ///
+  /// The span is a root. It is built after the frame, so whatever span is active then did not
+  /// cause the screen.
+  ///
   /// The caller owns the "first" part: it must call this once per screen instance. UIKit keeps
   /// that flag on the view controller, SwiftUI in `@State`, so two windows showing the same
   /// screen each report their own span.
@@ -195,6 +198,7 @@ public final class ScreenTracker: @unchecked Sendable {
 
     let builder = Self.tracer(for: type)
       .spanBuilder(spanName: FederatedSemanticConventions.SpanName.appScreenTimeToFirstDraw.rawValue)
+      .setNoParent()
       .setStartTime(time: loadTime)
       .setAttribute(key: SemanticConventions.App.screenName.rawValue, value: screen)
       .setAttribute(key: FederatedSemanticConventions.App.screenType.rawValue, value: type.attributeValue)
