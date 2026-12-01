@@ -188,9 +188,13 @@
     /// A dismissal shows as `isBeingDismissed` on the presented view controller or a parent. An
     /// unanimated one can finish before `viewDidDisappear(_:)`, so a presentation this front end
     /// recorded that has lost its presenter counts as dismissed too.
+    ///
+    /// A presentation whose content another front end reported, such as a `UIHostingController`
+    /// showing a SwiftUI screen, is never the current view controller, so its own disappearance
+    /// stands in for the screen's.
     func onViewDidDisappear(_ viewController: UIViewController, now: Date = Date()) {
       guard screenTracker.tracksNavigation,
-            viewController === currentViewController,
+            viewController === currentViewController || showsAnotherFrontEndsScreen(viewController),
             let dismissed = dismissedAncestor(of: viewController) else { return }
 
       let before = screensBeforePresentation.removeValue(forKey: ObjectIdentifier(dismissed))
@@ -210,6 +214,13 @@
       // began.
       guard let before else { return }
       screenTracker.setCurrent(screen: before.screen, type: before.type, navigation: .dismiss, timestamp: now)
+    }
+
+    /// Whether `viewController` is a presentation this front end saw begin, and the current screen
+    /// has since become one that this front end did not report.
+    private func showsAnotherFrontEndsScreen(_ viewController: UIViewController) -> Bool {
+      guard let before = screensBeforePresentation[ObjectIdentifier(viewController)] else { return false }
+      return screenTracker.currentScreenType != .uikit && screenTracker.currentScreen != before.screen
     }
 
     /// The outermost of `viewController` and its parents that is being, or has been, dismissed.

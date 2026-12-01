@@ -116,7 +116,7 @@ The type comes from the container call that caused the navigation, not from the 
 | `dismiss` | The current screen's `viewDidDisappear(_:)` while it, or a container holding it, is being dismissed                                       |
 | `switch`  | The `selectedIndex` and `selectedViewController` setters of `UITabBarController`; code that sets `selectedIndex` bypasses the other       |
 
-A dismissal reveals the screen found by walking down from the presenter's window: presentations, skipping the one going away, then the top of each navigation controller and the selection of each tab bar controller. When that screen is SwiftUI's, which this front end does not track, the dismissal returns to the screen that was current when the presentation began.
+A dismissal reveals the screen found by walking down from the presenter's window: presentations, skipping the one going away, then the top of each navigation controller and the selection of each tab bar controller. When that screen is SwiftUI's, which this front end does not track, the dismissal returns to the screen that was current when the presentation began. A presented view controller this front end does not track, such as a `UIHostingController` whose SwiftUI screen became current, counts as the current screen for its own dismissal.
 
 A screen that appears with no matching call gets `modal` if UIKit flags it as being presented, `push` if it flags it as moving to a parent, and no type otherwise. A screen that is already current and appears again reports nothing, which covers a cancelled interactive pop or swipe-down. Calls on a container not yet in a window are ignored: a container builds its first stack before it shows.
 

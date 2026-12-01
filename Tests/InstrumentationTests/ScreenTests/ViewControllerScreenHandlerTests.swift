@@ -496,6 +496,36 @@ import OpenTelemetryApi
     }
 
     @MainActor
+    func testDismissingASwiftUISheetPresentedByUIKitReturnsToThePresenter() {
+      let handler = makeHandler()
+      let home = StoriesViewController()
+      let sheet = DemoHostingController()
+      handler.onViewDidAppear(home)
+
+      handler.recordPresentation(of: sheet, by: home)
+      tracker.setCurrent(screen: "Promo", type: .swiftui)
+      handler.onViewDidDisappear(sheet)
+
+      XCTAssertEqual(navigationTypes().last, "dismiss")
+      XCTAssertEqual(tracker.currentScreen, "StoriesViewController")
+      XCTAssertEqual(tracker.currentScreenType, .uikit)
+    }
+
+    @MainActor
+    func testDismissingAnUntrackedPresentationThatChangedNothingReportsNothing() {
+      let handler = makeHandler()
+      let home = StoriesViewController()
+      let alert = UIViewController()
+      handler.onViewDidAppear(home)
+
+      handler.recordPresentation(of: alert, by: home)
+      handler.onViewDidDisappear(alert)
+
+      XCTAssertEqual(navigationEvents().count, 1)
+      XCTAssertEqual(tracker.currentScreen, "StoriesViewController")
+    }
+
+    @MainActor
     func testAScreenThatDisappearsWithoutADismissalReportsNothing() {
       let handler = makeHandler()
       let comments = CommentsViewController()
