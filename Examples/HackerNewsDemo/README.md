@@ -13,7 +13,7 @@ Instrumentation used from this repo:
 - `URLSessionInstrumentation` - spans for every Hacker News API request
 - `Sessions` - session IDs on spans/logs plus session start/end events
 - `Users` - a persistent `user.hash` on every span and log, set from a raw identifier in Settings
-- `Vitals` - `process.cpu.utilization` with its numerator and denominator, `process.memory.usage` and, on a device, `hw.battery.charge`, with `thread.id` and `thread.is_main`, on every span and log
+- `Vitals` - `process.cpu.utilization` with its numerator and denominator, `process.memory.usage` and, on a device, `hw.battery.charge`, with `thread.id` and `thread.is_main`, on every span and log except the launch spans and crash reports, which are about an earlier time
 - `ResourceExtension` - device/OS/process/app resource attributes
 - `Crash` - KSCrash crash reports, sent as `device.crash` logs on the next launch with the session the crash happened in
 - `MincoreLaunchInstrumentation` - an `app.start` span for every launch (`app.start.type` = `cold`, `warm` or `prewarmed`) and an `app.resume` span for every resume, each with a child span per phase, ending at the first frame

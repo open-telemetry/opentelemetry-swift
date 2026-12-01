@@ -7,12 +7,15 @@ import InstrumentationSemanticConventions
 import OpenTelemetryApi
 import XCTest
 
-/// Checks that CPU and memory readings reach the exported OTLP, and that the simulator, which has
-/// no battery, reports none.
+/// Checks that CPU and memory readings reach the exported OTLP, that the simulator, which has no
+/// battery, reports none, and that the demo keeps telemetry about an earlier time from Vitals.
 final class VitalsTests: XCTestCase {
   private let cpuKey = FederatedSemanticConventions.Process.cpuUtilization.rawValue
   private let memoryKey = FederatedSemanticConventions.Process.memoryUsage.rawValue
   private let batteryKey = FederatedSemanticConventions.Hw.batteryCharge.rawValue
+
+  /// The launch spans and crash reports, which the demo routes around the Vitals processors.
+  private static let scopesAboutThePast: Set<String> = ["io.opentelemetry.lifecycle", "io.opentelemetry.kscrash"]
 
   func testEverySpanAndLogRecordCarriesTheMemoryFootprint() throws {
     for (name, attributes) in try telemetry() {
@@ -43,8 +46,10 @@ final class VitalsTests: XCTestCase {
   func testEachProcessHasOneMainThreadAndOthersAreNotIt() throws {
     var mainThreads: [Int64: Set<Int64>] = [:]
     var otherThreads: [Int64: Set<Int64>] = [:]
-    let resources = OTLPOutput.spans.map { ($0.resource, $0.span.attributes) }
-      + OTLPOutput.logs.map { ($0.resource, $0.record.attributes) }
+    let resources = OTLPOutput.spans.filter { !Self.scopesAboutThePast.contains($0.scope.name) }
+      .map { ($0.resource, $0.span.attributes) }
+      + OTLPOutput.logs.filter { !Self.scopesAboutThePast.contains($0.scope.name) }
+      .map { ($0.resource, $0.record.attributes) }
     for (resource, attributes) in resources {
       let process = try XCTUnwrap(resource.int("process.pid"))
       let thread = try XCTUnwrap(attributes.int(SemanticConventions.Thread.id.rawValue))
@@ -70,10 +75,27 @@ final class VitalsTests: XCTestCase {
     }
   }
 
+  func testLaunchSpansAndCrashReportsCarryNoReadings() throws {
+    var past: [(name: String, attributes: ProtoAttributes)] = []
+    for output in [OTLPOutput.main, OTLPOutput.launch(.crashReport)] {
+      past += output.spans.filter { Self.scopesAboutThePast.contains($0.scope.name) }.map { ($0.span.name, $0.span.attributes) }
+      past += output.logs.filter { Self.scopesAboutThePast.contains($0.scope.name) }.map { ($0.record.eventName, $0.record.attributes) }
+    }
+
+    XCTAssertTrue(past.contains { $0.name == "device.crash" })
+    for (name, attributes) in past {
+      for key in [cpuKey, memoryKey, batteryKey, SemanticConventions.Thread.id.rawValue] {
+        XCTAssertNil(attributes[key], "\(key) on \(name)")
+      }
+    }
+  }
+
   private func telemetry() throws -> [(name: String, attributes: ProtoAttributes)] {
     XCTAssertFalse(OTLPOutput.spans.isEmpty)
     XCTAssertFalse(OTLPOutput.logs.isEmpty)
-    return OTLPOutput.spans.map { ($0.span.name, $0.span.attributes) }
-      + OTLPOutput.logs.map { ($0.record.eventName, $0.record.attributes) }
+    return OTLPOutput.spans.filter { !Self.scopesAboutThePast.contains($0.scope.name) }
+      .map { ($0.span.name, $0.span.attributes) }
+      + OTLPOutput.logs.filter { !Self.scopesAboutThePast.contains($0.scope.name) }
+      .map { ($0.record.eventName, $0.record.attributes) }
   }
 }

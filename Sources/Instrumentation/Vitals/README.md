@@ -198,7 +198,7 @@ Every attribute also needs `OpenTelemetryApi`, `OpenTelemetrySdk` and `Instrumen
 
 ### Records about the past
 
-The processors stamp what is true now, so a record about an earlier time carries the wrong readings: a [crash](../Crash/README.md) reported on the next launch, a [MetricKit](../MetricKit/README.md) payload, a span given a start time in the past. Set the attributes on such a record, or keep it from these processors.
+The processors stamp what is true now, so a record about an earlier time carries the wrong readings: a [crash](../Crash/README.md) reported on the next launch, a [MetricKit](../MetricKit/README.md) payload, a span given a start time in the past, such as an [`app.start` or `app.resume`](../AppLaunch/README.md). Set the attributes on such a record, or keep it from these processors. The [HackerNews demo](../../../Examples/HackerNewsDemo/HackerNewsDemo/Telemetry.swift) keeps the launch spans and crash reports from them by instrumentation scope.
 
 Metrics carry no readings. A metric of these would be aggregated across devices; stamped on a span, a reading keeps its session and its moment.
 

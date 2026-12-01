@@ -92,6 +92,11 @@ enum TelemetryConfig {
 enum Telemetry {
   nonisolated(unsafe) private static var urlSessionInstrumentation: URLSessionInstrumentation?
 
+  /// The scopes of telemetry about an earlier time, which the Vitals processors would stamp with
+  /// readings from now: launch spans start in the past, and a crash is reported on the next launch.
+  /// Spelled out because neither instrumentation exports its scope name.
+  private static let scopesAboutThePast: Set<String> = ["io.opentelemetry.lifecycle", "io.opentelemetry.kscrash"]
+
   static func start() {
     OpenTelemetry.setDebugEnabled(true)
 
@@ -117,21 +122,24 @@ enum Telemetry {
         .with(resource: resource)
         .add(spanProcessor: SessionSpanProcessor())
         .add(spanProcessor: UserSpanProcessor())
-        .add(spanProcessor: VitalsSpanProcessor())
+        .add(spanProcessor: ScopeSkippingSpanProcessor(VitalsSpanProcessor(), skipping: scopesAboutThePast))
         .add(spanProcessor: BatchSpanProcessor(spanExporter: spanExporter))
         .build()
     )
 
     let logExporter = OtlpHttpLogExporter(endpoint: logsEndpoint,
                                           envVarHeaders: TelemetryConfig.exporterHeaders)
+    let batchLogProcessor = BatchLogRecordProcessor(logRecordExporter: logExporter)
     OpenTelemetry.registerLoggerProvider(loggerProvider:
       LoggerProviderBuilder()
         .with(resource: resource)
         .with(processors: [
           SessionLogRecordProcessor(
             nextProcessor: UserLogRecordProcessor(
-              nextProcessor: VitalsLogRecordProcessor(
-                nextProcessor: BatchLogRecordProcessor(logRecordExporter: logExporter)
+              nextProcessor: ScopeSkippingLogRecordProcessor(
+                VitalsLogRecordProcessor(nextProcessor: batchLogProcessor),
+                skipping: scopesAboutThePast,
+                nextProcessor: batchLogProcessor
               )
             )
           )
@@ -164,6 +172,65 @@ enum Telemetry {
 
     // TODO: no app hang instrumentation
     // TODO: no UIKit/SwiftUI view instrumentation
+  }
+}
+
+/// Passes spans to `processor` unless their scope is one of `skippedScopes`.
+final class ScopeSkippingSpanProcessor: SpanProcessor {
+  private var processor: SpanProcessor
+  private let skippedScopes: Set<String>
+
+  init(_ processor: SpanProcessor, skipping skippedScopes: Set<String>) {
+    self.processor = processor
+    self.skippedScopes = skippedScopes
+  }
+
+  var isStartRequired: Bool { processor.isStartRequired }
+  var isEndRequired: Bool { processor.isEndRequired }
+
+  func onStart(parentContext: SpanContext?, span: ReadableSpan) {
+    guard !skippedScopes.contains(span.instrumentationScopeInfo.name) else { return }
+    processor.onStart(parentContext: parentContext, span: span)
+  }
+
+  func onEnd(span: ReadableSpan) {
+    guard !skippedScopes.contains(span.instrumentationScopeInfo.name) else { return }
+    processor.onEnd(span: span)
+  }
+
+  func shutdown(explicitTimeout: TimeInterval?) {
+    processor.shutdown(explicitTimeout: explicitTimeout)
+  }
+
+  func forceFlush(timeout: TimeInterval?) {
+    processor.forceFlush(timeout: timeout)
+  }
+}
+
+/// Sends log records whose scope is one of `skippedScopes` straight to `nextProcessor`, and the
+/// rest through `processor`, which forwards them to `nextProcessor` itself.
+final class ScopeSkippingLogRecordProcessor: LogRecordProcessor {
+  private let processor: LogRecordProcessor
+  private let skippedScopes: Set<String>
+  private let nextProcessor: LogRecordProcessor
+
+  init(_ processor: LogRecordProcessor, skipping skippedScopes: Set<String>, nextProcessor: LogRecordProcessor) {
+    self.processor = processor
+    self.skippedScopes = skippedScopes
+    self.nextProcessor = nextProcessor
+  }
+
+  func onEmit(logRecord: ReadableLogRecord) {
+    let isSkipped = skippedScopes.contains(logRecord.instrumentationScopeInfo.name)
+    (isSkipped ? nextProcessor : processor).onEmit(logRecord: logRecord)
+  }
+
+  func shutdown(explicitTimeout: TimeInterval?) -> ExportResult {
+    processor.shutdown(explicitTimeout: explicitTimeout)
+  }
+
+  func forceFlush(explicitTimeout: TimeInterval?) -> ExportResult {
+    processor.forceFlush(explicitTimeout: explicitTimeout)
   }
 }
 
