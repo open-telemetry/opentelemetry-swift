@@ -88,97 +88,137 @@
     //
     // `dynamic` matters: it sends the message through the Objective-C runtime, so the call below
     // reaches the exchanged implementation instead of recursing into this shim.
+    //
+    // `nonisolated` matters too. UIKit is main-actor isolated, so in Swift 6 an isolated `@objc`
+    // method checks its executor on entry and traps when an app calls it off the main thread. That
+    // misuse is the app's to fix, but installing must not turn it into a crash, so each shim calls
+    // the original on any thread and records only on the main thread.
 
-    @objc dynamic func otelTraceViewDidLoad() {
-      UIViewController.screenHandler?.onViewDidLoad(self)
+    @objc dynamic nonisolated func otelTraceViewDidLoad() {
+      if Thread.isMainThread {
+        MainActor.assumeIsolated { UIViewController.screenHandler?.onViewDidLoad(self) }
+      }
       otelTraceViewDidLoad() // The original viewDidLoad, after the exchange.
     }
 
-    @objc dynamic func otelTraceViewWillAppear(_ animated: Bool) {
-      UIViewController.screenHandler?.onViewWillAppear(self)
+    @objc dynamic nonisolated func otelTraceViewWillAppear(_ animated: Bool) {
+      if Thread.isMainThread {
+        MainActor.assumeIsolated { UIViewController.screenHandler?.onViewWillAppear(self) }
+      }
       otelTraceViewWillAppear(animated) // The original viewWillAppear, after the exchange.
     }
 
-    @objc dynamic func otelTraceViewDidAppear(_ animated: Bool) {
-      UIViewController.screenHandler?.onViewDidAppear(self)
+    @objc dynamic nonisolated func otelTraceViewDidAppear(_ animated: Bool) {
+      if Thread.isMainThread {
+        MainActor.assumeIsolated { UIViewController.screenHandler?.onViewDidAppear(self) }
+      }
       otelTraceViewDidAppear(animated) // The original viewDidAppear, after the exchange.
     }
 
-    @objc dynamic func otelTraceViewDidDisappear(_ animated: Bool) {
+    @objc dynamic nonisolated func otelTraceViewDidDisappear(_ animated: Bool) {
       otelTraceViewDidDisappear(animated) // The original viewDidDisappear, after the exchange.
-      UIViewController.screenHandler?.onViewDidDisappear(self)
+      if Thread.isMainThread {
+        MainActor.assumeIsolated { UIViewController.screenHandler?.onViewDidDisappear(self) }
+      }
     }
 
-    @objc dynamic func otelTracePresent(_ viewController: UIViewController,
-                                        animated: Bool,
-                                        completion: (() -> Void)?) {
-      UIViewController.screenHandler?.recordNavigation(.modal, target: viewController, in: self)
-      UIViewController.screenHandler?.recordPresentation(of: viewController, by: self)
+    @objc dynamic nonisolated func otelTracePresent(_ viewController: UIViewController,
+                                                    animated: Bool,
+                                                    completion: (() -> Void)?) {
+      if Thread.isMainThread {
+        MainActor.assumeIsolated {
+          UIViewController.screenHandler?.recordNavigation(.modal, target: viewController, in: self)
+          UIViewController.screenHandler?.recordPresentation(of: viewController, by: self)
+        }
+      }
       otelTracePresent(viewController, animated: animated, completion: completion)
     }
   }
 
   // Each shim records the kind of navigation before calling the original, so the pending call is
   // in place even when UIKit makes the change at once, then watches the transition so that an
-  // interactive pop the user cancels is dropped.
+  // interactive pop the user cancels is dropped. Off the main thread, each calls only the original.
 
   extension UINavigationController {
-    @objc dynamic func otelTracePushViewController(_ viewController: UIViewController, animated: Bool) {
-      let pending = UIViewController.screenHandler?.recordNavigation(.push, target: viewController, in: self)
-      otelTracePushViewController(viewController, animated: animated)
-      UIViewController.screenHandler?.discardIfCancelled(pending, coordinator: transitionCoordinator)
+    @objc dynamic nonisolated func otelTracePushViewController(_ viewController: UIViewController, animated: Bool) {
+      guard Thread.isMainThread else { return otelTracePushViewController(viewController, animated: animated) }
+      MainActor.assumeIsolated {
+        let pending = UIViewController.screenHandler?.recordNavigation(.push, target: viewController, in: self)
+        otelTracePushViewController(viewController, animated: animated)
+        UIViewController.screenHandler?.discardIfCancelled(pending, coordinator: transitionCoordinator)
+      }
     }
 
-    @objc dynamic func otelTracePopViewController(animated: Bool) -> UIViewController? {
-      let stack = viewControllers
-      let target = stack.count >= 2 ? stack[stack.count - 2] : nil
-      let pending = UIViewController.screenHandler?.recordNavigation(.pop, target: target, in: self)
-      let popped = otelTracePopViewController(animated: animated)
-      UIViewController.screenHandler?.discardIfCancelled(pending, coordinator: transitionCoordinator)
-      return popped
+    @objc dynamic nonisolated func otelTracePopViewController(animated: Bool) -> UIViewController? {
+      guard Thread.isMainThread else { return otelTracePopViewController(animated: animated) }
+      return MainActor.assumeIsolated {
+        let stack = viewControllers
+        let target = stack.count >= 2 ? stack[stack.count - 2] : nil
+        let pending = UIViewController.screenHandler?.recordNavigation(.pop, target: target, in: self)
+        let popped = otelTracePopViewController(animated: animated)
+        UIViewController.screenHandler?.discardIfCancelled(pending, coordinator: transitionCoordinator)
+        return popped
+      }
     }
 
-    @objc dynamic func otelTracePopToRootViewController(animated: Bool) -> [UIViewController]? {
-      let stack = viewControllers
-      let pending = UIViewController.screenHandler?.recordNavigation(
-        ViewControllerScreenHandler.navigation(poppingLevels: stack.count - 1), target: stack.first, in: self)
-      let popped = otelTracePopToRootViewController(animated: animated)
-      UIViewController.screenHandler?.discardIfCancelled(pending, coordinator: transitionCoordinator)
-      return popped
+    @objc dynamic nonisolated func otelTracePopToRootViewController(animated: Bool) -> [UIViewController]? {
+      guard Thread.isMainThread else { return otelTracePopToRootViewController(animated: animated) }
+      return MainActor.assumeIsolated {
+        let stack = viewControllers
+        let pending = UIViewController.screenHandler?.recordNavigation(
+          ViewControllerScreenHandler.navigation(poppingLevels: stack.count - 1), target: stack.first, in: self)
+        let popped = otelTracePopToRootViewController(animated: animated)
+        UIViewController.screenHandler?.discardIfCancelled(pending, coordinator: transitionCoordinator)
+        return popped
+      }
     }
 
-    @objc dynamic func otelTracePopToViewController(_ viewController: UIViewController,
-                                                    animated: Bool) -> [UIViewController]? {
-      let stack = viewControllers
-      let levels = stack.lastIndex { $0 === viewController }.map { stack.count - 1 - $0 } ?? 0
-      let pending = UIViewController.screenHandler?.recordNavigation(
-        ViewControllerScreenHandler.navigation(poppingLevels: levels), target: viewController, in: self)
-      let popped = otelTracePopToViewController(viewController, animated: animated)
-      UIViewController.screenHandler?.discardIfCancelled(pending, coordinator: transitionCoordinator)
-      return popped
+    @objc dynamic nonisolated func otelTracePopToViewController(_ viewController: UIViewController,
+                                                                animated: Bool) -> [UIViewController]? {
+      guard Thread.isMainThread else { return otelTracePopToViewController(viewController, animated: animated) }
+      return MainActor.assumeIsolated {
+        let stack = viewControllers
+        let levels = stack.lastIndex { $0 === viewController }.map { stack.count - 1 - $0 } ?? 0
+        let pending = UIViewController.screenHandler?.recordNavigation(
+          ViewControllerScreenHandler.navigation(poppingLevels: levels), target: viewController, in: self)
+        let popped = otelTracePopToViewController(viewController, animated: animated)
+        UIViewController.screenHandler?.discardIfCancelled(pending, coordinator: transitionCoordinator)
+        return popped
+      }
     }
 
-    @objc dynamic func otelTraceSetViewControllers(_ newViewControllers: [UIViewController], animated: Bool) {
-      let pending = UIViewController.screenHandler?.recordNavigation(
-        ViewControllerScreenHandler.navigation(replacing: viewControllers, with: newViewControllers),
-        target: newViewControllers.last,
-        in: self)
-      otelTraceSetViewControllers(newViewControllers, animated: animated)
-      UIViewController.screenHandler?.discardIfCancelled(pending, coordinator: transitionCoordinator)
+    @objc dynamic nonisolated func otelTraceSetViewControllers(_ newViewControllers: [UIViewController], animated: Bool) {
+      guard Thread.isMainThread else { return otelTraceSetViewControllers(newViewControllers, animated: animated) }
+      MainActor.assumeIsolated {
+        let pending = UIViewController.screenHandler?.recordNavigation(
+          ViewControllerScreenHandler.navigation(replacing: viewControllers, with: newViewControllers),
+          target: newViewControllers.last,
+          in: self)
+        otelTraceSetViewControllers(newViewControllers, animated: animated)
+        UIViewController.screenHandler?.discardIfCancelled(pending, coordinator: transitionCoordinator)
+      }
     }
   }
 
   extension UITabBarController {
-    @objc dynamic func otelTraceSetSelectedIndex(_ index: Int) {
-      if index != selectedIndex, let tabs = viewControllers, tabs.indices.contains(index) {
-        UIViewController.screenHandler?.recordNavigation(.switch, target: tabs[index], in: self)
+    @objc dynamic nonisolated func otelTraceSetSelectedIndex(_ index: Int) {
+      if Thread.isMainThread {
+        MainActor.assumeIsolated {
+          if index != selectedIndex, let tabs = viewControllers, tabs.indices.contains(index) {
+            UIViewController.screenHandler?.recordNavigation(.switch, target: tabs[index], in: self)
+          }
+        }
       }
       otelTraceSetSelectedIndex(index)
     }
 
-    @objc dynamic func otelTraceSetSelectedViewController(_ viewController: UIViewController?) {
-      if let viewController, viewController !== selectedViewController {
-        UIViewController.screenHandler?.recordNavigation(.switch, target: viewController, in: self)
+    @objc dynamic nonisolated func otelTraceSetSelectedViewController(_ viewController: UIViewController?) {
+      if Thread.isMainThread {
+        MainActor.assumeIsolated {
+          if let viewController, viewController !== selectedViewController {
+            UIViewController.screenHandler?.recordNavigation(.switch, target: viewController, in: self)
+          }
+        }
       }
       otelTraceSetSelectedViewController(viewController)
     }
@@ -186,9 +226,13 @@
 
   extension UIWindow {
     /// A new root replaces every screen in the window, as logging out does.
-    @objc dynamic func otelTraceSetRootViewController(_ viewController: UIViewController?) {
-      if rootViewController != nil, viewController !== rootViewController {
-        UIViewController.screenHandler?.recordNavigation(.reset, target: viewController, in: nil)
+    @objc dynamic nonisolated func otelTraceSetRootViewController(_ viewController: UIViewController?) {
+      if Thread.isMainThread {
+        MainActor.assumeIsolated {
+          if rootViewController != nil, viewController !== rootViewController {
+            UIViewController.screenHandler?.recordNavigation(.reset, target: viewController, in: nil)
+          }
+        }
       }
       otelTraceSetRootViewController(viewController)
     }

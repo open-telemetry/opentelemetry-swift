@@ -60,6 +60,27 @@ import OpenTelemetryApi
       )
     }
 
+    // MARK: - Swizzling
+
+    @MainActor
+    func testAViewLoadedOffTheMainThreadLoadsUntracked() {
+      let handler = makeHandler()
+      UIViewController.installScreenTracking(handler: handler, tracksNavigation: true)
+      // Exchanging again puts the original implementations back for the other tests.
+      defer { UIViewController.installScreenTracking(handler: handler, tracksNavigation: true) }
+      let viewController = StoriesViewController()
+
+      let loaded = expectation(description: "viewDidLoad off the main thread")
+      DispatchQueue.global().async {
+        viewController.perform(#selector(UIViewController.loadViewIfNeeded))
+        loaded.fulfill()
+      }
+      wait(for: [loaded], timeout: 10)
+
+      XCTAssertTrue(viewController.isViewLoaded)
+      XCTAssertNil(viewController.screenTrackingState)
+    }
+
     // MARK: - Naming
 
     @MainActor
