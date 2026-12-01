@@ -71,6 +71,7 @@ final class NavigationSequenceTests: XCTestCase {
     tracker.setCurrent(screen: "Stories", type: .uikit)
     tracker.setCurrent(screen: "Comments", type: .uikit)
     let sessionId = sessionManager.getSession().id
+    tracker.navigationSequence.waitForSaves()
 
     let relaunchedManager = try SessionManager(persistence: persistence)
     XCTAssertEqual(relaunchedManager.getSession().id, sessionId)
@@ -86,6 +87,7 @@ final class NavigationSequenceTests: XCTestCase {
       tracker.setCurrent(screen: screen, type: .uikit)
       sessionManager.resetSession()
     }
+    tracker.navigationSequence.waitForSaves()
 
     let keys = defaults.persistentDomain(forName: suiteName)?.keys.sorted() ?? []
     XCTAssertEqual(keys, [NavigationSequence.defaultsKey])
@@ -122,9 +124,7 @@ final class NavigationSequenceTests: XCTestCase {
     }
     group.wait()
 
-    let events = logs.records
-      .filter { $0.eventName == FederatedSemanticConventions.EventName.appNavigationComplete.rawValue }
-      .sorted { (sequence($0) ?? 0) < (sequence($1) ?? 0) }
+    let events = navigationEventsInSequenceOrder()
     let expectedSequences: [Int?] = Array(1 ... names.count)
     XCTAssertEqual(events.map { sequence($0) }, expectedSequences)
 
@@ -136,6 +136,84 @@ final class NavigationSequenceTests: XCTestCase {
       ScreenTestFixtures.string($0.attributes[FederatedSemanticConventions.App.screenPreviousName.rawValue])
     }
     XCTAssertEqual(previousNames, [nil] + destinations.dropLast())
+  }
+
+  func testANavigationFromAUserDefaultsObserverCompletes() {
+    let tracker = makeTracker()
+    let nested = expectation(description: "the observer's navigation")
+    let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                                          object: defaults,
+                                                          queue: nil) { _ in
+      guard tracker.currentScreen == "Stories" else { return }
+      tracker.setCurrent(screen: "Comments", type: .uikit)
+      nested.fulfill()
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+
+    DispatchQueue.global().async {
+      tracker.setCurrent(screen: "Stories", type: .uikit)
+    }
+
+    wait(for: [nested], timeout: 10)
+    tracker.navigationSequence.waitForSaves()
+    XCTAssertEqual(sequences(), [1, 2])
+  }
+
+  func testConcurrentNavigationsBesideAMainQueueUserDefaultsObserverComplete() {
+    let tracker = makeTracker()
+    let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                                          object: defaults,
+                                                          queue: .main) { _ in
+      _ = tracker.currentScreen
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    let count = 100
+
+    let worker = expectation(description: "the worker's navigations")
+    DispatchQueue.global().async {
+      for index in 0 ..< count {
+        tracker.setCurrent(screen: "Worker\(index)", type: .uikit)
+      }
+      worker.fulfill()
+    }
+    for index in 0 ..< count {
+      tracker.setCurrent(screen: "Main\(index)", type: .uikit)
+    }
+
+    wait(for: [worker], timeout: 10)
+    XCTAssertEqual(sequences().count, 2 * count)
+
+    // The saves wait for the main queue, so drain them before the observer goes.
+    let saved = expectation(description: "every save")
+    DispatchQueue.global().async {
+      tracker.navigationSequence.waitForSaves()
+      saved.fulfill()
+    }
+    wait(for: [saved], timeout: 10)
+  }
+
+  func testANavigationFromASessionStartObserverKeepsTheJourneyInOrder() {
+    let tracker = makeTracker()
+    let observer = NotificationCenter.default.addObserver(forName: Notification.Name(SessionConstants.sessionEventNotification),
+                                                          object: nil,
+                                                          queue: nil) { _ in
+      guard tracker.currentScreen != "Onboarding" else { return }
+      tracker.setCurrent(screen: "Onboarding", type: .uikit)
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+
+    tracker.setCurrent(screen: "Stories", type: .uikit)
+
+    let events = navigationEventsInSequenceOrder()
+    XCTAssertEqual(events.map { sequence($0) }, [1, 2])
+    let destinations = events.map {
+      ScreenTestFixtures.string($0.attributes[FederatedSemanticConventions.App.navigationDestinationName.rawValue])
+    }
+    let previousNames = events.map {
+      ScreenTestFixtures.string($0.attributes[FederatedSemanticConventions.App.screenPreviousName.rawValue])
+    }
+    XCTAssertEqual(destinations, ["Onboarding", "Stories"])
+    XCTAssertEqual(previousNames, [nil, "Onboarding"])
   }
 
   func testManualNavigationTakesTheNextNumber() {
@@ -157,6 +235,12 @@ final class NavigationSequenceTests: XCTestCase {
     logs.records
       .filter { $0.eventName == FederatedSemanticConventions.EventName.appNavigationComplete.rawValue }
       .map { sequence($0) }
+  }
+
+  private func navigationEventsInSequenceOrder() -> [ReadableLogRecord] {
+    logs.records
+      .filter { $0.eventName == FederatedSemanticConventions.EventName.appNavigationComplete.rawValue }
+      .sorted { (sequence($0) ?? 0) < (sequence($1) ?? 0) }
   }
 
   private func sequence(_ record: ReadableLogRecord) -> Int? {

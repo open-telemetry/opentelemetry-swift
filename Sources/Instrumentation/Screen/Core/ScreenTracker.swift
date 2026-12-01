@@ -26,19 +26,17 @@ import Sessions
 /// tracker reads the session from the same `SessionManager` that `SessionLogRecordProcessor`
 /// stamps `session.id` from, so the two agree.
 public final class ScreenTracker: @unchecked Sendable {
-  /// Guards `_currentScreen` and `_previousScreen` so a transition is atomic.
+  /// Guards the screens and the navigation count, so a transition and its number are taken
+  /// together and numbers rise in transition order. Never held while calling out: reading the
+  /// session and saving the count both run observers, which may set the screen again.
   private let lock = NSLock()
-  /// Serializes a transition with the number it takes, so numbers rise in transition order.
-  /// Recursive because the session read and the `UserDefaults` write run while it is held, and
-  /// either can call observers on this thread that set the screen again.
-  private let transitionLock = NSRecursiveLock()
   private var _currentScreen: String?
   private var _previousScreen: String?
   private var _currentScreenType: ScreenType?
   private var _recordsTimeToFirstDraw: Bool
   private var _tracksNavigation: Bool
   private let sessionManager: SessionManager?
-  private let navigationSequence: NavigationSequence
+  let navigationSequence: NavigationSequence
 
   /// - Parameters:
   ///   - recordsTimeToFirstDraw: Whether `recordTimeToFirstDraw` records a span.
@@ -110,23 +108,22 @@ public final class ScreenTracker: @unchecked Sendable {
                          timestamp: Date = Date(),
                          logger: Logger? = nil,
                          attributes: [String: AttributeValue] = [:]) {
-    let numbered: (previous: String?, sequence: Int, navigation: NavigationType?)? = transitionLock.withLock {
-      let transition: (changed: Bool, previous: String?, navigation: NavigationType?) = lock.withLock {
-        // The first screen of the process is `initial` unless the caller says otherwise.
-        let navigation = _tracksNavigation ? navigation ?? (_currentScreen == nil ? .initial : nil) : nil
-        guard _currentScreen != screen || navigation != nil else { return (false, nil, nil) }
-        _previousScreen = _currentScreen
-        _currentScreen = screen
-        _currentScreenType = type
-        return (true, _previousScreen, navigation)
-      }
-      guard transition.changed else { return nil }
-
-      // Read outside `lock`: starting a session emits events that `ScreenLogRecordProcessor`
-      // stamps by reading `currentScreen`, which takes `lock`. Taking the number outside it
-      // keeps the `UserDefaults` write, and the observers it notifies, off `lock` too.
-      let session = (sessionManager ?? SessionManagerProvider.getInstance()).getSession()
-      return (transition.previous, navigationSequence.next(sessionId: session.id), transition.navigation)
+    // Read before taking `lock`: starting a session emits events that `ScreenLogRecordProcessor`
+    // stamps by reading `currentScreen`, and posts a notification whose observers may set the
+    // screen again.
+    let sessionManager = self.sessionManager ?? SessionManagerProvider.getInstance()
+    let readSession = sessionManager.getSession()
+    let numbered: (previous: String?, navigation: NavigationType?, sequence: Int)? = lock.withLock {
+      // The first screen of the process is `initial` unless the caller says otherwise.
+      let navigation = _tracksNavigation ? navigation ?? (_currentScreen == nil ? .initial : nil) : nil
+      guard _currentScreen != screen || navigation != nil else { return nil }
+      _previousScreen = _currentScreen
+      _currentScreen = screen
+      _currentScreenType = type
+      // A session started since the read above takes this number, so a late transition never
+      // numbers an old session after a newer one has started counting.
+      let session = sessionManager.peekSession() ?? readSession
+      return (_previousScreen, navigation, navigationSequence.next(sessionId: session.id))
     }
     guard let numbered else { return }
 
