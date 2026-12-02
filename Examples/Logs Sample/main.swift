@@ -3,12 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#if OTLPGRPC
+#if OTLPGRPCSwift2
 
 import Foundation
 import OpenTelemetryApi
 import OpenTelemetrySdk
-import OpenTelemetryProtocolExporterGrpc
+import OpenTelemetryProtocolExporterGrpcSwift2
 import GRPCCore
 import GRPCNIOTransportHTTP2
 
@@ -33,6 +33,6 @@ if #available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *) {
 
 #else
 
-print("This example requires the OTLPGRPC package trait.")
+print("This example requires the OTLPGRPCSwift2 package trait.")
 
 #endif

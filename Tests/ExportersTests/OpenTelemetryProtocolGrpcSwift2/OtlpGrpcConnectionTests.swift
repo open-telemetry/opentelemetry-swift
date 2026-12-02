@@ -3,14 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#if OTLPGRPC
+#if OTLPGRPCSwift2
 
 import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
 import OpenTelemetryApi
 import OpenTelemetryProtocolExporterCommon
-@testable import OpenTelemetryProtocolExporterGrpc
+@testable import OpenTelemetryProtocolExporterGrpcSwift2
 @testable import OpenTelemetrySdk
 import Synchronization
 import XCTest

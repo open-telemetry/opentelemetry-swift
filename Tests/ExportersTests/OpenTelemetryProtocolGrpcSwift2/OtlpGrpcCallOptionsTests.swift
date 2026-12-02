@@ -3,12 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#if OTLPGRPC
+#if OTLPGRPCSwift2
 
 import Foundation
 import GRPCCore
 import OpenTelemetryProtocolExporterCommon
-@testable import OpenTelemetryProtocolExporterGrpc
+@testable import OpenTelemetryProtocolExporterGrpcSwift2
 import XCTest
 
 @available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)

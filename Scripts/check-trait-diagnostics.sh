@@ -39,8 +39,8 @@ check_diagnostics() {
 }
 
 check_diagnostics OpenTelemetryProtocolExporterGrpc OpenTelemetryProtocolExporter OTLPGRPC \
-  Tests/TraitDiagnostics/GRPCConstructors.swift "client: or transport:"
-check_diagnostics OpenTelemetryProtocolExporterGrpcSwift1 OpenTelemetryProtocolExporterGrpcSwift1 OTLPGRPCSwift1 \
-  Tests/TraitDiagnostics/GRPCSwift1Constructors.swift "channel:"
+  Tests/TraitDiagnostics/GRPCConstructors.swift "channel:"
+check_diagnostics OpenTelemetryProtocolExporterGrpcSwift2 OpenTelemetryProtocolExporterGrpcSwift2 OTLPGRPCSwift2 \
+  Tests/TraitDiagnostics/GRPCSwift2Constructors.swift "client: or transport:"
 
 echo "gRPC constructor diagnostics passed"

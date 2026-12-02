@@ -193,7 +193,7 @@ done
 
 ##### Generating the grpc-swift-2 stubs
 
-The stubs in `OpenTelemetryProtocolGrpc/proto` come from `protoc-gen-grpc-swift-2`, which is part of [grpc-swift-protobuf]. Build the plugin from a clone at the version in `Package.swift`:
+The stubs in `OpenTelemetryProtocolGrpcSwift2/proto` come from `protoc-gen-grpc-swift-2`, which is part of [grpc-swift-protobuf]. Build the plugin from a clone at the version in `Package.swift`:
 
 ```shell
 git clone --depth 1 --branch 2.5.0 https://github.com/grpc/grpc-swift-protobuf.git
@@ -201,7 +201,7 @@ cd grpc-swift-protobuf
 swift build -c release --product protoc-gen-grpc-swift-2
 ```
 
-The stubs live in `OpenTelemetryProtocolGrpc`, while the messages live in `OpenTelemetryProtocolExporterCommon`. Map the message protos to that module so the generated code imports it. Don't map the `*_service.proto` files: the plugin skips the import for a file that maps to the module it generates into.
+The stubs live in `OpenTelemetryProtocolGrpcSwift2`, while the messages live in `OpenTelemetryProtocolExporterCommon`. Map the message protos to that module so the generated code imports it. Don't map the `*_service.proto` files: the plugin skips the import for a file that maps to the module it generates into.
 
 ```shell
 cat > module_mappings.asciipb <<'EOF'
@@ -230,17 +230,17 @@ do
 done
 ```
 
-Wrap the contents of each generated file, after the header comment, in `#if OTLPGRPC` and `#endif`.
+Wrap the contents of each generated file, after the header comment, in `#if OTLPGRPCSwift2` and `#endif`.
 
-Replace the generated files in `Sources/Exporters/OpenTelemetryProtocolCommon/proto` & `Sources/Exporters/OpenTelemetryProtocolGrpc/proto`:
-###### `OpenTelemetryProtocolGrpc/proto` file list
+Replace the generated files in `Sources/Exporters/OpenTelemetryProtocolCommon/proto` & `Sources/Exporters/OpenTelemetryProtocolGrpcSwift2/proto`:
+###### `OpenTelemetryProtocolGrpcSwift2/proto` file list
 `logs_service.grpc.swift`
 `metrics_service.grpc.swift`
 `trace_service.grpc.swift`
 
-##### grpc-swift 1 (deprecated, `OpenTelemetryProtocolGrpcSwift1/proto`)
+##### grpc-swift 1 (deprecated, `OpenTelemetryProtocolGrpc/proto`)
 
-The `OTLPGRPCSwift1` trait still builds on grpc-swift 1, using the stubs in `Sources/Exporters/OpenTelemetryProtocolGrpcSwift1/proto`. Generate them from within opentelemetry-proto with the `protoc-gen-grpc-swift` plugin from [grpc-swift] (`brew install swift-protobuf grpc-swift`):
+The `OTLPGRPC` trait still builds on grpc-swift 1, using the stubs in `Sources/Exporters/OpenTelemetryProtocolGrpc/proto`. Generate them from within opentelemetry-proto with the `protoc-gen-grpc-swift` plugin from [grpc-swift] (`brew install swift-protobuf grpc-swift`):
 
 ```shell
 # genearate GRPC swift proto files
@@ -249,7 +249,7 @@ protoc --swift_opt=Visibility=Public --grpc-swift_opt=Visibility=Public --swift_
 protoc --swift_opt=Visibility=Public --grpc-swift_opt=Visibility=Public --swift_out=./out --grpc-swift_out=./out opentelemetry/proto/collector/logs/v1/logs_service.proto
 ```
 
-###### `OpenTelemetryProtocolGrpcSwift1/proto` file list
+###### `OpenTelemetryProtocolGrpc/proto` file list
 `logs_service.grpc.swift`
 `metrics_service.grpc.swift`
 `trace_service.grpc.swift`

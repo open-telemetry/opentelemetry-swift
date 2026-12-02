@@ -9,8 +9,8 @@ set -euo pipefail
 #
 # - default traits: none of the optional integrations' packages may appear;
 # - only the Prometheus trait: swift-nio appears, the other traits' packages don't;
-# - only the OTLPGRPC trait: the grpc-swift-2 packages appear, grpc-swift 1 doesn't;
-# - only the OTLPGRPCSwift1 trait: grpc-swift 1 appears, the grpc-swift-2 packages don't.
+# - only the OTLPGRPC trait: grpc-swift 1 appears, the grpc-swift-2 packages don't;
+# - only the OTLPGRPCSwift2 trait: the grpc-swift-2 packages appear, grpc-swift 1 doesn't.
 #
 # Usage: Scripts/check-trait-pruning.sh
 
@@ -68,10 +68,10 @@ check_mode "Prometheus trait" \
 
 export TRAIT_PRUNING_TRAITS=OTLPGRPC
 check_mode "OTLPGRPC trait" \
+  "grpc-swift-2 grpc-swift-nio-transport grpc-swift-protobuf thrift-swift kscrash" \
+  "grpc-swift"
+
+export TRAIT_PRUNING_TRAITS=OTLPGRPCSwift2
+check_mode "OTLPGRPCSwift2 trait" \
   "grpc-swift thrift-swift kscrash" \
   "grpc-swift-2 grpc-swift-nio-transport grpc-swift-protobuf"
-
-export TRAIT_PRUNING_TRAITS=OTLPGRPCSwift1
-check_mode "OTLPGRPCSwift1 trait" \
-  "grpc-swift-2 grpc-swift-nio-transport grpc-swift-protobuf" \
-  "grpc-swift"

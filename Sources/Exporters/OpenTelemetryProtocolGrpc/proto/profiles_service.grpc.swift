@@ -6,7 +6,7 @@
 // Source: opentelemetry/proto/collector/profiles/v1development/profiles_service.proto
 //
 
-#if OTLPGRPCSwift1
+#if OTLPGRPC
 
 import GRPC
 import NIO

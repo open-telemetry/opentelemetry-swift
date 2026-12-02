@@ -6,142 +6,73 @@
 #if OTLPGRPC
 
 import Foundation
-import GRPCCore
-import OpenTelemetryApi
+import GRPC
+import Logging
+import NIO
+import NIOHPACK
 import OpenTelemetryProtocolExporterCommon
 import OpenTelemetrySdk
 
-@available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)
-public final class OtlpMetricExporter: MetricExporter, Sendable {
+@available(*, deprecated, message: "Built on grpc-swift 1, which is in maintenance mode. Use OpenTelemetryProtocolExporterGrpcSwift2 with the `OTLPGRPCSwift2` trait (iOS 18, macOS 15, tvOS 18, watchOS 11, visionOS 2 and later). This exporter will be removed in 4.0.")
+public final class OtlpMetricExporter: MetricExporter {
+  public func getAggregationTemporality(for instrument: OpenTelemetrySdk.InstrumentType) -> OpenTelemetrySdk.AggregationTemporality {
+    return aggregationTemporalitySelector.getAggregationTemporality(for: instrument)
+  }
+
+  let channel: GRPCChannel
+  let metricClient: Opentelemetry_Proto_Collector_Metrics_V1_MetricsServiceNIOClient
   let config: OtlpConfiguration
+  let callOptions: CallOptions
   let envVarHeaders: [(String, String)]?
   let aggregationTemporalitySelector: AggregationTemporalitySelector
   let defaultAggregationSelector: DefaultAggregationSelector
-  let connection: OtlpGrpcConnection
-  private let metricClient: any OtlpGrpcServiceClient<
-    Opentelemetry_Proto_Collector_Metrics_V1_ExportMetricsServiceRequest,
-    Opentelemetry_Proto_Collector_Metrics_V1_ExportMetricsServiceResponse
-  >
 
-  init(client: GRPCClient<some ClientTransport>,
-       ownsClient: Bool,
-       config: OtlpConfiguration,
-       aggregationTemporalitySelector: AggregationTemporalitySelector,
-       defaultAggregationSelector: DefaultAggregationSelector,
-       envVarHeaders: [(String, String)]?) {
+  public init(channel: GRPCChannel, config: OtlpConfiguration = OtlpConfiguration(), aggregationTemporalitySelector: AggregationTemporalitySelector = AggregationTemporality.alwaysCumulative(),
+              defaultAggregationSelector: DefaultAggregationSelector = AggregationSelector.instance,
+              logger: Logging.Logger = Logging.Logger(label: "io.grpc", factory: { _ in SwiftLogNoOpLogHandler() }), envVarHeaders: [(String, String)]? = EnvVarHeaders.attributes) {
+    self.defaultAggregationSelector = defaultAggregationSelector
+    self.aggregationTemporalitySelector = aggregationTemporalitySelector
+    self.channel = channel
     self.config = config
     self.envVarHeaders = envVarHeaders
-    self.aggregationTemporalitySelector = aggregationTemporalitySelector
-    self.defaultAggregationSelector = defaultAggregationSelector
-    connection = OtlpGrpcConnection(client: client, ownsClient: ownsClient)
-    metricClient = Opentelemetry_Proto_Collector_Metrics_V1_MetricsService.Client(wrapping: client)
-  }
-
-  /// Creates an exporter that sends metrics through a client you manage.
-  ///
-  /// You run the client, so shutting down the exporter doesn't stop it: the exporter only
-  /// stops sending. Call `runConnections()` on the client before exporting, and stop it
-  /// yourself once you no longer need it.
-  ///
-  /// Compression only applies if the client's transport enables the algorithm.
-  /// - Parameters:
-  ///   - client: The gRPC client to send metrics through.
-  ///   - config: Exporter configuration.
-  ///   - aggregationTemporalitySelector: Selects the aggregation temporality per instrument type.
-  ///   - defaultAggregationSelector: Selects the default aggregation per instrument type.
-  ///   - envVarHeaders: Extra header key-values. They replace the configuration's headers.
-  public convenience init(client: GRPCClient<some ClientTransport>,
-                          config: OtlpConfiguration = OtlpConfiguration(),
-                          aggregationTemporalitySelector: AggregationTemporalitySelector = AggregationTemporality.alwaysCumulative(),
-                          defaultAggregationSelector: DefaultAggregationSelector = AggregationSelector.instance,
-                          envVarHeaders: [(String, String)]? = EnvVarHeaders.attributes) {
-    self.init(client: client,
-              ownsClient: false,
-              config: config,
-              aggregationTemporalitySelector: aggregationTemporalitySelector,
-              defaultAggregationSelector: defaultAggregationSelector,
-              envVarHeaders: envVarHeaders)
-  }
-
-  /// Creates an exporter that owns its gRPC client.
-  ///
-  /// The exporter runs the client's connections and stops them when it shuts down.
-  ///
-  /// Compression only applies if the transport enables the algorithm.
-  /// - Parameters:
-  ///   - transport: The transport to send metrics over.
-  ///   - config: Exporter configuration.
-  ///   - aggregationTemporalitySelector: Selects the aggregation temporality per instrument type.
-  ///   - defaultAggregationSelector: Selects the default aggregation per instrument type.
-  ///   - envVarHeaders: Extra header key-values. They replace the configuration's headers.
-  public convenience init(transport: some ClientTransport,
-                          config: OtlpConfiguration = OtlpConfiguration(),
-                          aggregationTemporalitySelector: AggregationTemporalitySelector = AggregationTemporality.alwaysCumulative(),
-                          defaultAggregationSelector: DefaultAggregationSelector = AggregationSelector.instance,
-                          envVarHeaders: [(String, String)]? = EnvVarHeaders.attributes) {
-    self.init(client: GRPCClient(transport: transport),
-              ownsClient: true,
-              config: config,
-              aggregationTemporalitySelector: aggregationTemporalitySelector,
-              defaultAggregationSelector: defaultAggregationSelector,
-              envVarHeaders: envVarHeaders)
-  }
-
-  public func getAggregationTemporality(for instrument: InstrumentType) -> AggregationTemporality {
-    aggregationTemporalitySelector.getAggregationTemporality(for: instrument)
-  }
-
-  /// Blocks the calling thread until the export finishes.
-  ///
-  /// When the exporter owns its client, calling this from Swift concurrency doesn't deadlock the
-  /// cooperative thread pool, but it still blocks a cooperative thread for the whole export, so
-  /// prefer the async overload there. A client you run yourself only connects where you run
-  /// `runConnections()`. If that's the cooperative pool and blocked callers saturate it, exports
-  /// fail at their timeout, or hang without one.
-  public func export(metrics: [MetricData]) -> ExportResult {
-    let metadata = makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders)
-    return otlpGrpcBlocking(timeout: otlpGrpcExportTimeout(config: config, explicitTimeout: nil),
-                            whenCalledFromExecutor: .failure) {
-      await self.export(metrics: metrics, metadata: metadata)
+    metricClient = Opentelemetry_Proto_Collector_Metrics_V1_MetricsServiceNIOClient(channel: self.channel)
+    if let headers = envVarHeaders {
+      callOptions = CallOptions(customMetadata: HPACKHeaders(headers), logger: logger)
+    } else if config.headersProvider == nil, let headers = config.headers {
+      callOptions = CallOptions(customMetadata: HPACKHeaders(headers), logger: logger)
+    } else {
+      callOptions = CallOptions(logger: logger)
     }
   }
 
-  public func export(metrics: [MetricData]) async -> ExportResult {
-    await export(metrics: metrics, metadata: makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders))
-  }
-
-  private func export(metrics: [MetricData], metadata: Metadata) async -> ExportResult {
-    guard !connection.isShutdown else {
-      return .failure
-    }
+  public func export(metrics: [OpenTelemetrySdk.MetricData]) -> OpenTelemetrySdk.ExportResult {
     let exportRequest = Opentelemetry_Proto_Collector_Metrics_V1_ExportMetricsServiceRequest.with {
       $0.resourceMetrics = MetricsAdapter.toProtoResourceMetrics(metricData: metrics)
     }
-    let options = makeOtlpGrpcCallOptions(config: config, explicitTimeout: nil)
+    var callOptions = makeOtlpGrpcCallOptions(
+      from: callOptions,
+      config: config,
+      envVarHeaders: envVarHeaders
+    )
+    if config.timeout > 0 {
+      callOptions.timeLimit = TimeLimit.timeout(TimeAmount.nanoseconds(Int64(config.timeout.toNanoseconds)))
+    }
+    let export = metricClient.export(exportRequest, callOptions: callOptions)
     do {
-      _ = try await metricClient.export(exportRequest, metadata: metadata, options: options)
+      _ = try export.response.wait()
       return .success
     } catch {
-      OpenTelemetry.instance.feedbackHandler?("OTLP metric export failed: \(error)")
       return .failure
     }
   }
 
-  public func flush() -> ExportResult {
-    .success
-  }
-
-  public func flush() async -> ExportResult {
-    .success
-  }
-
-  public func shutdown() -> ExportResult {
-    connection.shutdown()
+  public func flush() -> OpenTelemetrySdk.ExportResult {
     return .success
   }
 
-  public func shutdown() async -> ExportResult {
-    await connection.shutdown(timeout: nil)
+  public func shutdown() -> OpenTelemetrySdk.ExportResult {
+    _ = channel.close()
+
     return .success
   }
 }

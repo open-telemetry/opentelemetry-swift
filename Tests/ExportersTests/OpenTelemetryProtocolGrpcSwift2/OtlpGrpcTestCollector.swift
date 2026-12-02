@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#if OTLPGRPC
+#if OTLPGRPCSwift2
 
 import Foundation
 import GRPCCore

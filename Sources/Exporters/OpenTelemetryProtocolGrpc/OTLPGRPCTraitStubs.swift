@@ -7,20 +7,17 @@
 
   @available(*, unavailable, message: "OpenTelemetryProtocolExporter requires the `OTLPGRPC` package trait.")
   public final class OtlpTraceExporter {
-    public init(client: Any) {}
-    public init(transport: Any) {}
+    public init(channel: Any) {}
   }
 
   @available(*, unavailable, message: "OpenTelemetryProtocolExporter requires the `OTLPGRPC` package trait.")
   public final class OtlpMetricExporter {
-    public init(client: Any) {}
-    public init(transport: Any) {}
+    public init(channel: Any) {}
   }
 
   @available(*, unavailable, message: "OpenTelemetryProtocolExporter requires the `OTLPGRPC` package trait.")
   public final class OtlpLogExporter {
-    public init(client: Any) {}
-    public init(transport: Any) {}
+    public init(channel: Any) {}
   }
 
 #endif

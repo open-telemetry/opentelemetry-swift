@@ -4,7 +4,7 @@ This example shows how to use [OTLP Exporter](https://github.com/open-telemetry/
 
 This example will export spans data simultaneously using [OTLP Exporter ](https://github.com/open-telemetry/opentelemetry-swift/tree/main/Sources/Exporters/OpenTelemetryProtocol) and grpc. It will use [proto format](https://github.com/open-telemetry/opentelemetry-proto).
 
-The OTLP gRPC exporter is built on grpc-swift-2, so the example needs the `OTLPGRPC` package trait and macOS 15 or later. It creates one `GRPCClient`, runs it in a `Task`, and shares it between the trace and metric exporters with `init(client:)`. The example shuts the client down when it finishes.
+This example uses the deprecated exporter built on grpc-swift 1. The [OTLP gRPC Swift 2 Exporter](../OTLP%20gRPC%20Swift%202%20Exporter) example does the same with the grpc-swift-2 exporter, so you can compare the two when you migrate.
 
 
 ## Run the Application
@@ -51,8 +51,7 @@ This will create a service and spans with the name `my-swift-app`
 ## Connect with TLS
 
 The checked-in example uses plaintext so it can connect to the local collector from the Docker
-setup above. To connect to a TLS-enabled collector, update the collector settings in `main.swift`.
-The transport is then created with `transportSecurity: .tls`:
+setup above. To connect to a TLS-enabled collector, update the collector settings in `main.swift`:
 
 ```swift
 let collectorHost = "collector.example.com"
