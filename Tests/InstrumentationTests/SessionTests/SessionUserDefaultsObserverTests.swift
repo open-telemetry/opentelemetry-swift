@@ -37,6 +37,9 @@ final class SessionUserDefaultsObserverTests: XCTestCase {
   }
 
   private func assertSessionChangesFinishWithObserver(on observerQueue: OperationQueue?) throws {
+    #if !canImport(Darwin)
+      throw XCTSkip("set(_:forKey:) posts no UserDefaults.didChangeNotification on this platform")
+    #endif
     let persistence = UserDefaultsSessionPersistence(userDefaults: userDefaults, namespace: "observer-test")
     let manager = try SessionManager(persistence: persistence)
     let observedChanges = ConcurrentCounter()
