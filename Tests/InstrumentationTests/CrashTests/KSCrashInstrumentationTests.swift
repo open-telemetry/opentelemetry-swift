@@ -35,18 +35,61 @@ final class KSCrashInstrumentationTests: XCTestCase {
     super.tearDown()
   }
 
-  func testCacheCrashContext() {
+  /// Writes a non-fatal report and returns its `user` section, where KSCrash merges the cached
+  /// crash context. KSCrash keeps no readable copy of it, so a report is the only way to see it.
+  static func reportedUserInfo() -> [String: Any]? {
+    guard let store = KSCrashInstrumentation.reporter.reportStore else {
+      return nil
+    }
+    // Stored crashes from install are processed on `queue`; let them finish so they don't race.
+    KSCrashInstrumentation.queue.sync {}
+    let existingIDs = Set(store.reportIDs.compactMap { $0 as? Int64 })
+    KSCrashInstrumentation.reporter.reportUserException(
+      "crash-context-probe",
+      reason: nil,
+      language: nil,
+      lineOfCode: nil,
+      stackTrace: nil,
+      logAllThreads: false,
+      terminateProgram: false
+    )
+    let newIDs = store.reportIDs.compactMap { $0 as? Int64 }.filter { !existingIDs.contains($0) }
+    defer { newIDs.forEach { store.deleteReport(with: $0) } }
+    guard let id = newIDs.first, let report = store.report(for: id) else {
+      return nil
+    }
+    return report.value["user"] as? [String: Any]
+  }
+
+  // Sorts after `testInstallMethod`: KSCrash only records the crash context once installed.
+  func testReporterCachesCrashContext() {
+    KSCrashInstrumentation.install(config: Self.testConfig())
     let session = Session(
       id: "cache-session-id",
       expireTime: Date(timeIntervalSinceNow: 1800),
       previousId: "cache-prev-id"
     )
 
-    KSCrashInstrumentation.cacheCrashContext(session: session)
+    KSCrashInstrumentation.queue.sync { KSCrashInstrumentation.cacheCrashContext(session: session) }
 
-    let userInfo = KSCrashInstrumentation.reporter.userInfo as? [String: String]
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue], "cache-session-id")
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.previousId.rawValue], "cache-prev-id")
+    let userInfo = Self.reportedUserInfo()
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue] as? String, "cache-session-id")
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.previousId.rawValue] as? String, "cache-prev-id")
+  }
+
+  func testReporterDropsStalePreviousSessionId() {
+    KSCrashInstrumentation.install(config: Self.testConfig())
+    let first = Session(id: "first-session", expireTime: Date(timeIntervalSinceNow: 1800), previousId: "older-session")
+    let second = Session(id: "second-session", expireTime: Date(timeIntervalSinceNow: 1800))
+
+    KSCrashInstrumentation.queue.sync {
+      KSCrashInstrumentation.cacheCrashContext(session: first)
+      KSCrashInstrumentation.cacheCrashContext(session: second)
+    }
+
+    let userInfo = Self.reportedUserInfo()
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue] as? String, "second-session")
+    XCTAssertNil(userInfo?[SemanticConventions.Session.previousId.rawValue])
   }
 
   func testReporterConfiguration() {
@@ -151,6 +194,7 @@ final class KSCrashInstrumentationTests: XCTestCase {
 
     XCTAssertEqual(result[SemanticConventions.Session.id.rawValue]?.description, "test-session-id")
     XCTAssertEqual(result[SemanticConventions.Session.previousId.rawValue]?.description, "test-prev-session-id")
+    XCTAssertEqual(result[KSCrashInstrumentation.contextRecoveredKey], .bool(true))
   }
 
   func testRecoverCrashContextNoSessionId() {
@@ -159,6 +203,7 @@ final class KSCrashInstrumentationTests: XCTestCase {
 
     let result = KSCrashInstrumentation.recoverCrashContext(from: [:], log: mockLogBuilder, attributes: initialAttributes)
     XCTAssertNil(result[SemanticConventions.Session.id.rawValue])
+    XCTAssertEqual(result[KSCrashInstrumentation.contextRecoveredKey], .bool(false))
   }
 
   func testRecoverCrashContextMissingPreviousSessionId() {
@@ -197,8 +242,8 @@ final class KSCrashInstrumentationTests: XCTestCase {
     // The observer hops onto `queue`, so draining it makes the update visible.
     KSCrashInstrumentation.queue.sync {}
 
-    let userInfo = KSCrashInstrumentation.reporter.userInfo as? [String: String]
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue], "notification-session")
+    let userInfo = Self.reportedUserInfo()
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue] as? String, "notification-session")
   }
 
   func testSessionRolloverUpdatesCrashContext() throws {
@@ -220,9 +265,9 @@ final class KSCrashInstrumentationTests: XCTestCase {
     // The observer hops onto `queue`, so draining it makes the update visible.
     KSCrashInstrumentation.queue.sync {}
 
-    let userInfo = KSCrashInstrumentation.reporter.userInfo as? [String: String]
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue], second.id)
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.previousId.rawValue], first.id)
+    let userInfo = Self.reportedUserInfo()
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue] as? String, second.id)
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.previousId.rawValue] as? String, first.id)
   }
 
   func testInstallMethod() {
