@@ -5,10 +5,11 @@
 
 import Combine
 import OpenTelemetryApi
+import Sessions
 import SwiftUI
 import UIKit
 
-private enum TimelineStyle {
+enum TimelineStyle {
   static let clock: DateFormatter = {
     let formatter = DateFormatter()
     formatter.dateFormat = "HH:mm:ss.SSS"
@@ -27,8 +28,6 @@ private enum TimelineStyle {
   static func rate(_ perSecond: Double) -> String {
     perSecond < 10 ? String(format: "%.1f/s", perSecond) : String(format: "%.0f/s", perSecond)
   }
-
-  static func icon(for entry: TimelineEntry) -> String { icon(for: entry.kind) }
 
   static func icon(for kind: TimelineEntry.Kind) -> String {
     switch kind {
@@ -63,23 +62,39 @@ private enum TimelineStyle {
     .font(.system(.caption, design: .monospaced))
   }
 
+  static let badgeFont = Font.system(.caption2, design: .monospaced, weight: .medium)
+  static let toggleAnimation = Animation.easeInOut(duration: 0.2)
+
   static func badge(_ text: String, color: Color) -> some View {
     Text(text)
-      .font(.system(.caption2, design: .monospaced, weight: .medium))
-      .foregroundColor(.white)
-      .padding(.horizontal, 6)
-      .padding(.vertical, 2)
-      .background(color, in: Capsule())
+      .font(badgeFont)
+      .modifier(CapsuleStyle(background: color))
   }
 
   static func color(for entry: TimelineEntry) -> Color {
     if entry.isError { return .red }
-    switch entry.kind {
-    case .span: return entry.isInFlight ? .orange : .green
-    case .log: return .gray
-    case .event: return .purple
+    return entry.isInFlight ? .orange : color(for: entry.kind)
+  }
+
+  static func title(for kind: TimelineEntry.Kind, plural: Bool = false) -> String {
+    switch kind {
+    case .span: plural ? "Spans" : "Span"
+    case .log: plural ? "Log records" : "Log record"
+    case .event: plural ? "Events" : "Event"
     }
   }
+
+  /// The record's name followed by its summary, if it has one.
+  static func headline(_ entry: TimelineEntry) -> String {
+    entry.summary.map { "\(entry.name) \($0)" } ?? entry.name
+  }
+
+  /// Session attributes, which every event carries, so a row shows the ones that tell it apart.
+  static let sessionAttributeKeys: Set<String> = [
+    SemanticConventions.Session.id.rawValue,
+    SemanticConventions.Session.previousId.rawValue,
+    SessionConstants.sessionSamplingDecision
+  ]
 
   static func badge(for entry: TimelineEntry) -> String {
     switch entry.kind {
@@ -95,6 +110,20 @@ private enum TimelineStyle {
   }
 }
 
+/// A capsule around a short label, such as a count or a status.
+struct CapsuleStyle: ViewModifier {
+  var foreground = Color.white
+  let background: Color
+
+  func body(content: Content) -> some View {
+    content
+      .foregroundColor(foreground)
+      .padding(.horizontal, 6)
+      .padding(.vertical, 2)
+      .background(background, in: Capsule())
+  }
+}
+
 /// The Telemetry tab: every span, log record and event this launch produced, either as raw
 /// records nested by parent span, or aggregated into running statistics per kind of record.
 struct TelemetryTimelineView: View {
@@ -107,7 +136,9 @@ struct TelemetryTimelineView: View {
 
   @ObservedObject var timeline = TelemetryTimeline.shared
   @State private var path = NavigationPath()
-  @AppStorage("HackerNewsDemo.Telemetry.mode") private var mode = Mode.raw
+  private static let modeKey = "HackerNewsDemo.Telemetry.mode"
+
+  @AppStorage(Self.modeKey) private var mode = Mode.raw
   /// Rows the person expanded or collapsed against their default: records with children start
   /// expanded so the hierarchy shows, bursts start collapsed so one load test is one row.
   @State private var toggledIds: Set<String> = []
@@ -251,7 +282,7 @@ struct TelemetryTimelineView: View {
     } header: {
       Text("By kind, nested under parent span")
     } footer: {
-      Text("Counts every record since the last clear, including those dropped from the \(TelemetryTimeline.capacity)-record window. Numbers and ids in names are masked, so similar records count together.")
+      Text("Counts every record since the last clear, including those dropped from the \(TelemetryTimeline.capacity)-record window. p50 and p95 cover each kind's latest \(TimelineAggregate.durationSampleSize) durations. Numbers and ids in names are masked, so similar records count together.")
         .font(.system(.caption2, design: .monospaced))
     }
   }
@@ -276,8 +307,8 @@ struct TelemetryTimelineView: View {
     if let rate = snapshot.total?.rate(now: time), rate > 0 {
       parts.append("\(TimelineStyle.rate(rate)) now")
     }
-    if timeline.droppedCount > 0 {
-      parts.append("\(timeline.droppedCount.formatted()) oldest dropped")
+    if snapshot.droppedCount > 0 {
+      parts.append("\(snapshot.droppedCount.formatted()) oldest dropped")
     }
     var text = parts.joined(separator: " · ")
     if let takenAt = snapshot.takenAt {
@@ -303,11 +334,8 @@ private struct Disclosure: View {
         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
         Text("\(count)")
       }
-      .font(.system(.caption2, design: .monospaced, weight: .medium))
-      .foregroundColor(.accentColor)
-      .padding(.horizontal, 6)
-      .padding(.vertical, 2)
-      .background(Color.accentColor.opacity(0.12), in: Capsule())
+      .font(TimelineStyle.badgeFont)
+      .modifier(CapsuleStyle(foreground: .accentColor, background: Color.accentColor.opacity(0.12)))
     }
     .buttonStyle(.borderless)
   }
@@ -345,11 +373,8 @@ private struct BurstRow: View {
         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
         Text("×\(entries.count)")
       }
-      .font(.system(.caption2, design: .monospaced, weight: .medium))
-      .foregroundColor(.white)
-      .padding(.horizontal, 6)
-      .padding(.vertical, 2)
-      .background(entries.contains(where: \.isError) ? Color.red : TimelineStyle.color(for: newest.kind), in: Capsule())
+      .font(TimelineStyle.badgeFont)
+      .modifier(CapsuleStyle(background: entries.contains(where: \.isError) ? Color.red : TimelineStyle.color(for: newest.kind)))
     }
     .contentShape(Rectangle())
   }
@@ -404,11 +429,13 @@ private struct ThroughputRow: View {
   }
 }
 
-/// One kind of record: its count, rate, errors and durations, and a 30-second rate sparkline.
+/// One kind of record: its count, rate, errors and durations, and a recent rate sparkline.
 private struct AggregateRow: View {
   let aggregate: TimelineAggregate
   let now: Date
   var disclosure: Disclosure?
+
+  private static let sparklineSeconds = 30
 
   var body: some View {
     HStack(alignment: .top, spacing: 8) {
@@ -423,7 +450,7 @@ private struct AggregateRow: View {
           .font(.system(.caption2, design: .monospaced))
           .foregroundColor(.secondary)
           .lineLimit(2)
-        let recent = aggregate.countsPerSecond(last: 30, now: now)
+        let recent = aggregate.countsPerSecond(last: Self.sparklineSeconds, now: now)
         if recent.contains(where: { $0 > 0 }) {
           Sparkline(values: recent)
             .fill(TimelineStyle.color(for: aggregate).opacity(0.6))
@@ -440,7 +467,7 @@ private struct AggregateRow: View {
     var parts = [aggregate.scope, TimelineStyle.rate(aggregate.rate(now: now))]
     if aggregate.inFlightCount > 0 { parts.append("\(aggregate.inFlightCount) in flight") }
     if aggregate.errorCount > 0 { parts.append("\(aggregate.errorCount) errors") }
-    if let p50 = aggregate.durationPercentile(0.5), let p95 = aggregate.durationPercentile(0.95) {
+    if let p50 = aggregate.p50Duration, let p95 = aggregate.p95Duration {
       parts.append("p50 \(TimelineStyle.duration(p50)) · p95 \(TimelineStyle.duration(p95))")
     }
     return parts.joined(separator: " · ")
@@ -474,10 +501,10 @@ private struct AggregateDetailView: View {
           if let average = aggregate.averageDuration {
             TimelineStyle.field("avg", TimelineStyle.duration(average))
           }
-          if let p50 = aggregate.durationPercentile(0.5) {
+          if let p50 = aggregate.p50Duration {
             TimelineStyle.field("p50", TimelineStyle.duration(p50))
           }
-          if let p95 = aggregate.durationPercentile(0.95) {
+          if let p95 = aggregate.p95Duration {
             TimelineStyle.field("p95", TimelineStyle.duration(p95))
           }
           if let max = aggregate.maxDuration {
@@ -499,7 +526,7 @@ private struct AggregateDetailView: View {
         }
       }
       .environment(\.defaultMinListRowHeight, 0)
-      .navigationTitle(aggregate.kind == .span ? "Spans" : aggregate.kind == .event ? "Events" : "Log records")
+      .navigationTitle(TimelineStyle.title(for: aggregate.kind, plural: true))
       .navigationBarTitleDisplayMode(.inline)
     } else {
       Text("This kind of record was cleared.")
@@ -515,7 +542,7 @@ private struct TimelineRow: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 8) {
-      Image(systemName: TimelineStyle.icon(for: entry))
+      Image(systemName: TimelineStyle.icon(for: entry.kind))
         .foregroundColor(TimelineStyle.color(for: entry))
         .frame(width: 18)
       VStack(alignment: .leading, spacing: 2) {
@@ -533,7 +560,7 @@ private struct TimelineRow: View {
             .lineLimit(1)
         }
         if entry.kind == .event {
-          ForEach(entry.attributes.filter { !$0.key.hasPrefix("session.") }.prefix(3), id: \.self) { attribute in
+          ForEach(entry.attributes.filter { !TimelineStyle.sessionAttributeKeys.contains($0.key) }.prefix(3), id: \.self) { attribute in
             Text("\(attribute.key) = \(attribute.value)")
               .font(.system(.caption2, design: .monospaced))
               .foregroundColor(.secondary)
@@ -554,7 +581,9 @@ private struct TimelineEntryDetailView: View {
   let entryId: String
   @Binding var path: NavigationPath
   @ObservedObject var timeline = TelemetryTimeline.shared
-  @AppStorage("HackerNewsDemo.TelemetryDetail.rawJSON") private var showsRawJSON = false
+  private static let rawJSONKey = "HackerNewsDemo.TelemetryDetail.rawJSON"
+
+  @AppStorage(Self.rawJSONKey) private var showsRawJSON = false
 
   var body: some View {
     if let entry = timeline.shown.entries.first(where: { $0.id == entryId }) {
@@ -572,16 +601,16 @@ private struct TimelineEntryDetailView: View {
           }
         } else {
           Section("Summary") {
-            field("name", entry.name)
-            field("scope", entry.scope)
-            field(entry.kind == .span ? "start" : "time", TimelineStyle.clock.string(from: entry.timestamp))
+            TimelineStyle.field("name", entry.name)
+            TimelineStyle.field("scope", entry.scope)
+            TimelineStyle.field(entry.kind == .span ? "start" : "time", TimelineStyle.clock.string(from: entry.timestamp))
             if entry.kind == .span {
-              field("duration", entry.duration.map(TimelineStyle.duration) ?? "in flight")
-              field("kind", entry.spanKind?.rawValue ?? "-")
-              field("status", entry.status.map(TimelineStyle.status) ?? "-")
+              TimelineStyle.field("duration", entry.duration.map(TimelineStyle.duration) ?? "in flight")
+              TimelineStyle.field("kind", entry.spanKind?.rawValue ?? "-")
+              TimelineStyle.field("status", entry.status.map(TimelineStyle.status) ?? "-")
             } else {
-              field("severity", entry.severity?.description ?? "-")
-              if let body = entry.body { field("body", body) }
+              TimelineStyle.field("severity", entry.severity?.description ?? "-")
+              if let body = entry.body { TimelineStyle.field("body", body) }
             }
           }
 
@@ -589,7 +618,7 @@ private struct TimelineEntryDetailView: View {
             if entry.attributes.isEmpty {
               Text("none").font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
             }
-            ForEach(entry.attributes, id: \.self) { field($0.key, $0.value) }
+            ForEach(entry.attributes, id: \.self) { TimelineStyle.field($0.key, $0.value) }
           }
 
           if !entry.events.isEmpty {
@@ -617,23 +646,19 @@ private struct TimelineEntryDetailView: View {
           }
 
           Section("Context") {
-            field("trace id", entry.traceId ?? "-")
-            if let spanId = entry.spanId { field("span id", spanId) }
-            field(entry.kind == .span ? "parent" : "span", entry.parentSpanId ?? "-")
+            TimelineStyle.field("trace id", entry.traceId ?? "-")
+            if let spanId = entry.spanId { TimelineStyle.field("span id", spanId) }
+            TimelineStyle.field(entry.kind == .span ? "parent" : "span", entry.parentSpanId ?? "-")
           }
         }
       }
-      .navigationTitle(entry.kind == .span ? "Span" : entry.kind == .event ? "Event" : "Log record")
+      .navigationTitle(TimelineStyle.title(for: entry.kind))
       .navigationBarTitleDisplayMode(.inline)
     } else {
       Text("This entry was cleared or dropped from the timeline.")
         .font(.system(.caption, design: .monospaced))
         .foregroundColor(.secondary)
     }
-  }
-
-  private func field(_ key: String, _ value: String) -> some View {
-    TimelineStyle.field(key, value)
   }
 }
 
@@ -687,157 +712,23 @@ private struct TraceWaterfall: View {
   }
 
   private func depthsBySpanId() -> [String: Int] {
+    var spanIds: Set<String> = []
     var parents: [String: String] = [:]
     for entry in entries where entry.kind == .span {
-      if let spanId = entry.spanId { parents[spanId] = entry.parentSpanId }
+      guard let spanId = entry.spanId else { continue }
+      spanIds.insert(spanId)
+      parents[spanId] = entry.parentSpanId
     }
     var depths: [String: Int] = [:]
-    for spanId in parents.keys {
+    for spanId in spanIds {
       var depth = 0
       var current = parents[spanId]
-      while let parent = current, parents.keys.contains(parent), depth < parents.count {
+      while let parent = current, spanIds.contains(parent), depth < spanIds.count {
         depth += 1
         current = parents[parent]
       }
       depths[spanId] = depth
     }
     return depths
-  }
-}
-
-/// A floating bar naming the latest span or log record. Tap it to see the recent ones.
-struct TelemetryBar: View {
-  @ObservedObject var timeline = TelemetryTimeline.shared
-  @State private var isExpanded = false
-
-  private static let recentCount = 6
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 6) {
-        if let latest = timeline.latest {
-          Image(systemName: TimelineStyle.icon(for: latest.entry))
-            .foregroundColor(TimelineStyle.color(for: latest.entry))
-          Text(latest.entry.summary.map { "\(latest.entry.name) \($0)" } ?? latest.entry.name)
-            .fontWeight(.semibold)
-            .lineLimit(1)
-            .truncationMode(.middle)
-          Spacer(minLength: 4)
-          Text(changeLabel(latest))
-            .foregroundColor(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(TimelineStyle.color(for: latest.entry), in: Capsule())
-        } else {
-          Image(systemName: "waveform.path.ecg")
-          Text("No telemetry yet")
-            .fontWeight(.semibold)
-          Spacer(minLength: 4)
-        }
-        Text("\(timeline.entries.count)")
-          .foregroundColor(.secondary)
-        Image(systemName: isExpanded ? "chevron.down" : "chevron.up")
-          .foregroundColor(.secondary)
-      }
-      if isExpanded {
-        Divider()
-        ForEach(timeline.entries.prefix(Self.recentCount)) { entry in
-          HStack(spacing: 6) {
-            Image(systemName: TimelineStyle.icon(for: entry))
-              .foregroundColor(TimelineStyle.color(for: entry))
-              .frame(width: 16)
-            Text(entry.summary.map { "\(entry.name) \($0)" } ?? entry.name)
-              .lineLimit(1)
-              .truncationMode(.middle)
-            Spacer(minLength: 4)
-            Text(TimelineStyle.badge(for: entry))
-              .foregroundColor(.secondary)
-          }
-        }
-        Button {
-          if let latest = timeline.latest, latest.entry.kind == .event { timeline.filter = .events }
-          timeline.showTimeline?()
-          withAnimation(.easeInOut(duration: 0.2)) { isExpanded = false }
-        } label: {
-          Label("Open timeline", systemImage: "list.bullet.rectangle")
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.bordered)
-      }
-    }
-    .font(.system(.caption, design: .monospaced))
-    .padding(.horizontal, 12)
-    .padding(.vertical, 8)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-    .shadow(radius: 4)
-    .padding(.horizontal, 12)
-    .contentShape(Rectangle())
-    .onTapGesture {
-      withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
-    }
-    .animation(.easeInOut(duration: 0.2), value: timeline.latest)
-  }
-
-  private func changeLabel(_ latest: TelemetryTimeline.Latest) -> String {
-    switch latest.change {
-    case .started: "started"
-    case .ended: TimelineStyle.badge(for: latest.entry)
-    case .emitted: TimelineStyle.badge(for: latest.entry)
-    }
-  }
-}
-
-/// A window above the app that shows `TelemetryBar` and passes every other touch through.
-///
-/// A separate window keeps the bar above sheets and out of the app's own view hierarchy. It
-/// sits above the tab bar, so it does not cover a bar pinned to the top of the screen.
-final class TelemetryBarWindow: UIWindow {
-  private var cancellable: AnyCancellable?
-  /// The bar's frame in window coordinates. Touches outside it reach the app beneath.
-  private var barFrame: CGRect = .zero
-
-  override init(windowScene: UIWindowScene) {
-    super.init(windowScene: windowScene)
-    windowLevel = .alert + 1
-    backgroundColor = .clear
-
-    let host = UIHostingController(rootView: TelemetryBarContainer { [weak self] frame in
-      self?.barFrame = frame
-    })
-    host.view.backgroundColor = .clear
-    rootViewController = host
-
-    cancellable = TelemetryTimeline.shared.$isBarEnabled
-      .receive(on: DispatchQueue.main)
-      .sink { [weak self] isEnabled in self?.isHidden = !isEnabled }
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  // SwiftUI handles touches in the hosting view itself, so the view a hit test returns cannot
-  // tell the bar from the empty space around it; the bar's frame can.
-  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    barFrame.contains(point) ? super.hitTest(point, with: event) : nil
-  }
-}
-
-private struct TelemetryBarContainer: View {
-  let onBarFrameChange: (CGRect) -> Void
-
-  var body: some View {
-    VStack {
-      Spacer()
-      TelemetryBar()
-        .background(GeometryReader { proxy in
-          Color.clear
-            .onAppear { onBarFrameChange(proxy.frame(in: .global)) }
-            .onChange(of: proxy.frame(in: .global)) { onBarFrameChange($0) }
-        })
-    }
-    .padding(.bottom, 56)
-    .ignoresSafeArea(.keyboard)
   }
 }

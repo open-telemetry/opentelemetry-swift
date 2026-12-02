@@ -65,6 +65,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let tabBarController = UITabBarController()
     tabBarController.viewControllers = [homeNavController, timelineController, settingsNavController]
     TelemetryTimeline.shared.showTimeline = { [weak tabBarController] in
+      // A sheet would otherwise stay on top of the tab it switched to.
+      tabBarController?.presentedViewController?.dismiss(animated: true)
       tabBarController?.selectedViewController = timelineController
     }
     if IntegrationTestScenario.isEnabled {

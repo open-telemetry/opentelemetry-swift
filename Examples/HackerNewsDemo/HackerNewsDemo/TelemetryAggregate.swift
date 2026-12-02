@@ -35,7 +35,10 @@ struct TimelineAggregate: Identifiable {
   private var newestSecond: Int
 
   static let windowSeconds = 60
-  private static let durationSampleSize = 256
+  /// How many of the latest durations the percentiles cover.
+  static let durationSampleSize = 256
+  /// The whole seconds that `rate(now:)` averages over.
+  private static let rateSeconds = 5
 
   init(id: String, parentId: String?, kind: TimelineEntry.Kind, name: String, scope: String, at time: Date) {
     self.id = id
@@ -90,8 +93,11 @@ struct TimelineAggregate: Identifiable {
     }
   }
 
+  var p50Duration: TimeInterval? { durationPercentile(0.5) }
+  var p95Duration: TimeInterval? { durationPercentile(0.95) }
+
   /// The duration below which `fraction` of the latest durations fall.
-  func durationPercentile(_ fraction: Double) -> TimeInterval? {
+  private func durationPercentile(_ fraction: Double) -> TimeInterval? {
     guard !recentDurations.isEmpty else { return nil }
     let sorted = recentDurations.sorted()
     return sorted[Int((Double(sorted.count - 1) * fraction).rounded())]
@@ -107,9 +113,11 @@ struct TimelineAggregate: Identifiable {
     }
   }
 
-  /// Records per second over the five whole seconds before the one holding `now`.
+  /// Records per second over the whole seconds before the one holding `now`, which is still
+  /// filling.
   func rate(now: Date) -> Double {
-    Double(countsPerSecond(last: 6, now: now).dropLast().reduce(0, +)) / 5
+    let counts = countsPerSecond(last: Self.rateSeconds + 1, now: now).dropLast()
+    return Double(counts.reduce(0, +)) / Double(Self.rateSeconds)
   }
 
   private static func second(_ date: Date) -> Int {
