@@ -18,15 +18,16 @@ struct RawTimelineNode: Identifiable {
   let content: Content
   let children: [RawTimelineNode]
 
-  /// Records whose successive timestamps are at most this far apart form one burst.
+  /// Records whose successive timestamps are at most this far apart form one burst, however
+  /// long the burst runs, so a load test spread over several seconds stays one row.
   private static let burstGap: TimeInterval = 1
   private static let burstMinimum = 3
   private static let maximumDepth = 32
 
   /// Nests each record under the span it belongs to: a span under its parent span, a log record
   /// under the span that was active when it was emitted. Top-level records of one kind that
-  /// arrive together collapse into a burst. `entries` is newest first, and so are the roots;
-  /// children are in the order they started.
+  /// arrive together collapse into a burst. Roots are newest first by timestamp, whatever order
+  /// the records arrived in; children are in the order they started.
   static func forest(_ entries: [TimelineEntry]) -> [RawTimelineNode] {
     let spanIds = Set(entries.compactMap(\.spanId))
     var childrenBySpanId: [String: [TimelineEntry]] = [:]
@@ -38,6 +39,8 @@ struct RawTimelineNode: Identifiable {
         roots.append(entry)
       }
     }
+    // Arrival order is not time order: a custom span can be backdated by its duration.
+    roots.sort { $0.timestamp > $1.timestamp }
 
     func node(_ entry: TimelineEntry, depth: Int) -> RawTimelineNode {
       let children = depth < maximumDepth ? entry.spanId.flatMap { childrenBySpanId[$0] } ?? [] : []
@@ -53,8 +56,8 @@ struct RawTimelineNode: Identifiable {
     var openBurstByKey: [String: Int] = [:]
     for root in roots {
       if let index = openBurstByKey[root.groupKey],
-         let oldest = bursts[index].last,
-         oldest.timestamp.timeIntervalSince(root.timestamp) <= burstGap {
+         let previous = bursts[index].last,
+         previous.timestamp.timeIntervalSince(root.timestamp) <= burstGap {
         bursts[index].append(root)
         burstByRootId[root.id] = index
       } else {
@@ -66,17 +69,15 @@ struct RawTimelineNode: Identifiable {
 
     var forest: [RawTimelineNode] = []
     var emittedBursts: Set<Int> = []
-    var burstOrdinalByKey: [String: Int] = [:]
     for root in roots {
       guard let index = burstByRootId[root.id], bursts[index].count >= burstMinimum else {
         forest.append(node(root, depth: 0))
         continue
       }
       guard emittedBursts.insert(index).inserted else { continue }
-      let ordinal = burstOrdinalByKey[root.groupKey, default: 0]
-      burstOrdinalByKey[root.groupKey] = ordinal + 1
+      // Named after its oldest record, which newer records joining the burst do not change.
       forest.append(RawTimelineNode(
-        id: "burst \(ordinal) \(root.groupKey)",
+        id: "burst \(bursts[index][bursts[index].count - 1].id)",
         content: .burst(bursts[index]),
         children: bursts[index].map { node($0, depth: 0) }
       ))
@@ -183,6 +184,8 @@ struct TreeGuides: Shape {
   /// Matches the width of a row's leading icon, so each stem drops from the icon's center.
   static let indent: CGFloat = 18
   static let elbowY: CGFloat = 14
+  /// The stem to the children starts below the row's icon, which is centered on `elbowY`.
+  private static let iconHalfHeight: CGFloat = 9
 
   let depth: Int
   let continuing: [Bool]
@@ -206,7 +209,7 @@ struct TreeGuides: Shape {
       line(CGPoint(x: x(column), y: Self.elbowY), CGPoint(x: x(column) + Self.indent / 2, y: Self.elbowY))
     }
     if hasVisibleChildren {
-      line(CGPoint(x: x(depth), y: Self.elbowY + 9), CGPoint(x: x(depth), y: rect.maxY))
+      line(CGPoint(x: x(depth), y: Self.elbowY + Self.iconHalfHeight), CGPoint(x: x(depth), y: rect.maxY))
     }
     return path
   }
