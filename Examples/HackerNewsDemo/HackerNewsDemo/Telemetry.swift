@@ -124,12 +124,15 @@ enum Telemetry {
         .add(spanProcessor: UserSpanProcessor())
         .add(spanProcessor: ScopeSkippingSpanProcessor(VitalsSpanProcessor(), skipping: scopesAboutThePast))
         .add(spanProcessor: BatchSpanProcessor(spanExporter: spanExporter))
+        .add(spanProcessor: TimelineSpanProcessor())
         .build()
     )
 
     let logExporter = OtlpHttpLogExporter(endpoint: logsEndpoint,
                                           envVarHeaders: TelemetryConfig.exporterHeaders)
-    let batchLogProcessor = BatchLogRecordProcessor(logRecordExporter: logExporter)
+    let exportLogProcessor = TimelineLogRecordProcessor(
+      nextProcessor: BatchLogRecordProcessor(logRecordExporter: logExporter)
+    )
     OpenTelemetry.registerLoggerProvider(loggerProvider:
       LoggerProviderBuilder()
         .with(resource: resource)
@@ -137,9 +140,9 @@ enum Telemetry {
           SessionLogRecordProcessor(
             nextProcessor: UserLogRecordProcessor(
               nextProcessor: ScopeSkippingLogRecordProcessor(
-                VitalsLogRecordProcessor(nextProcessor: batchLogProcessor),
+                VitalsLogRecordProcessor(nextProcessor: exportLogProcessor),
                 skipping: scopesAboutThePast,
-                nextProcessor: batchLogProcessor
+                nextProcessor: exportLogProcessor
               )
             )
           )
