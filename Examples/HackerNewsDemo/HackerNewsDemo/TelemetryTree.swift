@@ -75,9 +75,10 @@ struct RawTimelineNode: Identifiable {
         continue
       }
       guard emittedBursts.insert(index).inserted else { continue }
-      // Named after its oldest record, which newer records joining the burst do not change.
+      // Named after its newest record. Once the burst ends that stays put, while its oldest
+      // records drop out of the window as newer ones arrive.
       forest.append(RawTimelineNode(
-        id: "burst \(bursts[index][bursts[index].count - 1].id)",
+        id: "burst \(bursts[index][0].id)",
         content: .burst(bursts[index]),
         children: bursts[index].map { node($0, depth: 0) }
       ))
