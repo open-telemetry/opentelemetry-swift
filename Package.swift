@@ -103,7 +103,8 @@ let package = Package(
     .package(url: "https://github.com/grpc/grpc-swift.git", exact: "1.27.6"),
     .package(
       url: "https://github.com/apple/swift-protobuf.git",
-      from: "1.41.0"
+      // 1.42.0 fails to build on Apple platforms; lift the cap once apple/swift-protobuf#2283 ships.
+      "1.41.0"..<"1.42.0"
     ),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.17.2"),
     .package(url: "https://github.com/apple/swift-metrics.git", from: "2.13.1"),
