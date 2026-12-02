@@ -38,6 +38,9 @@ public final class OtlpTraceExporter: SpanExporter, Sendable {
   /// yourself once you no longer need it.
   ///
   /// Compression only applies if the client's transport enables the algorithm.
+  ///
+  /// Don't give the exporter a client with a tracing interceptor. It would trace every export
+  /// request, and exporting those spans would create more of them.
   /// - Parameters:
   ///   - client: The gRPC client to send spans through.
   ///   - config: Exporter configuration.
@@ -76,22 +79,22 @@ public final class OtlpTraceExporter: SpanExporter, Sendable {
   public func export(spans: [SpanData], explicitTimeout: TimeInterval? = nil) -> SpanExporterResultCode {
     let metadata = makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders)
     return otlpGrpcBlocking(timeout: otlpGrpcExportTimeout(config: config, explicitTimeout: explicitTimeout),
-                            whenCalledFromExecutor: .failure) {
+                            whenCalledFromExecutor: OtlpGrpcExportOutcome(result: .failure)) {
       await self.export(spans: spans, explicitTimeout: explicitTimeout, metadata: metadata)
-    }
+    }.deliveringFeedback()
   }
 
   public func export(spans: [SpanData], explicitTimeout: TimeInterval? = nil) async -> SpanExporterResultCode {
     await export(spans: spans,
                  explicitTimeout: explicitTimeout,
-                 metadata: makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders))
+                 metadata: makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders)).deliveringFeedback()
   }
 
   private func export(spans: [SpanData],
                       explicitTimeout: TimeInterval?,
-                      metadata: Metadata) async -> SpanExporterResultCode {
+                      metadata: Metadata) async -> OtlpGrpcExportOutcome<SpanExporterResultCode> {
     guard !connection.isShutdown else {
-      return .failure
+      return OtlpGrpcExportOutcome(result: .failure)
     }
     let exportRequest = Opentelemetry_Proto_Collector_Trace_V1_ExportTraceServiceRequest.with {
       $0.resourceSpans = SpanAdapter.toProtoResourceSpans(spanDataList: spans)
@@ -99,14 +102,13 @@ public final class OtlpTraceExporter: SpanExporter, Sendable {
     let options = makeOtlpGrpcCallOptions(config: config, explicitTimeout: explicitTimeout)
     do {
       let response = try await traceClient.export(exportRequest, metadata: metadata, options: options)
-      if response.hasPartialSuccess {
-        reportPartialSuccess(response.partialSuccess)
-      }
       // OTLP partial-success responses must not be retried.
-      return .success
+      return OtlpGrpcExportOutcome(
+        result: .success,
+        feedback: response.hasPartialSuccess ? partialSuccessFeedback(response.partialSuccess) : nil
+      )
     } catch {
-      OpenTelemetry.instance.feedbackHandler?("OTLP trace export failed: \(error)")
-      return .failure
+      return OtlpGrpcExportOutcome(result: .failure, feedback: "OTLP trace export failed: \(error)")
     }
   }
 
@@ -126,13 +128,13 @@ public final class OtlpTraceExporter: SpanExporter, Sendable {
     await connection.shutdown(timeout: explicitTimeout)
   }
 
-  private func reportPartialSuccess(
+  private func partialSuccessFeedback(
     _ partialSuccess: Opentelemetry_Proto_Collector_Trace_V1_ExportTracePartialSuccess
-  ) {
+  ) -> String? {
     let rejectedSpans = partialSuccess.rejectedSpans
     let errorMessage = partialSuccess.errorMessage
     guard rejectedSpans != 0 || !errorMessage.isEmpty else {
-      return
+      return nil
     }
 
     var details = "rejected_spans=\(rejectedSpans)"
@@ -141,9 +143,9 @@ public final class OtlpTraceExporter: SpanExporter, Sendable {
     }
 
     if rejectedSpans != 0 {
-      OpenTelemetry.instance.feedbackHandler?("OTLP trace export partially succeeded: \(details)")
+      return "OTLP trace export partially succeeded: \(details)"
     } else {
-      OpenTelemetry.instance.feedbackHandler?("OTLP trace export succeeded with a warning: \(details)")
+      return "OTLP trace export succeeded with a warning: \(details)"
     }
   }
 }

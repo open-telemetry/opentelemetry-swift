@@ -44,6 +44,9 @@ public final class OtlpMetricExporter: MetricExporter, Sendable {
   /// yourself once you no longer need it.
   ///
   /// Compression only applies if the client's transport enables the algorithm.
+  ///
+  /// Don't give the exporter a client with a tracing interceptor. It would trace every export
+  /// request, and exporting those spans would create more of them.
   /// - Parameters:
   ///   - client: The gRPC client to send metrics through.
   ///   - config: Exporter configuration.
@@ -101,18 +104,19 @@ public final class OtlpMetricExporter: MetricExporter, Sendable {
   public func export(metrics: [MetricData]) -> ExportResult {
     let metadata = makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders)
     return otlpGrpcBlocking(timeout: otlpGrpcExportTimeout(config: config, explicitTimeout: nil),
-                            whenCalledFromExecutor: .failure) {
+                            whenCalledFromExecutor: OtlpGrpcExportOutcome(result: .failure)) {
       await self.export(metrics: metrics, metadata: metadata)
-    }
+    }.deliveringFeedback()
   }
 
   public func export(metrics: [MetricData]) async -> ExportResult {
-    await export(metrics: metrics, metadata: makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders))
+    await export(metrics: metrics,
+                 metadata: makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders)).deliveringFeedback()
   }
 
-  private func export(metrics: [MetricData], metadata: Metadata) async -> ExportResult {
+  private func export(metrics: [MetricData], metadata: Metadata) async -> OtlpGrpcExportOutcome<ExportResult> {
     guard !connection.isShutdown else {
-      return .failure
+      return OtlpGrpcExportOutcome(result: .failure)
     }
     let exportRequest = Opentelemetry_Proto_Collector_Metrics_V1_ExportMetricsServiceRequest.with {
       $0.resourceMetrics = MetricsAdapter.toProtoResourceMetrics(metricData: metrics)
@@ -120,10 +124,9 @@ public final class OtlpMetricExporter: MetricExporter, Sendable {
     let options = makeOtlpGrpcCallOptions(config: config, explicitTimeout: nil)
     do {
       _ = try await metricClient.export(exportRequest, metadata: metadata, options: options)
-      return .success
+      return OtlpGrpcExportOutcome(result: .success)
     } catch {
-      OpenTelemetry.instance.feedbackHandler?("OTLP metric export failed: \(error)")
-      return .failure
+      return OtlpGrpcExportOutcome(result: .failure, feedback: "OTLP metric export failed: \(error)")
     }
   }
 

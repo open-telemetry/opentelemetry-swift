@@ -6,6 +6,7 @@
 #if OTLPGRPCSwift2
 
 import Foundation
+import OpenTelemetryApi
 import Synchronization
 
 private let otlpGrpcExecutorQueueLabel = "io.opentelemetry.otlp-grpc.blocking"
@@ -41,6 +42,23 @@ final class OtlpGrpcTaskExecutor: TaskExecutor, Sendable {
 
 @available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)
 let otlpGrpcTaskExecutor = OtlpGrpcTaskExecutor()
+
+/// An export's result, with the feedback message it still has to deliver.
+///
+/// Sync exports run on ``otlpGrpcTaskExecutor``, which every exporter shares, so a feedback handler
+/// that blocks there would hold all of them up. The export only collects its message, and the
+/// caller delivers it once the export has left the executor.
+struct OtlpGrpcExportOutcome<Result: Sendable>: Sendable {
+  let result: Result
+  var feedback: String?
+
+  func deliveringFeedback() -> Result {
+    if let feedback {
+      OpenTelemetry.instance.feedbackHandler?(feedback)
+    }
+    return result
+  }
+}
 
 @available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)
 private final class BlockingResult<T: Sendable>: Sendable {

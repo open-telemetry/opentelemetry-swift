@@ -261,6 +261,72 @@ final class OtlpGrpcBlockingTests: XCTestCase {
     }
   }
 
+  /// Like the headers provider, a feedback handler that blocks must only hold up the export that
+  /// reports to it, so sync exports have to call it after leaving the shared executor.
+  func testBlockingFeedbackHandlerDoesNotHoldUpOtherExportersSyncExports() throws {
+    let failingCollector = FakeTraceCollector()
+    failingCollector.setError(RPCError(code: .unavailable, message: "collector unavailable"))
+    let fakeCollector = FakeTraceCollector()
+    let failingServer = try XCTUnwrap(runBlockingTestStep {
+      try await OtlpGrpcTestServer(service: failingCollector, executorPreference: serverExecutor)
+    })
+    let server = try XCTUnwrap(runBlockingTestStep {
+      try await OtlpGrpcTestServer(service: fakeCollector, executorPreference: serverExecutor)
+    })
+    let handlerEntered = DispatchSemaphore(value: 0)
+    let handlerGate = DispatchSemaphore(value: 0)
+    let handlerBlocked = Mutex(false)
+    let previousHandler = OpenTelemetry.instance.feedbackHandler
+    OpenTelemetry.registerFeedbackHandler { _ in
+      let isFirstCall = handlerBlocked.withLock { blocked in
+        defer { blocked = true }
+        return !blocked
+      }
+      guard isFirstCall else { return }
+      handlerEntered.signal()
+      handlerGate.wait()
+    }
+    defer { OpenTelemetry.registerFeedbackHandler(previousHandler ?? { _ in }) }
+    let blockedExporter = try OtlpTraceExporter(transport: failingServer.makeClientTransport(), envVarHeaders: nil)
+    let otherExporter = try OtlpTraceExporter(transport: server.makeClientTransport(),
+                                              config: OtlpConfiguration(timeout: 0.2),
+                                              envVarHeaders: nil)
+    let blockedResult = Mutex<SpanExporterResultCode?>(nil)
+    let otherResult = Mutex<SpanExporterResultCode?>(nil)
+    let blockedFinished = DispatchSemaphore(value: 0)
+    let otherFinished = DispatchSemaphore(value: 0)
+
+    Thread { [span = makeSpan()] in
+      let result = exportBlocking(blockedExporter, span)
+      blockedResult.withLock { $0 = result }
+      blockedFinished.signal()
+    }.start()
+    let handlerWaitResult = handlerEntered.wait(timeout: .now() + 20)
+    Thread { [span = makeSpan()] in
+      let result = exportBlocking(otherExporter, span)
+      otherResult.withLock { $0 = result }
+      otherFinished.signal()
+    }.start()
+
+    let otherWaitResult = otherFinished.wait(timeout: .now() + 5)
+    handlerGate.signal()
+    let blockedWaitResult = blockedFinished.wait(timeout: .now() + 20)
+    let lateOtherWaitResult = otherWaitResult == .success ? .success : otherFinished.wait(timeout: .now() + 20)
+
+    XCTAssertEqual(handlerWaitResult, .success)
+    XCTAssertEqual(otherWaitResult, .success, "The other exporter waited for the blocking feedback handler")
+    XCTAssertEqual(otherResult.withLock { $0 }, .success)
+    XCTAssertEqual(blockedWaitResult, .success)
+    XCTAssertEqual(blockedResult.withLock { $0 }, .failure)
+    XCTAssertEqual(fakeCollector.requestCount, 1)
+    if blockedWaitResult == .success, lateOtherWaitResult == .success {
+      blockedExporter.shutdown()
+      otherExporter.shutdown()
+      runBlockingTestStep { await failingServer.stop() }
+      runBlockingTestStep { await server.stop() }
+    }
+  }
+
   /// More tasks than the cooperative pool can have threads, with room to spare in case the pool is
   /// sized from a different processor count than `activeProcessorCount`.
   private var saturatingTaskCount: Int {

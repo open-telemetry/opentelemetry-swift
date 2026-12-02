@@ -38,6 +38,9 @@ public final class OtlpLogExporter: LogRecordExporter, Sendable {
   /// yourself once you no longer need it.
   ///
   /// Compression only applies if the client's transport enables the algorithm.
+  ///
+  /// Don't give the exporter a client with a tracing interceptor. It would trace every export
+  /// request, and exporting those spans would create more of them.
   /// - Parameters:
   ///   - client: The gRPC client to send log records through.
   ///   - config: Exporter configuration.
@@ -76,22 +79,22 @@ public final class OtlpLogExporter: LogRecordExporter, Sendable {
   public func export(logRecords: [ReadableLogRecord], explicitTimeout: TimeInterval? = nil) -> ExportResult {
     let metadata = makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders)
     return otlpGrpcBlocking(timeout: otlpGrpcExportTimeout(config: config, explicitTimeout: explicitTimeout),
-                            whenCalledFromExecutor: .failure) {
+                            whenCalledFromExecutor: OtlpGrpcExportOutcome(result: .failure)) {
       await self.export(logRecords: logRecords, explicitTimeout: explicitTimeout, metadata: metadata)
-    }
+    }.deliveringFeedback()
   }
 
   public func export(logRecords: [ReadableLogRecord], explicitTimeout: TimeInterval? = nil) async -> ExportResult {
     await export(logRecords: logRecords,
                  explicitTimeout: explicitTimeout,
-                 metadata: makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders))
+                 metadata: makeOtlpGrpcMetadata(config: config, envVarHeaders: envVarHeaders)).deliveringFeedback()
   }
 
   private func export(logRecords: [ReadableLogRecord],
                       explicitTimeout: TimeInterval?,
-                      metadata: Metadata) async -> ExportResult {
+                      metadata: Metadata) async -> OtlpGrpcExportOutcome<ExportResult> {
     guard !connection.isShutdown else {
-      return .failure
+      return OtlpGrpcExportOutcome(result: .failure)
     }
     let logRequest = Opentelemetry_Proto_Collector_Logs_V1_ExportLogsServiceRequest.with { request in
       request.resourceLogs = LogRecordAdapter.toProtoResourceRecordLog(logRecordList: logRecords)
@@ -99,10 +102,9 @@ public final class OtlpLogExporter: LogRecordExporter, Sendable {
     let options = makeOtlpGrpcCallOptions(config: config, explicitTimeout: explicitTimeout)
     do {
       _ = try await logClient.export(logRequest, metadata: metadata, options: options)
-      return .success
+      return OtlpGrpcExportOutcome(result: .success)
     } catch {
-      OpenTelemetry.instance.feedbackHandler?("OTLP log export failed: \(error)")
-      return .failure
+      return OtlpGrpcExportOutcome(result: .failure, feedback: "OTLP log export failed: \(error)")
     }
   }
 
