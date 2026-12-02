@@ -72,9 +72,9 @@ extension KSCrashInstrumentationTests {
     let latest = manager.resetSession()
     KSCrashInstrumentation.queue.sync {}
 
-    let userInfo = KSCrashInstrumentation.reporter.userInfo as? [String: String]
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue], latest.id)
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.previousId.rawValue], latest.previousId)
+    let userInfo = Self.reportedUserInfo()
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue] as? String, latest.id)
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.previousId.rawValue] as? String, latest.previousId)
   }
 }
 

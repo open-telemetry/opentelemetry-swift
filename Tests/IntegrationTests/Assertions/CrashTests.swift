@@ -17,6 +17,7 @@ final class CrashTests: XCTestCase {
   private static let exceptionTypeKey = "exception.type"
   private static let exceptionMessageKey = "exception.message"
   private static let exceptionStacktraceKey = "exception.stacktrace"
+  private static let contextRecoveredKey = "crash.context.recovered"
 
   private func crashLogs(_ launch: Scenario.Launch) -> [ExportedLog] {
     OTLPOutput.launch(launch).logs.filter {
@@ -68,6 +69,12 @@ final class CrashTests: XCTestCase {
   func testCrashCarriesNoScreenFromTheReportingLaunch() throws {
     let crash = try reportedCrash()
     XCTAssertNil(crash.record.attributes["app.screen.name"])
+  }
+
+  func testCrashSaysItsContextWasRecovered() throws {
+    let crash = try reportedCrash()
+    XCTAssertEqual(crash.record.attributes.bool(Self.contextRecoveredKey), true,
+                   "a crash that kept its session and timestamp must say so")
   }
 
   func testCrashIsTimestampedWhenItHappened() throws {
