@@ -117,7 +117,7 @@ public class SessionManager: @unchecked Sendable {
           previous.isExpired() ? previous : endedSession(previous, at: now)
         }
         let nextSession = startSession(candidate: candidate, previousId: previousSession?.id, at: now)
-        sessionStore.saveImmediately(session: nextSession)
+        sessionStore.requestImmediateSave(session: nextSession)
         lock.withLock {
           session = nextSession
           persistedPreviousSession = nil
@@ -130,6 +130,7 @@ public class SessionManager: @unchecked Sendable {
       }
     }()
 
+    sessionStore.persistRequestedChanges()
     if access.shouldDrainEffects {
       drainClaimedTransition()
     }
@@ -148,7 +149,7 @@ public class SessionManager: @unchecked Sendable {
       let previousSessionToEnd = previousSession.isExpired()
         ? previousSession
         : endedSession(previousSession, at: Date())
-      sessionStore.clear()
+      sessionStore.requestClear()
       lock.withLock {
         session = nil
         persistedPreviousSession = nil
@@ -156,6 +157,7 @@ public class SessionManager: @unchecked Sendable {
       return enqueueTransition(SessionTransition(session: nil, previousSessionToEnd: previousSessionToEnd))
     }
 
+    sessionStore.persistRequestedChanges()
     if shouldDrainEffects {
       drainClaimedTransition()
     }
@@ -246,6 +248,7 @@ public class SessionManager: @unchecked Sendable {
     if let activeAccess = sessionMutationLock.withLock({
       accessActiveSession(at: Date())
     }) {
+      sessionStore.persistRequestedChanges()
       return activeAccess.session
     }
 
@@ -268,7 +271,7 @@ public class SessionManager: @unchecked Sendable {
 
         let previousSession = lock.withLock { session ?? persistedPreviousSession }
         let nextSession = startSession(candidate: candidate, previousId: previousSession?.id, at: now)
-        sessionStore.saveImmediately(session: nextSession)
+        sessionStore.requestImmediateSave(session: nextSession)
         lock.withLock {
           session = nextSession
           persistedPreviousSession = nil
@@ -281,6 +284,7 @@ public class SessionManager: @unchecked Sendable {
       }
     }()
 
+    sessionStore.persistRequestedChanges()
     if access.shouldDrainEffects {
       drainClaimedTransition()
     }
@@ -295,7 +299,7 @@ public class SessionManager: @unchecked Sendable {
     }
 
     let updatedSession = refreshedSession(session: currentSession, at: now)
-    sessionStore.scheduleSave(session: updatedSession)
+    sessionStore.requestScheduledSave(session: updatedSession)
     lock.withLock { session = updatedSession }
     return SessionAccess(session: updatedSession, shouldDrainEffects: false)
   }

@@ -174,7 +174,11 @@ final class SessionEndTests: XCTestCase {
     let persistence = InspectingSessionPersistence()
     let manager = try SessionManager(persistence: persistence)
     let original = manager.getSession()
-    persistence.onClear = { XCTAssertEqual(manager.peekSession(), original) }
+    let clearObserved = DispatchSemaphore(value: 0)
+    persistence.onClear = {
+      XCTAssertNil(manager.peekSession())
+      clearObserved.signal()
+    }
     defer { persistence.onClear = nil }
     let completed = expectation(description: "Clear callback completed")
 
@@ -184,11 +188,12 @@ final class SessionEndTests: XCTestCase {
     }
     wait(for: [completed], timeout: 3)
 
+    XCTAssertEqual(clearObserved.wait(timeout: .now()), .success)
     XCTAssertNil(manager.peekSession())
     XCTAssertNil(persistence.read())
   }
 
-  func testEndWaitsForInFlightResetPersistence() throws {
+  func testEndDoesNotWaitForInFlightResetPersistence() throws {
     let persistence = InspectingSessionPersistence()
     let manager = try SessionManager(persistence: persistence)
     let recorder = EndSessionLogRecordProcessor()
@@ -214,10 +219,9 @@ final class SessionEndTests: XCTestCase {
       endReturned.signal()
     }
     XCTAssertEqual(endAttempted.wait(timeout: .now() + 2), .success)
-    XCTAssertEqual(endReturned.wait(timeout: .now() + 0.1), .timedOut)
+    XCTAssertEqual(endReturned.wait(timeout: .now() + 3), .success)
     releaseWrite.signal()
     wait(for: [resetReturned], timeout: 3)
-    XCTAssertEqual(endReturned.wait(timeout: .now() + 3), .success)
     let drained = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       recorder.records.count == 4
     }, object: nil)
