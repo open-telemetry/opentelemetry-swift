@@ -72,7 +72,6 @@ public final class OtlpHttpTraceExporter: SpanExporter, @unchecked Sendable {
 
   public func export(spans: [SpanData], explicitTimeout: TimeInterval? = nil)
     -> SpanExporterResultCode {
-    var resultValue: SpanExporterResultCode = .success
     let sendingSpans = base.drainPending(adding: spans)
 
     let body =
@@ -80,70 +79,29 @@ public final class OtlpHttpTraceExporter: SpanExporter, @unchecked Sendable {
         $0.resourceSpans = SpanAdapter.toProtoResourceSpans(
           spanDataList: sendingSpans)
       }
-    let semaphore = DispatchSemaphore(value: 0)
-    var request = base.createRequest(body: body, endpoint: base.endpoint)
-
+    let request = base.createRequest(body: body, endpoint: base.endpoint)
     let timeout = min(explicitTimeout ?? TimeInterval.greatestFiniteMagnitude, base.config.timeout)
-    request.timeoutInterval = timeout
-
     exporterMetrics?.addSeen(value: sendingSpans.count)
-    base.httpClient.send(request: request) { [weak self] result in
-      switch result {
-      case .success:
-        self?.exporterMetrics?.addSuccess(value: sendingSpans.count)
-      case let .failure(error):
-        self?.exporterMetrics?.addFailed(value: sendingSpans.count)
-        self?.base.requeue(sendingSpans)
-        OpenTelemetry.instance.feedbackHandler?("\(error)")
-        resultValue = .failure
-      }
-      semaphore.signal()
-    }
-
-    let waitResult = semaphore.wait(timeout: .now() + timeout)
-    if waitResult == .timedOut {
-      exporterMetrics?.addFailed(value: sendingSpans.count)
-      return .failure
-    }
-    return resultValue
+    let succeeded = base.send(request, timeout: timeout, metrics: exporterMetrics, count: sendingSpans.count,
+                              onFailure: { [weak self] in self?.base.requeue(sendingSpans) })
+    return succeeded ? .success : .failure
   }
 
   public func flush(explicitTimeout: TimeInterval? = nil)
     -> SpanExporterResultCode {
-    var resultValue: SpanExporterResultCode = .success
     let pendingSpans = base.snapshotPending()
-    if !pendingSpans.isEmpty {
-      let sentCount = pendingSpans.count
-      let body =
-        Opentelemetry_Proto_Collector_Trace_V1_ExportTraceServiceRequest.with {
-          $0.resourceSpans = SpanAdapter.toProtoResourceSpans(
-            spanDataList: pendingSpans)
-        }
-      let semaphore = DispatchSemaphore(value: 0)
-      var request = base.createRequest(body: body, endpoint: base.endpoint)
-      let timeout = min(explicitTimeout ?? TimeInterval.greatestFiniteMagnitude, base.config.timeout)
-      request.timeoutInterval = timeout
-
-      base.httpClient.send(request: request) { [weak self] result in
-        switch result {
-        case .success:
-          self?.exporterMetrics?.addSuccess(value: sentCount)
-          self?.base.dropFlushed(count: sentCount)
-        case let .failure(error):
-          self?.exporterMetrics?.addFailed(value: sentCount)
-          OpenTelemetry.instance.feedbackHandler?("\(error)")
-          resultValue = .failure
-        }
-        semaphore.signal()
+    guard !pendingSpans.isEmpty else { return .success }
+    let sentCount = pendingSpans.count
+    let body =
+      Opentelemetry_Proto_Collector_Trace_V1_ExportTraceServiceRequest.with {
+        $0.resourceSpans = SpanAdapter.toProtoResourceSpans(
+          spanDataList: pendingSpans)
       }
-
-      let waitResult = semaphore.wait(timeout: .now() + timeout)
-      if waitResult == .timedOut {
-        exporterMetrics?.addFailed(value: sentCount)
-        return .failure
-      }
-    }
-    return resultValue
+    let request = base.createRequest(body: body, endpoint: base.endpoint)
+    let timeout = min(explicitTimeout ?? TimeInterval.greatestFiniteMagnitude, base.config.timeout)
+    let succeeded = base.send(request, timeout: timeout, metrics: exporterMetrics, count: sentCount,
+                              onSuccess: { [weak self] in self?.base.dropFlushed(count: sentCount) })
+    return succeeded ? .success : .failure
   }
 
   public func shutdown(explicitTimeout: TimeInterval? = nil) {}

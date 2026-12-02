@@ -108,75 +108,35 @@ public final class OtlpHttpMetricExporter: MetricExporter, @unchecked Sendable {
   // MARK: - StableMetricsExporter
 
   public func export(metrics: [MetricData]) -> ExportResult {
-    var resultValue: ExportResult = .success
     let sendingMetrics = base.drainPending(adding: metrics)
     let body =
       Opentelemetry_Proto_Collector_Metrics_V1_ExportMetricsServiceRequest.with {
         $0.resourceMetrics = MetricsAdapter.toProtoResourceMetrics(
           metricData: sendingMetrics)
       }
-    exporterMetrics?.addSeen(value: sendingMetrics.count)
+    let request = base.createRequest(body: body, endpoint: base.endpoint)
     let timeout = min(TimeInterval.greatestFiniteMagnitude, base.config.timeout)
-    let semaphore = DispatchSemaphore(value: 0)
-    var request = base.createRequest(body: body, endpoint: base.endpoint)
-    request.timeoutInterval = timeout
-    base.httpClient.send(request: request) { [weak self] result in
-      switch result {
-      case .success:
-        self?.exporterMetrics?.addSuccess(value: sendingMetrics.count)
-      case let .failure(error):
-        self?.exporterMetrics?.addFailed(value: sendingMetrics.count)
-        self?.base.requeue(sendingMetrics)
-        OpenTelemetry.instance.feedbackHandler?("\(error)")
-        resultValue = .failure
-      }
-      semaphore.signal()
-    }
-
-    let waitResult = semaphore.wait(timeout: .now() + timeout)
-    if waitResult == .timedOut {
-      exporterMetrics?.addFailed(value: sendingMetrics.count)
-      return .failure
-    }
-    return resultValue
+    exporterMetrics?.addSeen(value: sendingMetrics.count)
+    let succeeded = base.send(request, timeout: timeout, metrics: exporterMetrics, count: sendingMetrics.count,
+                              onFailure: { [weak self] in self?.base.requeue(sendingMetrics) })
+    return succeeded ? .success : .failure
   }
 
   public func flush() -> ExportResult {
-    var exporterResult: ExportResult = .success
     let pendingMetrics = base.snapshotPending()
-    if !pendingMetrics.isEmpty {
-      let sentCount = pendingMetrics.count
-      let body =
-        Opentelemetry_Proto_Collector_Metrics_V1_ExportMetricsServiceRequest
-          .with {
-            $0.resourceMetrics = MetricsAdapter.toProtoResourceMetrics(
-              metricData: pendingMetrics)
-          }
-      let semaphore = DispatchSemaphore(value: 0)
-      var request = base.createRequest(body: body, endpoint: base.endpoint)
-      let timeout = min(TimeInterval.greatestFiniteMagnitude, base.config.timeout)
-      request.timeoutInterval = timeout
-      base.httpClient.send(request: request) { [weak self] result in
-        switch result {
-        case .success:
-          self?.exporterMetrics?.addSuccess(value: sentCount)
-          self?.base.dropFlushed(count: sentCount)
-        case let .failure(error):
-          self?.exporterMetrics?.addFailed(value: sentCount)
-          OpenTelemetry.instance.feedbackHandler?("\(error)")
-          exporterResult = .failure
+    guard !pendingMetrics.isEmpty else { return .success }
+    let sentCount = pendingMetrics.count
+    let body =
+      Opentelemetry_Proto_Collector_Metrics_V1_ExportMetricsServiceRequest
+        .with {
+          $0.resourceMetrics = MetricsAdapter.toProtoResourceMetrics(
+            metricData: pendingMetrics)
         }
-        semaphore.signal()
-      }
-
-      let waitResult = semaphore.wait(timeout: .now() + timeout)
-      if waitResult == .timedOut {
-        exporterMetrics?.addFailed(value: sentCount)
-        return .failure
-      }
-    }
-
-    return exporterResult
+    let request = base.createRequest(body: body, endpoint: base.endpoint)
+    let timeout = min(TimeInterval.greatestFiniteMagnitude, base.config.timeout)
+    let succeeded = base.send(request, timeout: timeout, metrics: exporterMetrics, count: sentCount,
+                              onSuccess: { [weak self] in self?.base.dropFlushed(count: sentCount) })
+    return succeeded ? .success : .failure
   }
 
   public func shutdown() -> ExportResult {
