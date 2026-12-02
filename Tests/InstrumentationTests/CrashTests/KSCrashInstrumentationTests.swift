@@ -228,6 +228,7 @@ final class KSCrashInstrumentationTests: XCTestCase {
   }
 
   func testNotificationHandling() {
+    KSCrashInstrumentation.install(config: Self.testConfig())
     KSCrashInstrumentation.queue.sync { KSCrashInstrumentation.setupNotificationObservers() }
     defer {
       KSCrashInstrumentation.queue.sync {
@@ -249,6 +250,7 @@ final class KSCrashInstrumentationTests: XCTestCase {
   }
 
   func testSessionRolloverUpdatesCrashContext() throws {
+    KSCrashInstrumentation.install(config: Self.testConfig())
     KSCrashInstrumentation.queue.sync { KSCrashInstrumentation.setupNotificationObservers() }
     defer {
       KSCrashInstrumentation.queue.sync {
