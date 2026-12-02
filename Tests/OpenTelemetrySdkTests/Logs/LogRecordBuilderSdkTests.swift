@@ -59,4 +59,15 @@ final class LogRecordBuilderSdkTests: XCTestCase {
     let logRecord = mockProcessor.onEmitCalledLogRecord
     XCTAssertEqual(logRecord?.eventName, eventName)
   }
+
+  func testSetAttributes_pastMaxAttributeCount_discardsNewKeys() {
+    sharedState.setLogLimits(limits: LogLimits(maxAttributeCount: 1))
+
+    LogRecordBuilderSdk(sharedState: sharedState, instrumentationScope: .init(), includeSpanContext: false)
+      .setAttributes(["first": AttributeValue.string("kept")])
+      .setAttributes(["second": AttributeValue.string("discarded")])
+      .emit()
+
+    XCTAssertEqual(mockProcessor.onEmitCalledLogRecord?.attributes, ["first": AttributeValue.string("kept")])
+  }
 }
