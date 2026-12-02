@@ -111,12 +111,19 @@ struct TimelineEntry: Identifiable, Equatable {
     status = nil
     severity = log.severity
     body = log.body?.description
-    summary = log.eventName == nil ? nil : body ?? Self.summary(log.attributes) ?? log.attributes["session.id"]?.description
+    summary = log.eventName == nil ? nil : body ?? Self.summary(log.attributes) ?? log.attributes[SemanticConventions.Session.id.rawValue]?.description
     attributes = Self.sorted(log.attributes)
     events = []
     groupName = Self.maskedName(name)
     encodeOTLP = { Self.otlpJSON(LogRecordAdapter.toProtoResourceRecordLog(logRecordList: [log]).first) }
   }
+
+  // `URLSessionInstrumentation` still emits the old HTTP keys under its default semantic
+  // convention, and the current `SemanticConventions` no longer names them.
+  private static let legacyStatusCodeKey = "http.status_code"
+  private static let legacyURLKey = "http.url"
+  // `FederatedSemanticConventions.App.startType`, which lives in a target the app cannot link.
+  private static let appStartTypeKey = "app.start.type"
 
   private static let idPattern = try! NSRegularExpression(pattern: "\\b[0-9A-Fa-f]{8,}(?:-[0-9A-Fa-f]{4,})*\\b")
   private static let numberPattern = try! NSRegularExpression(pattern: "\\d+(?:\\.\\d+)?")
@@ -131,12 +138,12 @@ struct TimelineEntry: Identifiable, Equatable {
   }
 
   private static func summary(_ attributes: [String: AttributeValue]) -> String? {
-    let status = (attributes["http.response.status_code"] ?? attributes["http.status_code"])?.description
-    if let url = (attributes["url.full"] ?? attributes["http.url"])?.description,
+    let status = (attributes[SemanticConventions.Http.responseStatusCode.rawValue] ?? attributes[legacyStatusCodeKey])?.description
+    if let url = (attributes[SemanticConventions.Url.full.rawValue] ?? attributes[legacyURLKey])?.description,
        let components = URLComponents(string: url) {
       return [status, (components.host ?? "") + components.path].compactMap { $0 }.joined(separator: " ")
     }
-    return attributes["app.start.type"]?.description
+    return attributes[appStartTypeKey]?.description
   }
 
   private static func sorted(_ attributes: [String: AttributeValue]) -> [Attribute] {
@@ -146,7 +153,10 @@ struct TimelineEntry: Identifiable, Equatable {
   private static func otlpJSON(_ message: (some SwiftProtobuf.Message)?) -> String {
     guard let message else { return "{}" }
     do {
-      let object = try JSONSerialization.jsonObject(with: message.jsonUTF8Data())
+      // OTLP/JSON writes enums as integers, where the protobuf JSON mapping writes their names.
+      var options = JSONEncodingOptions()
+      options.alwaysPrintEnumsAsInts = true
+      let object = try JSONSerialization.jsonObject(with: message.jsonUTF8Data(options: options))
       let data = try JSONSerialization.data(
         withJSONObject: hexIds(object),
         options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -175,18 +185,19 @@ struct TimelineEntry: Identifiable, Equatable {
 
 /// What the SDK produced in this launch, newest first, for the Telemetry tab and the floating bar.
 ///
-/// Processors hand records over from any thread with `enqueue`. The timeline applies them on
-/// the main queue at most five times a second, so a load test that emits thousands of records a
-/// second redraws the UI a few times instead of once per record. It holds a bounded window of
-/// records so a long session cannot grow memory, keeps running statistics for every record since
-/// the last clear, and never emits telemetry itself.
+/// Processors hand records over from any thread with `enqueue`. The timeline turns them into
+/// entries on a background queue and applies them on the main queue at most five times a second,
+/// so a load test that emits thousands of records a second redraws the UI a few times instead of
+/// once per record. It holds a bounded window of records so a long session cannot grow memory,
+/// keeps running statistics for every record since the last clear, and never emits telemetry
+/// itself.
 final class TelemetryTimeline: ObservableObject {
   static let shared = TelemetryTimeline()
 
   static let capacity = 500
   private static let flushInterval: TimeInterval = 0.2
-  private static let rememberedSpanLimit = 5000
   private static let barEnabledKey = "HackerNewsDemo.TelemetryBar.enabled"
+  private static let processingQueueLabel = "HackerNewsDemo.TelemetryTimeline.processing"
 
   enum Change: Equatable {
     case started
@@ -205,7 +216,21 @@ final class TelemetryTimeline: ObservableObject {
     let aggregates: [String: TimelineAggregate]
     let total: TimelineAggregate?
     let aggregateIdByEntryId: [String: String]
+    let droppedCount: Int
     let takenAt: Date?
+  }
+
+  /// A record as a processor handed it over, before it becomes a `TimelineEntry`.
+  private enum Captured {
+    case span(SpanData, Change)
+    case log(ReadableLogRecord)
+
+    var entry: (entry: TimelineEntry, change: Change) {
+      switch self {
+      case let .span(span, change): (TimelineEntry(span: span), change)
+      case let .log(log): (TimelineEntry(log: log), .emitted)
+      }
+    }
   }
 
   @Published private(set) var entries: [TimelineEntry] = []
@@ -246,15 +271,22 @@ final class TelemetryTimeline: ObservableObject {
   /// Set by the scene so the floating bar can switch to the Telemetry tab.
   var showTimeline: (() -> Void)?
 
+  private let processingQueue = DispatchQueue(label: TelemetryTimeline.processingQueueLabel, qos: .utility)
   private let pendingLock = NSLock()
-  private var pending: [(entry: TimelineEntry, change: Change)] = []
+  private var pending: [Captured] = []
   private var isFlushScheduled = false
+  /// Bumped by `clear()`, so a batch read before the clear is not applied after it.
+  private var generation = 0
 
   private var aggregateStore: [String: TimelineAggregate] = [:]
   private var totalStore: TimelineAggregate?
+  /// The aggregate of each span that started and has not ended, so its children and its own
+  /// end count in the right place.
   private var aggregateIdBySpanId: [String: String] = [:]
-  private var rememberedSpanIds: [String] = []
   private var aggregateIdByEntryId: [String: String] = [:]
+  /// Spans that left the window while in flight. Their ends still count in the aggregates, but
+  /// do not come back into the window.
+  private var droppedInFlightIds: Set<String> = []
 
   private init() {
     isBarEnabled = UserDefaults.standard.bool(forKey: Self.barEnabledKey)
@@ -262,12 +294,7 @@ final class TelemetryTimeline: ObservableObject {
 
   var isPaused: Bool { pausedSnapshot != nil }
 
-  var shown: Snapshot {
-    pausedSnapshot ?? Snapshot(
-      entries: entries, aggregates: aggregates, total: total,
-      aggregateIdByEntryId: aggregateIdByEntryId, takenAt: nil
-    )
-  }
+  var shown: Snapshot { pausedSnapshot ?? snapshot(takenAt: nil) }
 
   /// Records that arrived after the person paused the tab.
   var countSincePause: Int {
@@ -282,61 +309,98 @@ final class TelemetryTimeline: ObservableObject {
   }
 
   func togglePause() {
-    pausedSnapshot = isPaused ? nil : Snapshot(
-      entries: entries, aggregates: aggregates, total: total,
-      aggregateIdByEntryId: aggregateIdByEntryId, takenAt: Date()
-    )
+    pausedSnapshot = isPaused ? nil : snapshot(takenAt: Date())
   }
 
-  /// Hands a record to the timeline. Safe to call from any thread.
-  func enqueue(_ entry: TimelineEntry, change: Change) {
+  /// Hands a span to the timeline. Safe to call from any thread.
+  func enqueue(span: SpanData, change: Change) {
+    enqueue(.span(span, change))
+  }
+
+  /// Hands a log record to the timeline. Safe to call from any thread.
+  func enqueue(log: ReadableLogRecord) {
+    enqueue(.log(log))
+  }
+
+  /// Empties the timeline and its statistics. A paused tab stays paused, on the empty timeline.
+  func clear() {
     pendingLock.lock()
-    pending.append((entry, change))
-    let needsFlush = !isFlushScheduled
-    isFlushScheduled = true
+    pending.removeAll()
+    generation += 1
     pendingLock.unlock()
 
-    if needsFlush {
-      DispatchQueue.main.asyncAfter(deadline: .now() + Self.flushInterval) { [self] in flush() }
-    }
-  }
-
-  func clear() {
     entries.removeAll()
     latest = nil
     droppedCount = 0
     aggregateStore.removeAll()
     totalStore = nil
     aggregateIdBySpanId.removeAll()
-    rememberedSpanIds.removeAll()
     aggregateIdByEntryId.removeAll()
+    droppedInFlightIds.removeAll()
     aggregates = [:]
     total = nil
-    pausedSnapshot = nil
+    if isPaused { pausedSnapshot = snapshot(takenAt: Date()) }
   }
 
-  private func flush() {
+  private func snapshot(takenAt: Date?) -> Snapshot {
+    Snapshot(
+      entries: entries, aggregates: aggregates, total: total,
+      aggregateIdByEntryId: aggregateIdByEntryId, droppedCount: droppedCount, takenAt: takenAt
+    )
+  }
+
+  private func enqueue(_ record: Captured) {
+    pendingLock.lock()
+    pending.append(record)
+    let needsFlush = !isFlushScheduled
+    isFlushScheduled = true
+    pendingLock.unlock()
+
+    if needsFlush {
+      processingQueue.asyncAfter(deadline: .now() + Self.flushInterval) { [self] in process() }
+    }
+  }
+
+  /// Builds the entries off the main queue, where masking names and sorting attributes for
+  /// thousands of records would stall the UI, then applies them on the main queue.
+  private func process() {
     pendingLock.lock()
     let batch = pending
     pending = []
     isFlushScheduled = false
+    let batchGeneration = generation
     pendingLock.unlock()
 
-    guard let last = batch.last else { return }
+    let built = batch.map(\.entry)
+    DispatchQueue.main.async { [self] in apply(built, generation: batchGeneration) }
+  }
+
+  private func apply(_ batch: [(entry: TimelineEntry, change: Change)], generation batchGeneration: Int) {
+    pendingLock.lock()
+    let isCurrent = batchGeneration == generation
+    pendingLock.unlock()
+    guard isCurrent, let last = batch.last else { return }
+
     let knownIds = Set(entries.lazy.map(\.id))
     var newestById: [String: TimelineEntry] = [:]
     var arrivalOrder: [String] = []
     for (entry, change) in batch {
+      aggregate(entry, change: change)
+      if droppedInFlightIds.contains(entry.id) {
+        if change == .ended { droppedInFlightIds.remove(entry.id) }
+        continue
+      }
       if newestById[entry.id] == nil, !knownIds.contains(entry.id) { arrivalOrder.append(entry.id) }
       newestById[entry.id] = entry
-      aggregate(entry, change: change)
     }
 
     var next = arrivalOrder.reversed().compactMap { newestById[$0] }
     next += entries.lazy.map { newestById[$0.id] ?? $0 }
     if next.count > Self.capacity {
-      droppedCount += next.count - Self.capacity
-      next.removeLast(next.count - Self.capacity)
+      let dropped = next[Self.capacity...]
+      droppedCount += dropped.count
+      droppedInFlightIds.formUnion(dropped.lazy.filter(\.isInFlight).map(\.id))
+      next.removeLast(dropped.count)
     }
     let keptIds = Set(next.lazy.map(\.id))
     aggregateIdByEntryId = aggregateIdByEntryId.filter { keptIds.contains($0.key) }
@@ -360,9 +424,10 @@ final class TelemetryTimeline: ObservableObject {
 
     switch change {
     case .started:
-      if let spanId = entry.spanId { remember(spanId: spanId, aggregateId: id) }
+      if let spanId = entry.spanId { aggregateIdBySpanId[spanId] = id }
       aggregateStore[id]?.spanStarted()
     case .ended, .emitted:
+      if change == .ended, let spanId = entry.spanId { aggregateIdBySpanId[spanId] = nil }
       aggregateStore[id]?.add(entry, endsFlight: change == .ended)
       if totalStore == nil {
         totalStore = TimelineAggregate(id: "all", parentId: nil, kind: entry.kind, name: "All records", scope: "", at: entry.timestamp)
@@ -370,33 +435,24 @@ final class TelemetryTimeline: ObservableObject {
       totalStore?.add(entry, endsFlight: false)
     }
   }
-
-  private func remember(spanId: String, aggregateId: String) {
-    if aggregateIdBySpanId.updateValue(aggregateId, forKey: spanId) == nil {
-      rememberedSpanIds.append(spanId)
-    }
-    guard rememberedSpanIds.count > Self.rememberedSpanLimit else { return }
-    let forgotten = rememberedSpanIds.prefix(Self.rememberedSpanLimit / 2)
-    for spanId in forgotten { aggregateIdBySpanId[spanId] = nil }
-    rememberedSpanIds.removeFirst(forgotten.count)
-  }
 }
 
 /// Copies every span into the timeline when it starts and again when it ends.
 ///
 /// A processor rather than an exporter: it sees spans the moment they start, with no batching
 /// delay, and sees what the exporters will be handed, after the processors registered before it,
-/// such as `SessionSpanProcessor`, have stamped their attributes.
+/// such as `SessionSpanProcessor`, have stamped their attributes. It only takes a snapshot of the
+/// span on the caller's thread; the timeline does the rest elsewhere.
 struct TimelineSpanProcessor: SpanProcessor {
   let isStartRequired = true
   let isEndRequired = true
 
   func onStart(parentContext: SpanContext?, span: ReadableSpan) {
-    TelemetryTimeline.shared.enqueue(TimelineEntry(span: span.toSpanData()), change: .started)
+    TelemetryTimeline.shared.enqueue(span: span.toSpanData(), change: .started)
   }
 
   mutating func onEnd(span: ReadableSpan) {
-    TelemetryTimeline.shared.enqueue(TimelineEntry(span: span.toSpanData()), change: .ended)
+    TelemetryTimeline.shared.enqueue(span: span.toSpanData(), change: .ended)
   }
 
   mutating func shutdown(explicitTimeout: TimeInterval?) {}
@@ -416,7 +472,7 @@ final class TimelineLogRecordProcessor: LogRecordProcessor {
   }
 
   func onEmit(logRecord: ReadableLogRecord) {
-    TelemetryTimeline.shared.enqueue(TimelineEntry(log: logRecord), change: .emitted)
+    TelemetryTimeline.shared.enqueue(log: logRecord)
     nextProcessor.onEmit(logRecord: logRecord)
   }
 
