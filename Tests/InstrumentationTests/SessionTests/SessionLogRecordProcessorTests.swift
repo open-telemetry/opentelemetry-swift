@@ -44,6 +44,19 @@ final class SessionLogRecordProcessorTests: XCTestCase {
     }
   }
 
+  func testOnEmitAppliesProviderLogLimitsToSessionAttributes() {
+    mockSessionManager.sessionId = "test-session"
+    let provider = LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeCount: 1))
+      .with(processors: [logRecordProcessor]).build()
+
+    provider.get(instrumentationScopeName: "test").logRecordBuilder()
+      .setAttributes(["original.key": AttributeValue.string("original.value")])
+      .emit()
+
+    XCTAssertEqual(mockNextProcessor.receivedLogRecords.count, 1)
+    XCTAssertEqual(mockNextProcessor.receivedLogRecords.first?.attributes, ["original.key": AttributeValue.string("original.value")])
+  }
+
   func testOnEmitRefreshesSessionActivity() {
     SessionStore.teardown()
     defer { SessionStore.teardown() }

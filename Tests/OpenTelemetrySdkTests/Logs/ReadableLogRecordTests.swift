@@ -30,6 +30,51 @@ class ReadableLogRecordTests: XCTestCase {
     XCTAssertEqual(logRecord?.attributes[key!]?.description.count, 1)
   }
 
+  func testSetAttributeDiscardsNewKeyPastMaxAttributeCount() throws {
+    let provider = LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeCount: 1)).with(processors: [processor]).build()
+    provider.get(instrumentationScopeName: "temp").logRecordBuilder()
+      .setAttributes(["kept": AttributeValue.string("value")])
+      .emit()
+    var logRecord = try XCTUnwrap(processor.onEmitCalledLogRecord)
+
+    logRecord.setAttribute(key: "added", value: "value")
+    logRecord.setAttribute(key: "kept", value: "updated")
+
+    XCTAssertEqual(logRecord.attributes, ["kept": AttributeValue.string("updated")])
+  }
+
+  func testSetAttributeTruncatesStringsPastMaxAttributeLength() throws {
+    let provider = LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeLength: 3)).with(processors: [processor]).build()
+    provider.get(instrumentationScopeName: "temp").logRecordBuilder().emit()
+    var logRecord = try XCTUnwrap(processor.onEmitCalledLogRecord)
+
+    logRecord.setAttribute(key: "string", value: "abcdef")
+    logRecord.setAttribute(key: "array", value: AttributeValue.array(AttributeArray(values: [.string("abcdef"), .int(123456)])))
+
+    XCTAssertEqual(logRecord.attributes, [
+      "string": AttributeValue.string("abc"),
+      "array": AttributeValue.array(AttributeArray(values: [.string("abc"), .int(123456)]))
+    ])
+  }
+
+  func testLogLimitsAreNotEncoded() throws {
+    let logRecord = ReadableLogRecord(
+      resource: Resource(),
+      instrumentationScopeInfo: InstrumentationScopeInfo(name: "test"),
+      timestamp: Date(),
+      attributes: ["key": AttributeValue.string("value")],
+      logLimits: LogLimits(maxAttributeCount: 1)
+    )
+
+    let data = try JSONEncoder().encode(logRecord)
+    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let decoded = try JSONDecoder().decode(ReadableLogRecord.self, from: data)
+
+    XCTAssertNil(json["logLimits"])
+    XCTAssertEqual(decoded.attributes, logRecord.attributes)
+    XCTAssertEqual(decoded.logLimits.maxAttributeCount, LogLimits.defaultMaxAttributeCount)
+  }
+
   func testEventName() {
     let logRecordWithEvent = ReadableLogRecord(
       resource: Resource(),

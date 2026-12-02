@@ -84,6 +84,7 @@ public class LogRecordBuilderSdk: EventBuilder {
                                    severity: severity,
                                    body: body,
                                    attributes: attributes.attributesCopy(),
-                                   eventName: eventName))
+                                   eventName: eventName,
+                                   logLimits: limits))
   }
 }
