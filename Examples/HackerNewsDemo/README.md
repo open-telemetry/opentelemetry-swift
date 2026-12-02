@@ -23,19 +23,73 @@ Not yet available natively (tracked as `TODO` comments in `Telemetry.swift` and 
 
 1. The `Home` tab is built entirely with UIKit, and each post/comment involved triggers a separate HTTP request.
 2. The `Telemetry` tab shows what the SDK produced in this launch, with no collector needed.
-3. And the `Settings` tab is built with SwiftUI!
+3. The `Settings` tab is built with SwiftUI.
 
 ## Telemetry tab
 
-`TimelineSpanProcessor` and `TimelineLogRecordProcessor` (in `TelemetryTimeline.swift`) copy every span and log record into an in-memory timeline as the SDK hands them to the exporters: spans when they start and again when they end, and log records after `SessionLogRecordProcessor` has stamped them. The timeline keeps the newest 500 entries.
+The `Telemetry` tab shows the spans, logs and events the SDK handed to its exporters in this launch, with no collector needed. `TimelineSpanProcessor` and `TimelineLogRecordProcessor` copy each record into `TelemetryTimeline`, which keeps a bounded window of the newest records and running statistics for every record since the last clear. The tab shows what the SDK handed to its exporters, not what reached a collector, so exporter and OTLP encoding problems show up only in the collector.
 
-- `Raw` lists spans, logs and events, newest first, with a segment for each. Events are the log records with an event name, such as `session.start` and `device.crash`. Each span nests under its parent span and each log record under the span it was emitted in; top-level records of one kind that arrive within a second of each other collapse into one burst row.
-- `Aggregated` counts every record since the last clear, including those dropped from the 500-entry window: totals, records per second and a 60-second rate chart, then one row per kind of record, nested under its parent span's kind, with count, rate, errors and p50/p95 duration. Numbers and ids in names are masked, so `Generated Span 12 of 500` and `Generated Span 13 of 500` count as one kind.
-- `Pause` freezes the tab so you can read it during a load test; records keep arriving underneath.
-- Tap an entry for its attributes, span events, and the other spans and logs of its trace on one time axis.
-- The `Floating telemetry bar` switch shows the latest span, log or event above every screen, sheets included. Tap the bar for the most recent entries, and `Open timeline` to jump to the tab, on the `Events` segment when the latest entry is an event.
+```
+span  ─▶ SessionSpanProcessor ─▶ BatchSpanProcessor ─▶ exporter
+                              └▶ TimelineSpanProcessor ─┐   (on start and on end)
+log   ─▶ SessionLogRecordProcessor ─▶ TimelineLogRecordProcessor ─▶ BatchLogRecordProcessor ─▶ exporter
+                                                       │
+               utility queue: build entries ◀──────────┘   (at most every 0.2 s)
+                                │
+               main queue: window + aggregates ─▶ Raw, Aggregated, floating bar
+```
 
-The tab shows what the SDK handed to its exporters, not what reached a collector, so exporter and OTLP encoding problems only show up in the collector.
+### Instance properties
+
+`TelemetryTimeline.shared`
+: The one timeline the processors and views share.
+
+`capacity`
+: How many records the window holds. Older records drop out and count in `droppedCount`. A span that drops out while in flight stays out when it ends.
+
+`entries`
+: The window, newest first.
+
+`aggregates`, `total`
+: Count, errors, in-flight spans, durations and records per second for each kind of record, nested under the parent span's kind, and for all records. Numbers and ids in names are masked, so `Generated Span 12 of 500` and `Generated Span 13 of 500` count as one kind. p50 and p95 cover each kind's latest `TimelineAggregate.durationSampleSize` durations; the counts cover every record.
+
+`pausedSnapshot`
+: The state the tab froze at when paused. Records keep arriving underneath.
+
+`isBarEnabled`
+: Whether the floating bar shows the latest record above every screen, sheets included.
+
+### Instance methods
+
+`enqueue(span:change:)`, `enqueue(log:)`
+: Hand a record over from any thread. The processors call these and do nothing else on the caller's thread.
+
+`togglePause()`
+: Freezes or resumes the tab.
+
+`clear()`
+: Empties the window, the statistics and any records not yet applied. A paused tab stays paused.
+
+### Views
+
+- `Raw` lists spans, logs and events, newest first by timestamp. Each span nests under its parent and each log record under the span it was emitted in. Top-level records of one kind, each within a second of the previous one, collapse into one burst row.
+- `Aggregated` shows totals, records per second over the last `TimelineAggregate.windowSeconds` seconds, and one row per kind.
+- Tap a record for its attributes, span events, trace waterfall and OTLP/JSON.
+- Tap the floating bar for the latest records. `Open timeline` closes any sheet and opens the tab, on `Events` when the latest record is an event.
+
+### Specifications
+
+- [OTLP/JSON](https://opentelemetry.io/docs/specs/otlp/#json-protobuf-encoding): hex trace and span ids, integer enums.
+- [Session](https://opentelemetry.io/docs/specs/semconv/general/session/) and [HTTP](https://opentelemetry.io/docs/specs/semconv/http/http-spans/) semantic conventions, for the attributes the rows summarize.
+
+### Compatibility
+
+iOS 16 and later, like the app. Built and run on the iOS simulator; load tests of 1,000 records stayed responsive.
+
+### See also
+
+- `Telemetry.swift`, which registers the processors.
+- `Sessions` and `URLSessionInstrumentation`, the sources of most records.
 
 ## HackerNewsViewController
 
