@@ -20,7 +20,7 @@
     override func setUp() {
       super.setUp()
       logs = ScreenTestFixtures.registerRecordingProviders().logs
-      tracker = ScreenTracker()
+      tracker = ScreenTestFixtures.makeTracker()
       scheduled = []
     }
 
@@ -198,7 +198,7 @@
     }
 
     func testTurningNavigationOffEmitsNoEventButStillFollowsTheStack() {
-      tracker = ScreenTracker(configuration: .init(recordsNavigation: false))
+      tracker = ScreenTestFixtures.makeTracker(configuration: .init(recordsNavigation: false))
       let settings = ScreenTraceState()
       var sheet: ScreenTraceState? = ScreenTraceState()
       appear(settings, "Settings")
@@ -214,7 +214,7 @@
     }
 
     func testTurningNavigationOffStillReportsManualScreens() {
-      tracker = ScreenTracker(configuration: .init(recordsNavigation: false))
+      tracker = ScreenTestFixtures.makeTracker(configuration: .init(recordsNavigation: false))
       appear(ScreenTraceState(), "Settings")
       tracker.setCurrent(screen: "Checkout", navigation: .push)
 

@@ -15,7 +15,7 @@ final class ScreenSpanProcessorTests: XCTestCase {
   override func setUp() {
     super.setUp()
     ScreenTestFixtures.registerRecordingProviders()
-    tracker = ScreenTracker()
+    tracker = ScreenTestFixtures.makeTracker()
   }
 
   func testWantsStartsAndNotEnds() {
@@ -74,7 +74,7 @@ final class ScreenLogRecordProcessorTests: XCTestCase {
   override func setUp() {
     super.setUp()
     ScreenTestFixtures.registerRecordingProviders()
-    tracker = ScreenTracker()
+    tracker = ScreenTestFixtures.makeTracker()
     next = RecordingLogRecordProcessor()
     processor = ScreenLogRecordProcessor(nextProcessor: next, screenTracker: tracker)
   }
@@ -126,7 +126,7 @@ final class ScreenLogRecordProcessorTests: XCTestCase {
 
 final class ScreenTrackerProviderTests: XCTestCase {
   func testReturnsTheRegisteredTracker() {
-    let tracker = ScreenTracker()
+    let tracker = ScreenTestFixtures.makeTracker()
     ScreenTrackerProvider.register(screenTracker: tracker)
 
     XCTAssertTrue(ScreenTrackerProvider.getInstance() === tracker)

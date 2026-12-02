@@ -57,7 +57,7 @@ import OpenTelemetryApi
       let providers = ScreenTestFixtures.registerRecordingProviders()
       spans = providers.spans
       logs = providers.logs
-      tracker = ScreenTracker()
+      tracker = ScreenTestFixtures.makeTracker()
       frames = FakeFirstFrameReader()
       notificationCenter = NotificationCenter()
       scheduled = []
@@ -333,7 +333,7 @@ import OpenTelemetryApi
     @MainActor
     func testTimingCanBeTurnedOffWithoutLosingTheScreen() {
       // The tracker owns this, so turning it off reaches SwiftUI screens too.
-      tracker = ScreenTracker(configuration: .init(recordsTimeToFirstDraw: false))
+      tracker = ScreenTestFixtures.makeTracker(configuration: .init(recordsTimeToFirstDraw: false))
       let handler = makeHandler()
       let viewController = StoriesViewController()
 
@@ -505,7 +505,7 @@ import OpenTelemetryApi
 
     @MainActor
     func testTurningNavigationOffEmitsNoEventButKeepsTheScreen() {
-      tracker = ScreenTracker(configuration: .init(recordsNavigation: false))
+      tracker = ScreenTestFixtures.makeTracker(configuration: .init(recordsNavigation: false))
       let handler = makeHandler()
       let comments = CommentsViewController()
 
@@ -545,6 +545,7 @@ import OpenTelemetryApi
       let handler = makeHandler()
       let home = StoriesViewController()
       let sheet = CommentsViewController()
+      sheet.modalPresentationStyle = .overFullScreen
       handler.onViewDidAppear(home)
 
       handler.recordPresentation(of: sheet, by: home)
@@ -619,6 +620,7 @@ import OpenTelemetryApi
       tracker.setCurrent(screen: "Settings", type: .swiftui)
       let login = CommentsViewController()
       let flow = UINavigationController(rootViewController: login)
+      flow.modalPresentationStyle = .overFullScreen
 
       handler.recordPresentation(of: flow, by: UIViewController())
       handler.recordNavigation(.modal, target: flow, in: nil)

@@ -19,7 +19,7 @@ final class ScreenTrackerTests: XCTestCase {
     let providers = ScreenTestFixtures.registerRecordingProviders()
     spans = providers.spans
     logs = providers.logs
-    tracker = ScreenTracker()
+    tracker = ScreenTestFixtures.makeTracker()
   }
 
   // MARK: - Current and previous screen
@@ -77,7 +77,7 @@ final class ScreenTrackerTests: XCTestCase {
   }
 
   func testTurningNavigationOffKeepsAManualFirstScreenInitial() {
-    tracker = ScreenTracker(configuration: .init(recordsNavigation: false))
+    tracker = ScreenTestFixtures.makeTracker(configuration: .init(recordsNavigation: false))
     tracker.setCurrent(screen: "Checkout")
 
     XCTAssertEqual(ScreenTestFixtures.string(navigationEvents().first?.attributes[FederatedSemanticConventions.App.navigationType.rawValue]),
@@ -94,7 +94,7 @@ final class ScreenTrackerTests: XCTestCase {
   }
 
   func testTurningNavigationOffStillReportsEveryManualNavigation() {
-    tracker = ScreenTracker(configuration: .init(recordsNavigation: false))
+    tracker = ScreenTestFixtures.makeTracker(configuration: .init(recordsNavigation: false))
     tracker.setCurrent(screen: "Comments", navigation: .push)
     tracker.setCurrent(screen: "Comments", navigation: .push)
 
@@ -103,7 +103,7 @@ final class ScreenTrackerTests: XCTestCase {
   }
 
   func testTurningTimingOffStillRecordsAManualFirstDraw() {
-    tracker = ScreenTracker(configuration: .init(recordsTimeToFirstDraw: false))
+    tracker = ScreenTestFixtures.makeTracker(configuration: .init(recordsTimeToFirstDraw: false))
     let loaded = Date()
     tracker.recordTimeToFirstDraw(screen: "Checkout", type: .manual, loadTime: loaded, drawTime: loaded.addingTimeInterval(0.1))
 

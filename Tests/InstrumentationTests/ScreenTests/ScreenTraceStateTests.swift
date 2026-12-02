@@ -24,7 +24,7 @@ import OpenTelemetryApi
       let providers = ScreenTestFixtures.registerRecordingProviders()
       spans = providers.spans
       logs = providers.logs
-      tracker = ScreenTracker()
+      tracker = ScreenTestFixtures.makeTracker()
       frames = FakeFirstFrameReader()
     }
 
@@ -167,7 +167,7 @@ import OpenTelemetryApi
     }
 
     func testTurningTimingOffReadsNoFrameButKeepsTheScreen() {
-      tracker = ScreenTracker(configuration: .init(recordsTimeToFirstDraw: false))
+      tracker = ScreenTestFixtures.makeTracker(configuration: .init(recordsTimeToFirstDraw: false))
       let state = ScreenTraceState()
 
       state.reportAppearance(screen: "Settings", attributes: [:], screenTracker: tracker, firstFrameReader: frames)
@@ -179,7 +179,7 @@ import OpenTelemetryApi
     }
 
     func testTurningTimingOffRecordsNoSpanEvenWithoutAFrameReader() {
-      tracker = ScreenTracker(configuration: .init(recordsTimeToFirstDraw: false))
+      tracker = ScreenTestFixtures.makeTracker(configuration: .init(recordsTimeToFirstDraw: false))
 
       ScreenTraceState().reportAppearance(screen: "Settings", attributes: [:], screenTracker: tracker, firstFrameReader: nil)
 

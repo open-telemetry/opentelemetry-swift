@@ -157,7 +157,8 @@ final class NavigationSequenceTests: XCTestCase {
     XCTAssertEqual(previousNames, [nil] + destinations.dropLast())
   }
 
-  func testANavigationFromAUserDefaultsObserverCompletes() {
+  func testANavigationFromAUserDefaultsObserverCompletes() throws {
+    try skipWithoutUserDefaultsChangeNotifications()
     let tracker = makeTracker()
     let nested = expectation(description: "the observer's navigation")
     let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
@@ -178,7 +179,8 @@ final class NavigationSequenceTests: XCTestCase {
     XCTAssertEqual(sequences(), [1, 2])
   }
 
-  func testConcurrentNavigationsBesideAMainQueueUserDefaultsObserverComplete() {
+  func testConcurrentNavigationsBesideAMainQueueUserDefaultsObserverComplete() throws {
+    try skipWithoutUserDefaultsChangeNotifications()
     let tracker = makeTracker()
     let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
                                                           object: defaults,
@@ -246,6 +248,14 @@ final class NavigationSequenceTests: XCTestCase {
 
   // MARK: - Helpers
 
+  /// swift-corelibs-foundation posts `UserDefaults.didChangeNotification` only when a whole domain
+  /// changes, not from `set(_:forKey:)`, so no observer runs inside a save there.
+  private func skipWithoutUserDefaultsChangeNotifications() throws {
+    #if !canImport(Darwin)
+      throw XCTSkip("set(_:forKey:) posts no UserDefaults.didChangeNotification on this platform")
+    #endif
+  }
+
   private func makeTracker() -> ScreenTracker {
     ScreenTracker(sessionManager: sessionManager, userDefaults: defaults)
   }
@@ -267,23 +277,5 @@ final class NavigationSequenceTests: XCTestCase {
       return nil
     }
     return value
-  }
-}
-
-/// Holds a session record in memory, so a second manager over it acts like a relaunch.
-private final class InMemorySessionPersistence: SessionPersistence, @unchecked Sendable {
-  private let lock = NSLock()
-  private var data: Data?
-
-  func read() -> Data? { lock.withLock { data } }
-
-  func write(_ data: Data) -> Bool {
-    lock.withLock { self.data = data }
-    return true
-  }
-
-  func clear() -> Bool {
-    lock.withLock { data = nil }
-    return true
   }
 }

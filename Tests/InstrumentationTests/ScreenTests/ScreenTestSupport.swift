@@ -7,6 +7,7 @@ import Foundation
 import OpenTelemetryApi
 @testable import OpenTelemetrySdk
 @testable import ScreenInstrumentation
+import Sessions
 
 /// Collects the log records a processor is handed.
 final class RecordingLogRecordProcessor: LogRecordProcessor, @unchecked Sendable {
@@ -117,6 +118,14 @@ final class StubReadableSpan: ReadableSpan, @unchecked Sendable {
 }
 
 enum ScreenTestFixtures {
+  /// A tracker whose sessions and navigation count stay in memory and its own defaults suite, so
+  /// no test writes the shared session record that the Sessions tests read.
+  static func makeTracker(configuration: ScreenInstrumentationConfiguration = .init()) -> ScreenTracker {
+    let sessionManager = try! SessionManager(persistence: InMemorySessionPersistence())
+    let defaults = UserDefaults(suiteName: "ScreenTests.\(UUID().uuidString)")!
+    return ScreenTracker(configuration: configuration, sessionManager: sessionManager, userDefaults: defaults)
+  }
+
   /// Registers providers that record everything, and returns what they recorded.
   @discardableResult
   static func registerRecordingProviders() -> (spans: RecordingSpanProcessor, logs: RecordingLogRecordProcessor) {
@@ -189,3 +198,21 @@ enum ScreenTestFixtures {
     }
   }
 #endif
+
+/// Holds a session record in memory, so a second manager over it acts like a relaunch.
+final class InMemorySessionPersistence: SessionPersistence, @unchecked Sendable {
+  private let lock = NSLock()
+  private var data: Data?
+
+  func read() -> Data? { lock.withLock { data } }
+
+  func write(_ data: Data) -> Bool {
+    lock.withLock { self.data = data }
+    return true
+  }
+
+  func clear() -> Bool {
+    lock.withLock { data = nil }
+    return true
+  }
+}
