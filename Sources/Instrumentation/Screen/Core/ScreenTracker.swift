@@ -187,9 +187,10 @@ public final class ScreenTracker: @unchecked Sendable {
   /// - Parameters:
   ///   - owner: The object whose lifetime is the screen's, held weakly.
   ///   - navigation: How the user got here, when the front end knows.
-  ///   - waitsForCoveringScreens: Whether a returning screen stays behind the visible screens of
-  ///     its own type that appeared over it until they leave. SwiftUI reports a returning screen
-  ///     before the one above it leaves, while the user can still cancel the gesture.
+  ///   - waitsForCoveringScreens: Whether a returning screen stays behind the visible screens a
+  ///     front end reported over it, from either front end, until they leave. SwiftUI reports a
+  ///     returning screen before the one above it leaves, while the user can still cancel the
+  ///     gesture. Screens set with `setCurrent(screen:)` never block it.
   /// - Returns: Whether the screen is waiting for screens above it to leave.
   @discardableResult
   func appear(_ owner: AnyObject,
@@ -205,7 +206,7 @@ public final class ScreenTracker: @unchecked Sendable {
       appearances += 1
       if let entry = entries.first(where: { $0.owner === owner }) {
         entry.waitsFor = waitsForCoveringScreens
-          ? entries.filter { $0.type == entry.type && $0.shownAt > entry.shownAt && $0.isVisible && $0.owner != nil }
+          ? entries.filter { $0.owner !== manualScreen && $0.shownAt > entry.shownAt && $0.isVisible && $0.owner != nil }
           : []
         isWaiting = !entry.waitsFor.isEmpty
         entry.screen = screen
@@ -239,9 +240,12 @@ public final class ScreenTracker: @unchecked Sendable {
                  revealing navigation: NavigationType? = nil,
                  settles: Bool = true,
                  timestamp: Date = Date()) {
-    let session = recordsNavigation && settles ? readSession() : nil
+    let session = recordsNavigation ? readSession() : nil
     let change: Change? = lock.withLock {
       guard let entry = entries.first(where: { $0.owner === owner }) else { return nil }
+      // A UIKit screen popped from over a returning SwiftUI screen gets no later callback that
+      // would settle, so its own disappearance lets the waiting screen become current.
+      let unblocks = entry.type == .uikit && entries.contains { $0.isVisible && $0.waitsFor.contains { $0 === entry } }
       entry.isVisible = false
       entry.navigation = nil
       if removed {
@@ -252,7 +256,7 @@ public final class ScreenTracker: @unchecked Sendable {
                                   deadline: timestamp.addingTimeInterval(Self.expectationLifetime),
                                   labelsNewScreens: false)
       }
-      return settles ? settle(session: session, now: timestamp) : nil
+      return settles || unblocks ? settle(session: session, now: timestamp) : nil
     }
     report(change, timestamp: timestamp)
   }

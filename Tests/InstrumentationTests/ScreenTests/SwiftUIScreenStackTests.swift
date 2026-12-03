@@ -247,6 +247,82 @@
       XCTAssertEqual(events().last, Event("CheckoutViewController", "modal"))
     }
 
+    func testACancelledPopFromAUIKitScreenToASwiftUIScreenReportsNothing() {
+      let settings = ScreenTraceState()
+      let story = NSObject()
+      appear(settings, "Settings")
+      tracker.appear(story, screen: "StoryViewController", type: .uikit, navigation: .push)
+
+      // The drag reveals Settings, then UIKit calls viewDidAppear(_:) again on the screen the
+      // user never left.
+      appear(settings, "Settings")
+      tracker.appear(story, screen: "StoryViewController", type: .uikit, navigation: nil)
+      disappear(settings)
+      runScheduled()
+
+      XCTAssertEqual(events().count, 2)
+      XCTAssertEqual(tracker.currentScreen, "StoryViewController")
+    }
+
+    func testACancelledPopHeldPastTheFallbackFromAUIKitScreenReportsNothing() {
+      let settings = ScreenTraceState()
+      let story = NSObject()
+      appear(settings, "Settings")
+      tracker.appear(story, screen: "StoryViewController", type: .uikit, navigation: .push)
+
+      appear(settings, "Settings")
+      runScheduled()
+      tracker.appear(story, screen: "StoryViewController", type: .uikit, navigation: nil)
+      disappear(settings)
+      runScheduled()
+
+      XCTAssertEqual(events().count, 2)
+      XCTAssertEqual(tracker.currentScreen, "StoryViewController")
+    }
+
+    func testACommittedPopFromAUIKitScreenRevealsTheSwiftUIScreen() {
+      let settings = ScreenTraceState()
+      let story = NSObject()
+      appear(settings, "Settings")
+      tracker.appear(story, screen: "StoryViewController", type: .uikit, navigation: .push)
+
+      appear(settings, "Settings")
+      XCTAssertEqual(tracker.currentScreen, "StoryViewController")
+      tracker.disappear(story, removed: true, settles: false)
+
+      XCTAssertEqual(tracker.currentScreen, "Settings")
+      XCTAssertEqual(events().last, Event("Settings", "pop"))
+    }
+
+    func testACommittedPopHeldPastTheFallbackFromAUIKitScreenRevealsTheSwiftUIScreen() {
+      let settings = ScreenTraceState()
+      let story = NSObject()
+      appear(settings, "Settings")
+      tracker.appear(story, screen: "StoryViewController", type: .uikit, navigation: .push)
+
+      appear(settings, "Settings")
+      runScheduled()
+      tracker.disappear(story, removed: true, settles: false)
+
+      XCTAssertEqual(tracker.currentScreen, "Settings")
+      XCTAssertEqual(events().last, Event("Settings", "pop"))
+    }
+
+    func testSwitchingBackToASwiftUITabFromAUIKitTabReportsTheSwitch() {
+      let settings = ScreenTraceState()
+      let stories = NSObject()
+      appear(settings, "Settings")
+      tracker.appear(stories, screen: "StoriesViewController", type: .uikit, navigation: .switch)
+
+      tracker.expect(.switch)
+      appear(settings, "Settings")
+      tracker.disappear(stories, removed: false, settles: false)
+
+      XCTAssertEqual(tracker.currentScreen, "Settings")
+      XCTAssertEqual(events().last, Event("Settings", "switch"))
+      XCTAssertEqual(events().count, 3)
+    }
+
     func testDismissingASwiftUISheetPresentedByUIKitReturnsToThePresenter() {
       let presenter = NSObject()
       var promo: ScreenTraceState? = ScreenTraceState()

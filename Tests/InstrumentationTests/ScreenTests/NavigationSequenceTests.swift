@@ -71,7 +71,7 @@ final class NavigationSequenceTests: XCTestCase {
     tracker.setCurrent(screen: "Stories", type: .uikit)
     tracker.setCurrent(screen: "Comments", type: .uikit)
     let sessionId = sessionManager.getSession().id
-    tracker.navigationSequence.waitForSaves()
+    drainMainQueue()
 
     let relaunchedManager = try SessionManager(persistence: persistence)
     XCTAssertEqual(relaunchedManager.getSession().id, sessionId)
@@ -87,7 +87,7 @@ final class NavigationSequenceTests: XCTestCase {
       tracker.setCurrent(screen: screen, type: .uikit)
       sessionManager.resetSession()
     }
-    tracker.navigationSequence.waitForSaves()
+    drainMainQueue()
 
     let keys = defaults.persistentDomain(forName: suiteName)?.keys.sorted() ?? []
     XCTAssertEqual(keys, [NavigationSequence.defaultsKey])
@@ -175,7 +175,7 @@ final class NavigationSequenceTests: XCTestCase {
     }
 
     wait(for: [nested], timeout: 10)
-    tracker.navigationSequence.waitForSaves()
+    drainMainQueue()
     XCTAssertEqual(sequences(), [1, 2])
   }
 
@@ -205,12 +205,27 @@ final class NavigationSequenceTests: XCTestCase {
     XCTAssertEqual(sequences().count, 2 * count)
 
     // The saves wait for the main queue, so drain them before the observer goes.
-    let saved = expectation(description: "every save")
-    DispatchQueue.global().async {
-      tracker.navigationSequence.waitForSaves()
-      saved.fulfill()
+    drainMainQueue()
+  }
+
+  func testANavigationFromAnotherThreadNotifiesUserDefaultsObserversOnTheMainThread() throws {
+    try skipWithoutUserDefaultsChangeNotifications()
+    let tracker = makeTracker()
+    let notified = expectation(description: "the save's notification")
+    notified.assertForOverFulfill = false
+    let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                                          object: defaults,
+                                                          queue: nil) { _ in
+      XCTAssertTrue(Thread.isMainThread)
+      notified.fulfill()
     }
-    wait(for: [saved], timeout: 10)
+    defer { NotificationCenter.default.removeObserver(observer) }
+
+    DispatchQueue.global().async {
+      tracker.setCurrent(screen: "Stories", type: .uikit)
+    }
+
+    wait(for: [notified], timeout: 10)
   }
 
   func testANavigationFromASessionStartObserverKeepsTheJourneyInOrder() {
@@ -254,6 +269,13 @@ final class NavigationSequenceTests: XCTestCase {
     #if !canImport(Darwin)
       throw XCTSkip("set(_:forKey:) posts no UserDefaults.didChangeNotification on this platform")
     #endif
+  }
+
+  /// Runs the main queue until every save scheduled so far has run.
+  private func drainMainQueue() {
+    let drained = expectation(description: "the main queue reached this point")
+    DispatchQueue.main.async { drained.fulfill() }
+    wait(for: [drained], timeout: 10)
   }
 
   private func makeTracker() -> ScreenTracker {

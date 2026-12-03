@@ -11,8 +11,10 @@ import Foundation
 /// overwrites that one entry, so no key outlives the session it counts.
 ///
 /// Taking a number touches only memory, so a caller may hold its own lock while it does. The
-/// save runs later on a serial queue and writes the newest count, so an earlier save never
-/// replaces a later one, and `UserDefaults` observers run on that queue, outside any navigation.
+/// save runs later on the main queue and writes the newest count, so an earlier save never
+/// replaces a later one. `UserDefaults` posts `didChangeNotification` on the thread that
+/// saves, so the app's observers run on the main thread, outside any navigation: a main-actor
+/// observer would trap if a navigation reported from another thread saved there.
 final class NavigationSequence: @unchecked Sendable {
   static let defaultsKey = "io.opentelemetry.screen.navigation_sequence"
   private static let sessionIdField = "session_id"
@@ -20,7 +22,6 @@ final class NavigationSequence: @unchecked Sendable {
 
   private let lock = NSLock()
   private let defaults: UserDefaults
-  private let saveQueue = DispatchQueue(label: "io.opentelemetry.screen.navigation_sequence")
   private var last: (sessionId: String, sequence: Int)?
 
   init(defaults: UserDefaults) {
@@ -37,17 +38,12 @@ final class NavigationSequence: @unchecked Sendable {
       last = (sessionId, sequence)
       return sequence
     }
-    saveQueue.async { [self] in
+    DispatchQueue.main.async { [self] in
       guard let latest = lock.withLock({ last }) else { return }
       defaults.set([Self.sessionIdField: latest.sessionId, Self.sequenceField: latest.sequence],
                    forKey: Self.defaultsKey)
     }
     return sequence
-  }
-
-  /// Blocks until every save scheduled so far has run.
-  func waitForSaves() {
-    saveQueue.sync {}
   }
 
   /// The count a previous run saved, which a resumed session continues.

@@ -375,16 +375,21 @@
     ///   subclasses. The screens inside them are reported instead.
     /// - It is not a SwiftUI hosting controller, unless `tracksHostingControllers` is on, because
     ///   the `.otelScreen` modifier already names what it hosts.
-    /// - It is not a child of a screen, such as a pane or a mini player, which is part of its
-    ///   parent's screen.
+    /// - It is not part of another screen. A child counts only when a container shows it as one of
+    ///   its screens, and that container is not itself inside a screen. A pane, or the pages of a
+    ///   carousel inside a screen, are part of the screen around them. A tab bar controller lists
+    ///   every child as a tab, so its children all count. A child that is leaving its container
+    ///   still counts, so the stack sees it go.
     /// - It is not in a window above `.normal`, such as a toast or an alert.
     func tracksScreen(_ viewController: UIViewController) -> Bool {
       if let customized = viewController as? ScreenTrackingCustomization {
         return customized.tracksScreen
       }
       guard tracksScreenClass(type(of: viewController)) else { return false }
-      if let parent = viewController.parent, !Self.isContainer(parent) {
-        return false
+      if let parent = viewController.parent {
+        guard Self.ancestors(of: parent).allSatisfy(Self.isContainer),
+              Self.screens(of: parent).contains(viewController) || viewController.isMovingFromParent
+        else { return false }
       }
       if let window = viewController.viewIfLoaded?.window, window.windowLevel > .normal {
         return false
@@ -397,14 +402,30 @@
       if let tracks = tracksClass[key] {
         return tracks
       }
+      // A hosting controller's class can live in SwiftUI.framework, such as a plain
+      // `UIHostingController<Text>`, so the bundle check would always reject it.
+      let isHosting = Self.isHostingController(viewControllerClass)
       let tracks = !(viewControllerClass is UINavigationController.Type)
         && !(viewControllerClass is UITabBarController.Type)
         && !(viewControllerClass is UISplitViewController.Type)
         && !(viewControllerClass is UIPageViewController.Type)
-        && (options.tracksHostingControllers || !Self.isHostingController(viewControllerClass))
-        && Bundle(for: viewControllerClass).bundlePath == options.bundle.bundlePath
+        && (isHosting
+          ? options.tracksHostingControllers
+          : Bundle(for: viewControllerClass).bundlePath == options.bundle.bundlePath)
       tracksClass[key] = tracks
       return tracks
+    }
+
+    /// The view controllers `container` shows as its screens, which leaves out a child the app
+    /// added to it with `addChild(_:)`.
+    static func screens(of container: UIViewController) -> [UIViewController] {
+      switch container {
+      case let navigation as UINavigationController: navigation.viewControllers
+      case let tabs as UITabBarController: tabs.viewControllers ?? []
+      case let split as UISplitViewController: split.viewControllers
+      case let pages as UIPageViewController: pages.viewControllers ?? []
+      default: []
+      }
     }
 
     /// Whether `viewController` holds other screens rather than showing one.

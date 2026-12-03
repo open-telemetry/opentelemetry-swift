@@ -9,6 +9,7 @@ import OpenTelemetryApi
   @testable import OpenTelemetrySdk
   @testable import ScreenInstrumentation
   import InstrumentationCommon
+  import SwiftUI
   import UIKit
   import XCTest
 
@@ -171,6 +172,16 @@ import OpenTelemetryApi
       XCTAssertTrue(handler.tracksScreen(DemoHostingController()))
     }
 
+    @MainActor
+    func testTracksAPlainHostingControllerWhenConfiguredTo() {
+      let handler = makeHandler(.init(
+        bundle: Bundle(for: ViewControllerScreenHandlerTests.self),
+        tracksHostingControllers: true
+      ))
+
+      XCTAssertTrue(handler.tracksScreen(UIHostingController(rootView: Text("Settings"))))
+    }
+
     // MARK: - Lifecycle
 
     @MainActor
@@ -198,6 +209,49 @@ import OpenTelemetryApi
       XCTAssertTrue(handler.tracksScreen(parent))
       XCTAssertFalse(handler.tracksScreen(pane))
       XCTAssertTrue(handler.tracksScreen(named))
+    }
+
+    @MainActor
+    func testSkipsAChildAContainerDoesNotListAsAScreen() {
+      let handler = makeHandler()
+      let welcome = StoriesViewController()
+      let pageIndicator = CommentsViewController()
+      let onboarding = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+      onboarding.setViewControllers([welcome], direction: .forward, animated: false)
+      onboarding.addChild(pageIndicator)
+
+      XCTAssertTrue(handler.tracksScreen(welcome))
+      XCTAssertFalse(handler.tracksScreen(pageIndicator))
+    }
+
+    @MainActor
+    func testTracksAChildATabBarControllerListsAsATab() {
+      let handler = makeHandler()
+      let stories = StoriesViewController()
+      let miniPlayer = CommentsViewController()
+      let tabs = AppTabBarController()
+      tabs.viewControllers = [stories]
+      tabs.addChild(miniPlayer)
+
+      XCTAssertEqual(tabs.viewControllers, [stories, miniPlayer])
+      XCTAssertTrue(handler.tracksScreen(miniPlayer))
+    }
+
+    @MainActor
+    func testSkipsThePagesOfACarouselInsideAScreenButNotOfAPagedFlow() {
+      let handler = makeHandler()
+      let product = StoriesViewController()
+      let carousel = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+      let photo = CommentsViewController()
+      product.addChild(carousel)
+      carousel.setViewControllers([photo], direction: .forward, animated: false)
+      let onboarding = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+      let welcome = StoriesViewController()
+      onboarding.setViewControllers([welcome], direction: .forward, animated: false)
+
+      XCTAssertTrue(handler.tracksScreen(product))
+      XCTAssertFalse(handler.tracksScreen(photo))
+      XCTAssertTrue(handler.tracksScreen(welcome))
     }
 
     @MainActor
