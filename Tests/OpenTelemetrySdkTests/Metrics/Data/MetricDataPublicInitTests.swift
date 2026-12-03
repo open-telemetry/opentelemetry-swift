@@ -142,4 +142,14 @@ final class MetricDataPublicInitTests: XCTestCase {
     XCTAssertEqual(collectedPoint.sum, 15.0)
   }
 
+  func testPointsDefaultToNoExemplars() {
+    let doublePoint = DoublePointData(startEpochNanos: startEpochNanos, endEpochNanos: endEpochNanos, attributes: attributes, value: 1.5)
+    let longPoint = LongPointData(startEpochNanos: startEpochNanos, endEpochNanos: endEpochNanos, attributes: attributes, value: 7)
+    let histogramPoint = HistogramPointData(startEpochNanos: startEpochNanos, endEpochNanos: endEpochNanos, attributes: attributes, sum: 15.0, count: 3, min: 1.0, max: 10.0, boundaries: [5.0], counts: [2, 1], hasMin: true, hasMax: true, hasSum: true)
+
+    XCTAssertTrue(doublePoint.exemplars.isEmpty)
+    XCTAssertTrue(longPoint.exemplars.isEmpty)
+    XCTAssertTrue(histogramPoint.exemplars.isEmpty)
+  }
+
 }
