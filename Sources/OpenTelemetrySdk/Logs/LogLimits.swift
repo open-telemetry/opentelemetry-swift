@@ -27,16 +27,21 @@ extension [String: AttributeValue] {
     if self[key] == nil, count >= logLimits.maxAttributeCount {
       return
     }
+    self[key] = logLimits.truncating(value)
+  }
+}
+
+private extension LogLimits {
+  func truncating(_ value: AttributeValue) -> AttributeValue {
     switch value {
     case let .string(string):
-      self[key] = .string(String(string.prefix(logLimits.maxAttributeLength)))
+      return .string(String(string.prefix(maxAttributeLength)))
     case let .array(array):
-      self[key] = .array(AttributeArray(values: array.values.map {
-        guard case let .string(string) = $0 else { return $0 }
-        return .string(String(string.prefix(logLimits.maxAttributeLength)))
-      }))
+      return .array(AttributeArray(values: array.values.map(truncating)))
+    case let .set(set):
+      return .set(AttributeSet(labels: set.labels.mapValues(truncating)))
     default:
-      self[key] = value
+      return value
     }
   }
 }

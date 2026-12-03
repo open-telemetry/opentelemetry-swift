@@ -57,6 +57,32 @@ class ReadableLogRecordTests: XCTestCase {
     ])
   }
 
+  func testSetAttributeTruncatesStringsInNestedValues() throws {
+    let provider = LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeLength: 3)).with(processors: [processor]).build()
+    provider.get(instrumentationScopeName: "temp").logRecordBuilder().emit()
+    var logRecord = try XCTUnwrap(processor.onEmitCalledLogRecord)
+
+    logRecord.setAttribute(key: "nestedArray", value: AttributeValue.array(AttributeArray(values: [
+      .array(AttributeArray(values: [.string("abcdef")]))
+    ])))
+    logRecord.setAttribute(key: "set", value: AttributeValue.set(AttributeSet(labels: [
+      "string": .string("abcdef"),
+      "nestedSet": .set(AttributeSet(labels: ["string": .string("abcdef")])),
+      "array": .array(AttributeArray(values: [.string("abcdef")]))
+    ])))
+
+    XCTAssertEqual(logRecord.attributes, [
+      "nestedArray": AttributeValue.array(AttributeArray(values: [
+        .array(AttributeArray(values: [.string("abc")]))
+      ])),
+      "set": AttributeValue.set(AttributeSet(labels: [
+        "string": .string("abc"),
+        "nestedSet": .set(AttributeSet(labels: ["string": .string("abc")])),
+        "array": .array(AttributeArray(values: [.string("abc")]))
+      ]))
+    ])
+  }
+
   func testLogLimitsAreNotEncoded() throws {
     let logRecord = ReadableLogRecord(
       resource: Resource(),
