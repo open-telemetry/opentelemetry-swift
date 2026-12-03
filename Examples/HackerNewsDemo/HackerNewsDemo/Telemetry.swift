@@ -12,6 +12,7 @@ import OpenTelemetryProtocolExporterHttp
 import OpenTelemetrySdk
 import ResourceExtension
 import Sessions
+import Users
 import URLSessionInstrumentation
 
 enum TelemetryConfig {
@@ -112,6 +113,7 @@ enum Telemetry {
       TracerProviderBuilder()
         .with(resource: resource)
         .add(spanProcessor: SessionSpanProcessor())
+        .add(spanProcessor: UserSpanProcessor())
         .add(spanProcessor: BatchSpanProcessor(spanExporter: spanExporter))
         .build()
     )
@@ -122,7 +124,11 @@ enum Telemetry {
       LoggerProviderBuilder()
         .with(resource: resource)
         .with(processors: [
-          SessionLogRecordProcessor(nextProcessor: BatchLogRecordProcessor(logRecordExporter: logExporter))
+          SessionLogRecordProcessor(
+            nextProcessor: UserLogRecordProcessor(
+              nextProcessor: BatchLogRecordProcessor(logRecordExporter: logExporter)
+            )
+          )
         ])
         .build()
     )
@@ -152,7 +158,6 @@ enum Telemetry {
 
     // TODO: no app hang instrumentation
     // TODO: no UIKit/SwiftUI view instrumentation
-    // TODO: no user ID manager; see UserIdStore
   }
 }
 
@@ -222,19 +227,5 @@ enum SessionConfigStore {
       defaults.removeObject(forKey: maxLifetimeKey)
     }
     defaults.set(restorePersistedSession, forKey: restoreKey)
-  }
-}
-
-// TODO: stand-in until a user ID instrumentation exists.
-// This only persists the value; nothing attaches it to telemetry.
-enum UserIdStore {
-  private static let key = "HackerNewsDemo.userId"
-
-  static func getUID() -> String {
-    UserDefaults.standard.string(forKey: key) ?? "nil"
-  }
-
-  static func setUID(_ uid: String) {
-    UserDefaults.standard.set(uid, forKey: key)
   }
 }

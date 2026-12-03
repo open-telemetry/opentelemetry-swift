@@ -7,6 +7,7 @@ import MincoreLaunchInstrumentation
 import Crash
 import Foundation
 import KSCrashFilters
+import notify
 import OpenTelemetryApi
 import OpenTelemetryProtocolExporterHttp
 import OpenTelemetrySdk
@@ -83,9 +84,12 @@ enum IntegrationTestScenario {
   // Long enough for the first frame after an activation to be displayed and its `app.start` span to
   // end.
   static let firstFrameWait: TimeInterval = 2
-  // How long an interrupted activation blocks the main thread, so the runner can move the app to
-  // the background before its first frame is displayed.
-  static let interruptionBlock: TimeInterval = 5
+  // Posted by the runner once it has moved the app to the background, to end an interrupted
+  // activation's block of the main thread before its first frame is displayed. Keep in sync with
+  // Scripts/run-integration-tests.sh.
+  static let interruptionEndNotification = "io.opentelemetry.HackerNewsDemo.interruption-end"
+  // How long to block if the runner never posts it.
+  static let interruptionLimit: TimeInterval = 60
 
   enum Launch: String {
     // Fresh install. Exercises spans, logs, network and session expiry.
@@ -289,8 +293,7 @@ enum IntegrationTestScenario {
       guard let expectedActivations = appStartActivations[launch], activations <= expectedActivations else { return }
       let current = activations
       if interruptedActivation[launch] == current {
-        DispatchQueue.global().async { signalReady(tracer: tracer, activations: current) }
-        Thread.sleep(forTimeInterval: interruptionBlock)
+        blockUntilInterrupted { signalReady(tracer: tracer, activations: current) }
         return
       }
       DispatchQueue.global().asyncAfter(deadline: .now() + firstFrameWait) {
@@ -301,6 +304,16 @@ enum IntegrationTestScenario {
         }
       }
     }
+  }
+
+  // Listens before `ready` runs, so the runner's post can't be missed.
+  private static func blockUntilInterrupted(ready: @escaping () -> Void) {
+    let ended = DispatchSemaphore(value: 0)
+    var token: Int32 = NOTIFY_TOKEN_INVALID
+    notify_register_dispatch(interruptionEndNotification, &token, .global()) { _ in ended.signal() }
+    DispatchQueue.global().async(execute: ready)
+    _ = ended.wait(timeout: .now() + interruptionLimit)
+    notify_cancel(token)
   }
 
   private static func signalReady(tracer: Tracer, activations: Int) {
@@ -390,7 +403,10 @@ enum IntegrationTestScenario {
   }
 
   private static func runLogLimits(tracer: Tracer) {
-    let sessions = SessionManagerProvider.getInstance()
+    // A manager of its own, because any span the app starts meanwhile, such as a lifecycle marker,
+    // starts a session in the shared one.
+    let persistence = UserDefaultsSessionPersistence(userDefaults: .standard, namespace: logLimitsScope)
+    guard let sessions = try? SessionManager(configuration: sessionConfig, persistence: persistence) else { return }
     let original = sessions.getSession()
     let processor = SessionSamplingLogRecordProcessor(
       nextProcessor: SimpleLogRecordProcessor(logRecordExporter: OtlpHttpLogExporter(endpoint: TelemetryConfig.logsEndpoint)),
@@ -414,7 +430,6 @@ enum IntegrationTestScenario {
       zeroAttributeLogger.logRecordBuilder().setEventName(name)
         .setAttributes(original.samplingAttributes).emit()
     }
-    // Capture before the probe span intentionally starts the next session.
     let sessionCreated = sessions.peekSession() != nil
     let probe = span(tracer, probeSpanName)
     probe.setAttribute(key: sessionCreatedAttributeKey, value: sessionCreated)

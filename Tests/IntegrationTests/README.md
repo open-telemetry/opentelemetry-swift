@@ -40,8 +40,8 @@ repo work together inside a real iOS app. The flow is:
      running process back to the foreground for a `resume`.
    - `app-start-late-install`: installs `MincoreLaunchInstrumentation` after the
      app first became active, so the launch must not be recorded. The second
-     activation blocks the main thread while the runner opens Settings, so the
-     app is in the background before its first frame, and that activation must
+     activation blocks the main thread until the runner has opened Settings, so
+     the app is in the background before its first frame, and that activation must
      not produce a resume that completed: it's either dropped or recorded with
      `app.resume.outcome` of `abandoned`. The third must be a completed `hot`
      `resume`.

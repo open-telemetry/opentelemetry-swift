@@ -5,6 +5,7 @@
 
 import SwiftUI
 import Sessions
+import Users
 import OpenTelemetryApi
 
 struct SettingsView: View {
@@ -59,9 +60,10 @@ struct SettingsView: View {
 
       Section("User Session") {
         ForEach(sessionData, id: \.0) { item in
-          if item.0 == "User ID" {
-            // TODO: enable once a user ID instrumentation exists; see UserIdStore.
-            ComingSoonRow(title: item.0)
+          if item.0 == "User Hash" {
+            EditableRow(title: item.0, value: item.1, help: "Tap to set who the user is; only a hash is stamped on spans and logs") {
+              showingUserIdEditor = true
+            }
           } else if item.0 == "Session Config" {
             EditableRow(title: item.0, value: item.1, help: "Tap to edit session timeout, max lifetime and restore behavior") {
               showingSessionConfigEditor = true
@@ -149,6 +151,9 @@ struct SettingsView: View {
     .sheet(isPresented: $showingMemoryTest) {
       MemoryTestView()
     }
+    .onReceive(NotificationCenter.default.publisher(for: UserManager.didChangeNotification).receive(on: DispatchQueue.main)) { _ in
+      loadSessionData()
+    }
     .onChange(of: showingUserIdEditor) { isShowing in
       if !isShowing {
         loadSessionData()
@@ -187,7 +192,7 @@ struct SettingsView: View {
 
     guard let currentSession = SessionManagerProvider.getInstance().peekSession() else {
       sessionData = [
-        ("User ID", "nil"),
+        ("User Hash", UserManagerProvider.getInstance().userHash),
         ("Session Config", sessionConfigSummary),
         ("Previous Session", "nil"),
         ("Current Session", "nil"),
@@ -197,12 +202,12 @@ struct SettingsView: View {
     }
 
     let expireTime = currentSession.expireTime
-    let userId = UserIdStore.getUID()
+    let userHash = UserManagerProvider.getInstance().userHash
     let timeToExpiry = expireTime.timeIntervalSinceNow
     let previousSessionId = SessionManagerProvider.getInstance().peekSession()?.previousId ?? "nil"
 
     sessionData = [
-      ("User ID", userId),
+      ("User Hash", userHash),
       ("Session Config", sessionConfigSummary),
       ("Previous Session", previousSessionId),
       ("Current Session", currentSession.id),
@@ -238,79 +243,6 @@ struct SettingsView: View {
     if let index = sessionData.firstIndex(where: { $0.0 == "Session Expiry" }) {
       sessionData[index] = ("Session Expiry", expiryText)
     }
-  }
-}
-
-struct UserIdEditorView: View {
-  @Environment(\.dismiss) private var dismiss
-  @State private var userId: String = ""
-  @State private var showingToast = false
-
-  var body: some View {
-    NavigationView {
-      VStack(spacing: 24) {
-        VStack(spacing: 8) {
-          Text("Edit User ID")
-            .font(.system(.headline, design: .monospaced, weight: .medium))
-
-          Text("Enter a custom user ID")
-            .font(.system(.caption, design: .monospaced))
-            .foregroundColor(.secondary)
-        }
-        .padding(.top, 16)
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-
-        TextField("User ID", text: $userId)
-          .font(.system(.body, design: .monospaced))
-          .textFieldStyle(.roundedBorder)
-          .autocorrectionDisabled()
-          .textInputAutocapitalization(.never)
-          .padding(.horizontal, 16)
-
-        HStack(spacing: 16) {
-          Button("Clear") {
-            userId = ""
-          }
-          .foregroundColor(.white)
-          .padding(.horizontal, 24)
-          .padding(.vertical, 12)
-          .background(Color.gray)
-          .cornerRadius(8)
-
-          Button("Save") {
-            UserIdStore.setUID(userId)
-            showingToast = true
-            dismiss()
-          }
-          .foregroundColor(.white)
-          .padding(.horizontal, 24)
-          .padding(.vertical, 12)
-          .background(userId.isEmpty ? Color.gray : Color.blue)
-          .cornerRadius(8)
-          .disabled(userId.isEmpty)
-        }
-
-        Spacer()
-      }
-      .padding(.horizontal, 16)
-      .navigationTitle("Edit User ID")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .navigationBarLeading) {
-          Button("Cancel") {
-            dismiss()
-          }
-        }
-      }
-      .onAppear {
-        userId = UserIdStore.getUID()
-      }
-    }
-    .overlay(
-      ToastView(isShowing: $showingToast)
-    )
   }
 }
 

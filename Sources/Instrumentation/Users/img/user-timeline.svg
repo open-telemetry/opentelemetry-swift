@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 226" width="940" height="226" role="img" aria-label="The user.hash stamped on telemetry from the first launch, through a restart, sign-in and sign-out">
+  <rect x="0" y="0" width="940" height="226" fill="#ffffff"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" fill="#1b2733">
+    <text x="20" y="26" font-size="15" font-weight="600">One installation, three hashes</text>
+    <text x="20" y="44" font-size="11" fill="#55606b">Each span takes the hash current when it starts. Widths are not to scale.</text>
+    <g font-size="10.5" text-anchor="middle" fill="#33414e">
+      <text x="140" y="78">first launch</text>
+      <text x="330" y="78">restart</text>
+      <text x="520" y="78" font-family="SF Mono, Menlo, Consolas, monospace">setHashedUser([id, email])</text>
+      <text x="740" y="78" font-family="SF Mono, Menlo, Consolas, monospace">reset()</text>
+    </g>
+    <g stroke="#c3ccd5" stroke-dasharray="2 3">
+      <line x1="140" y1="84" x2="140" y2="98"/><line x1="330" y1="84" x2="330" y2="98"/>
+      <line x1="520" y1="84" x2="520" y2="186"/><line x1="740" y1="84" x2="740" y2="98"/>
+    </g>
+    <text x="20" y="119" font-size="11" font-weight="600" font-family="SF Mono, Menlo, Consolas, monospace">user.hash</text>
+    <g stroke-width="1.25">
+      <rect x="140" y="98" width="190" height="34" rx="3" fill="#e4ecf6" stroke="#4a6fa5"/>
+      <rect x="330" y="98" width="190" height="34" rx="3" fill="#e4ecf6" stroke="#4a6fa5"/>
+      <rect x="520" y="98" width="220" height="34" rx="3" fill="#cfe8d4" stroke="#4b9460"/>
+      <rect x="740" y="98" width="180" height="34" rx="3" fill="#f2e3cd" stroke="#9c7430"/>
+    </g>
+    <g font-size="11" text-anchor="middle">
+      <text x="235" y="119">random A, stored</text><text x="425" y="119">A, restored</text>
+      <text x="630" y="119">HMAC of id and email, stored</text><text x="830" y="119">random B, stored</text>
+    </g>
+    <text x="20" y="169" font-size="11" font-weight="600">A span</text>
+    <rect x="430" y="152" width="200" height="28" rx="3" fill="#ffffff" stroke="#4a6fa5" stroke-width="1.25"/>
+    <text x="475" y="170" font-size="11" text-anchor="middle">A</text>
+    <text x="640" y="170" font-size="11" fill="#55606b">started before the sign-in, so it keeps A</text>
+    <text x="20" y="208" font-size="11" fill="#55606b">A log record takes the hash current when it is emitted. The id and email are never stored, stamped or logged.</text>
+  </g>
+</svg>

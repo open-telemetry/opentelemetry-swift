@@ -101,6 +101,7 @@ let package = Package(
       targets: ["BaggagePropagationProcessor"]
     ),
     .library(name: "Sessions", targets: ["Sessions"]),
+    .library(name: "Users", targets: ["Users"]),
     .executable(name: "ConcurrencyContext", targets: ["ConcurrencyContext"]),
     .executable(name: "loggingTracer", targets: ["LoggingTracer"]),
     .executable(name: "StableMetricSample", targets: ["StableMetricSample"]),
@@ -294,6 +295,15 @@ let package = Package(
       exclude: ["README.md"]
     ),
     .target(
+      name: "Users",
+      dependencies: [
+        "OpenTelemetryApi",
+        "OpenTelemetrySdk",
+      ],
+      path: "Sources/Instrumentation/Users",
+      exclude: ["README.md", "img"]
+    ),
+    .target(
       name: "InstrumentationCommon",
       dependencies: [
         "OpenTelemetryApi"
@@ -455,6 +465,14 @@ let package = Package(
         "OpenTelemetrySdk",
       ],
       path: "Tests/InstrumentationTests/SessionTests"
+    ),
+    .testTarget(
+      name: "UsersTests",
+      dependencies: [
+        "Users",
+        "OpenTelemetrySdk",
+      ],
+      path: "Tests/InstrumentationTests/UsersTests"
     ),
     .executableTarget(
       name: "ConcurrencyContext",

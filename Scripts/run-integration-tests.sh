@@ -54,6 +54,8 @@ SIMULATOR_UDID=""
 PORT=4318
 STATUS_PORT=4319
 TIMEOUT=120
+# Keep in sync with interruptionEndNotification in IntegrationTestScenario.
+INTERRUPTION_END_NOTIFICATION="io.opentelemetry.HackerNewsDemo.interruption-end"
 SKIP_BUILD=false
 BUILD_ONLY=false
 CRASH_EXAMPLES=false
@@ -239,11 +241,15 @@ run_launch_into() {
       launch_app "$tag" "$@"
       wait_for_marker "$dir" "$READY_MARKER-1"
       move_to_background_and_back 3 "$tag" "$@"
-      # The second activation blocks the main thread, so the app is moved to the
-      # background before its first frame. Wait for the block to end before
-      # bringing it back.
+      # The second activation blocks the main thread until Settings is open, so
+      # the app is in the background before its first frame however long that takes.
       wait_for_marker "$dir" "$READY_MARKER-2"
-      move_to_background_and_back 6 "$tag" "$@"
+      log "Interrupting '$tag'"
+      xcrun simctl launch "$SIMULATOR_UDID" com.apple.Preferences >/dev/null
+      sleep 3
+      xcrun simctl spawn "$SIMULATOR_UDID" notifyutil -p "$INTERRUPTION_END_NOTIFICATION"
+      sleep 6
+      launch_app "$tag" "$@"
       ;;
     app-start-background)
       launch_app_in_background "$tag"
