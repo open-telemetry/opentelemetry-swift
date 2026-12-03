@@ -6,6 +6,7 @@
 #if Prometheus
 
 import Foundation
+import OpenTelemetryApi
 import OpenTelemetrySdk
 
 public enum PrometheusExporterExtensions {
@@ -83,6 +84,10 @@ public enum PrometheusExporterExtensions {
             )
         case .Histogram:
           guard let histogram = metricData as? HistogramPointData else { break }
+          guard hasValidBucketLayout(histogram) else {
+            OpenTelemetry.instance.feedbackHandler?("Skipped a histogram point of \(metric.name) because its buckets do not fit its bounds or count")
+            break
+          }
           let count = histogram.count
           let sum = histogram.sum
           let bucketsBoundaries = histogram.boundaries
@@ -95,8 +100,8 @@ public enum PrometheusExporterExtensions {
                 value.description
               },
               metricName: metric.name,
-              sum: Double(sum),
-              count: Int(count),
+              sum: histogram.hasSum ? Double(sum) : nil,
+              count: count,
               bucketsBoundaries: bucketsBoundaries,
               bucketsCounts: bucketsCounts
             )
@@ -115,7 +120,7 @@ public enum PrometheusExporterExtensions {
               },
               metricName: metric.name,
               sum: Double(sum),
-              count: Int(count),
+              count: count,
               bucketsBoundaries: bucketsBoundaries,
               bucketsCounts: bucketsCounts
             )
@@ -183,11 +188,25 @@ public enum PrometheusExporterExtensions {
     return prometheusMetric.write(timeStamp: timeStamp)
   }
 
-  private static func writeHistogram(prometheusMetric: PrometheusMetric, timeStamp: String, labels: [String: String], metricName: String, sum: Double, count: Int, bucketsBoundaries: [Double], bucketsCounts: [Int]) -> String {
+  // A point may carry neither bucket counts nor bounds. Otherwise it needs one more count than bounds,
+  // non-negative counts, strictly increasing bounds, and a count equal to the bucket total.
+  private static func hasValidBucketLayout(_ histogram: HistogramPointData) -> Bool {
+    if histogram.counts.isEmpty, histogram.boundaries.isEmpty {
+      return true
+    }
+    return histogram.counts.count == histogram.boundaries.count + 1
+      && histogram.counts.allSatisfy { $0 >= 0 }
+      && zip(histogram.boundaries, histogram.boundaries.dropFirst()).allSatisfy { $0 < $1 }
+      && histogram.counts.reduce(UInt64(0)) { $0 &+ UInt64($1) } == histogram.count
+  }
+
+  private static func writeHistogram(prometheusMetric: PrometheusMetric, timeStamp: String, labels: [String: String], metricName: String, sum: Double?, count: UInt64, bucketsBoundaries: [Double], bucketsCounts: [Int]) -> String {
     var prometheusMetric = prometheusMetric
     prometheusMetric.type = prometheusHistogramType
     labels.forEach {
-      prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramSumPostFix, labels: [$0.key: $0.value], value: sum))
+      if let sum {
+        prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramSumPostFix, labels: [$0.key: $0.value], value: sum))
+      }
       prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramCountPostFix, labels: [$0.key: $0.value], value: Double(count)))
       for i in 0 ..< bucketsBoundaries.count {
         prometheusMetric.values.append(PrometheusValue(name: metricName,
@@ -198,7 +217,7 @@ public enum PrometheusExporterExtensions {
       prometheusMetric.values.append(PrometheusValue(name: metricName,
                                                      labels: [$0.key: $0.value,
                                                               prometheusHistogramLeLabelName: "+Inf"],
-                                                     value: Double(bucketsCounts[bucketsBoundaries.count])))
+                                                     value: bucketsCounts.isEmpty ? Double(count) : Double(bucketsCounts[bucketsBoundaries.count])))
     }
     return prometheusMetric.write(timeStamp: timeStamp)
   }
