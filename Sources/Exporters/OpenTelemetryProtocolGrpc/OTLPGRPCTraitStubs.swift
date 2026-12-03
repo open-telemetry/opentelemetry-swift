@@ -20,7 +20,4 @@
     public init(channel: Any) {}
   }
 
-  @available(*, unavailable, message: "OpenTelemetryProtocolExporter requires the `OTLPGRPC` package trait.")
-  public final class OtlpTraceJsonExporter {}
-
 #endif

@@ -85,7 +85,8 @@ Integrations that need a third-party package are behind [package traits](https:/
 
 | Trait | Adds | Products |
 | --- | --- | --- |
-| `OTLPGRPC` | The OTLP exporter over gRPC | `OpenTelemetryProtocolExporter` |
+| `OTLPGRPC` | The deprecated OTLP exporter over gRPC, built on grpc-swift 1. Removed in 4.0. | `OpenTelemetryProtocolExporter` |
+| `OTLPGRPCSwift2` (iOS 18, macOS 15, tvOS 18, watchOS 11, visionOS 2) | The OTLP exporter over gRPC, built on grpc-swift-2 | `OpenTelemetryProtocolExporterGrpcSwift2` |
 | `Prometheus` | The Prometheus exporter | `PrometheusExporter` |
 | `SwiftObservabilityAPIBridges` | Bridges for the Swift Log, Swift Metrics, and Swift Distributed Tracing APIs | `OTelSwiftLog`, `OTelSwiftTracing`, `SwiftMetricsShim` |
 | `Jaeger` | The Jaeger exporter | `JaegerExporter` |
@@ -123,6 +124,31 @@ Before 3.0.0 every integration was always available. If your build now fails, en
 `OpenTelemetryProtocolExporterHTTP` no longer depends on `swift-log`. If you use it and import `Logging` yourself, add `swift-log` to your own dependencies instead of enabling a trait.
 
 If you only import this package's modules, the compiler names the missing trait instead, for example "'JaegerSpanExporter' is unavailable: JaegerExporter requires the `Jaeger` package trait."
+
+#### Migrating the OTLP gRPC exporter to grpc-swift-2
+
+`OpenTelemetryProtocolExporter` is built on grpc-swift 1, which is in maintenance mode. It's deprecated and will be removed in 4.0. Its replacement, `OpenTelemetryProtocolExporterGrpcSwift2`, is built on grpc-swift-2 and needs at least iOS 18, macOS 15, tvOS 18, watchOS 11 or visionOS 2. To move to it, enable `OTLPGRPCSwift2` instead of `OTLPGRPC`, depend on `OpenTelemetryProtocolExporterGrpcSwift2` and import it. Its `OtlpTraceExporter`, `OtlpMetricExporter` and `OtlpLogExporter` don't take a grpc-swift 1 `channel:`:
+
+- Pass a `GRPCClient` you run yourself with `client:`, so several exporters can share it. Call `runConnections()` before exporting. Shutting down an exporter doesn't stop the client.
+- Or pass a `ClientTransport` with `transport:`. The exporter then owns the client, runs it and stops it on shutdown.
+- There's no `logger:` parameter.
+- `OtlpConfiguration.compression` only takes effect when the transport enables the algorithm. Enable gzip in the transport's `compression.enabledAlgorithms`, as in the snippet below.
+
+```swift
+// OpenTelemetryProtocolExporter (grpc-swift 1)
+let channel = ClientConnection.insecure(group: group).connect(host: "localhost", port: 4317)
+let exporter = OtlpTraceExporter(channel: channel)
+
+// OpenTelemetryProtocolExporterGrpcSwift2
+let transport = try HTTP2ClientTransport.Posix(
+  target: .dns(host: "localhost", port: 4317),
+  transportSecurity: .plaintext,
+  config: .defaults { $0.compression = .init(algorithm: .none, enabledAlgorithms: .gzip) }
+)
+let exporter = OtlpTraceExporter(transport: transport)
+```
+
+The [OTLP Exporter](Examples/OTLP%20Exporter) and [OTLP gRPC Swift 2 Exporter](Examples/OTLP%20gRPC%20Swift%202%20Exporter) examples export the same telemetry with each exporter.
 
 ## Documentation
 

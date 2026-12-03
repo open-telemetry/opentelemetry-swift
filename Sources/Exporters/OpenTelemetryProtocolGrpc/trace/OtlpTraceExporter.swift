@@ -14,6 +14,7 @@ import OpenTelemetryApi
 import OpenTelemetryProtocolExporterCommon
 import OpenTelemetrySdk
 
+@available(*, deprecated, message: "Built on grpc-swift 1, which is in maintenance mode. Use OpenTelemetryProtocolExporterGrpcSwift2 with the `OTLPGRPCSwift2` trait (iOS 18, macOS 15, tvOS 18, watchOS 11, visionOS 2 and later). This exporter will be removed in 4.0.")
 public final class OtlpTraceExporter: SpanExporter, @unchecked Sendable {
   let channel: GRPCChannel
   let traceClient: Opentelemetry_Proto_Collector_Trace_V1_TraceServiceNIOClient
