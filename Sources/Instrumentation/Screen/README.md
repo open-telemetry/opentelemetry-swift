@@ -49,17 +49,17 @@ Each event carries `app.navigation.sequence`, its position within the session: 1
 
 Each front end detects a different set. ✓ means detected; a blank means the event carries no type.
 
-| Value     | UIKit | SwiftUI            | SwiftUI with opt-in modifiers | `setCurrent` |
-| --------- | :---: | :----------------: | :---------------------------: | :----------: |
-| `initial` | ✓     | ✓                  | ✓                             | ✓            |
-| `push`    | ✓     | ✓                  | ✓                             | if passed    |
-| `pop`     | ✓     | ✓                  | ✓                             | if passed    |
-| `pop_to`  | ✓     | ✓                  | ✓                             | if passed    |
-| `replace` | ✓     |                    | ✓, with `.id(route)`          | if passed    |
-| `reset`   | ✓     |                    | ✓, with `.id(route)`          | if passed    |
+| Value     | UIKit | SwiftUI                                | SwiftUI with opt-in modifiers | `setCurrent` |
+| --------- | :---: | :------------------------------------: | :---------------------------: | :----------: |
+| `initial` | ✓     | ✓                                      | ✓                             | ✓            |
+| `push`    | ✓     | ✓                                      | ✓                             | if passed    |
+| `pop`     | ✓     | ✓                                      | ✓                             | if passed    |
+| `pop_to`  | ✓     | ✓                                      | ✓                             | if passed    |
+| `replace` | ✓     |                                        | ✓, with `.id(route)`          | if passed    |
+| `reset`   | ✓     |                                        | ✓, with `.id(route)`          | if passed    |
 | `modal`   | ✓     | ✓, when UIKit presents it; else `push` | ✓                             | if passed    |
 | `dismiss` | ✓     | ✓, when UIKit dismisses it; else `pop` | ✓                             | if passed    |
-| `switch`  | ✓     |                    | ✓                             | if passed    |
+| `switch`  | ✓     | first visit as `push`                  | ✓                             | if passed    |
 
 See [UIKit](UIKit/README.md#navigation-types) and [SwiftUI](SwiftUI/README.md#navigation-types) for how each detects them and what each misses.
 
@@ -213,7 +213,7 @@ One log record per navigation, shaped as in [OpenTelemetry Android](https://gith
 
 ### `app.screen.time_to_first_draw`
 
-One root span per screen instance, with no children. A returning screen records nothing; so does a screen that never appears. If the app enters the background before the first frame, the read is cancelled and the screen's next appearance measures again, from the same load time.
+One root span per screen instance, with no children. A returning screen records nothing; so does a screen that never appears. If the app enters the background before the first frame, the read is cancelled and the screen records no span: a read restarted at its next appearance would count the time in between.
 
 #### Span properties
 

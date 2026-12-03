@@ -16,8 +16,6 @@
   final class ScreenTrackingState {
     /// When `viewDidLoad` ran, which starts the time to first draw.
     let loadTime: Date
-    /// When the time to first draw starts, chosen when the screen is first shown.
-    var drawStart: Date?
     var didStartFirstDraw = false
 
     init(loadTime: Date) {
@@ -31,13 +29,8 @@
 
   /// A first-draw read that has not reported yet.
   private final class PendingDraw {
-    let state: ScreenTrackingState
     var read: FirstFrameRead?
     var isDone = false
-
-    init(state: ScreenTrackingState) {
-      self.state = state
-    }
   }
 
   /// A container call waiting for the screen it leads to.
@@ -141,9 +134,8 @@
 
       let screen = screenName(viewController)
       let tracker = screenTracker
-      let loadTime = state.drawStart ?? tracker.firstDrawStart(loadTime: state.loadTime, shownTime: now)
-      state.drawStart = loadTime
-      let pending = PendingDraw(state: state)
+      let loadTime = tracker.firstDrawStart(loadTime: state.loadTime, shownTime: now)
+      let pending = PendingDraw()
       let key = ObjectIdentifier(pending)
       let read = firstFrameReader.readFirstFrame { [weak self] drawTime in
         pending.isDone = true
@@ -353,15 +345,15 @@
       return chain
     }
 
-    /// Drops every read still waiting for a frame. A display link pauses in the background, so a
-    /// read left running would end at a frame drawn after the user came back. The screen's next
-    /// appearance measures again.
+    /// Drops every read still waiting for a frame, for good. A display link pauses in the
+    /// background, so a read left running would end at a frame drawn after the user came back,
+    /// and a read restarted at the screen's next appearance would count the time in between.
+    /// The screen records no span.
     func cancelPendingDraws() {
       let draws = pendingDraws.values
       pendingDraws.removeAll()
       for draw in draws {
         draw.read?.cancel()
-        draw.state.didStartFirstDraw = false
       }
     }
 

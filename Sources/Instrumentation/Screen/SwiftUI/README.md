@@ -50,7 +50,7 @@ SwiftUI has no public callback between building a view and `onAppear`, so the sp
 <dt>First frame</dt>
 <dd>Apple guarantees that <code>onAppear</code> completes before the first rendered frame, though the exact moment "depends on the specific view type". A <code>CADisplayLink</code> started in <code>onAppear</code> ignores its first refresh, when that frame renders, and ends the span at the second, when it is displayed.</dd>
 <dt>Background</dt>
-<dd>Entering the background before the first frame cancels the read; the view's next appearance measures again, from the same load time.</dd>
+<dd>Entering the background before the first frame cancels the read, and the view records no span: <code>onAppear</code> does not run on return to the foreground, so a read restarted at the next appearance would count the time in between.</dd>
 <dt>Disappearance</dt>
 <dd>A view that disappears before the first frame cancels the read and records no span: that frame would not show it.</dd>
 </dl>
@@ -64,17 +64,17 @@ A returning screen sets the current screen but records no span. A recreated view
 
 SwiftUI reports no navigation, only each view's `onAppear` and `onDisappear`, so this front end reads the stack from two facts measured on iOS 18.5 and 27. A covered view keeps its `@State`; a removed view's state is freed in the same moment as its own `onDisappear`. And that `onDisappear` arrives well after the revealed view's `onAppear`: about half a second on a pop. So a brand-new screen reports a push at once, while a screen that reappears waits on the tracker's stack behind the SwiftUI screens above it until they leave. 0.1 seconds after each `onDisappear`, the number of screens freed tells a pop from a pop to an earlier screen. A main-loop turn is not long enough. A UIKit screen that appeared meanwhile stays current: the stack orders screens by appearance, whichever front end reported them.
 
-| Value     | Automatic                                                | With an opt-in modifier                                                 |
-| --------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `initial` | The first screen of the process, labelled by the tracker | Same                                                                    |
-| `push`    | A screen appears that was not on the stack               | `otelNavigationPath(_:)` sees the path grow                             |
-| `pop`     | One screen is freed, revealing another                   | The path loses its last element                                         |
-| `pop_to`  | Several screens are freed at once                        | The path loses several elements                                         |
-| `replace` | Not detected                                             | The path swaps its last element; needs `.id(route)` on each destination |
-| `reset`   | Not detected                                             | The path is replaced; needs `.id(route)` on each destination            |
-| `modal`   | UIKit tracking sees a hosting controller presented; else `push` | `otelModal(_:)` sees `true`, or `otelModal(item:)` an item       |
-| `dismiss` | UIKit tracking sees a hosting controller dismissed; else `pop`  | `otelModal(_:)` sees `false`, or `otelModal(item:)` `nil`        |
-| `switch`  | Not detected; the screen changes with no type            | `otelTabSelection(_:)` sees a new selection                             |
+| Value     | Automatic                                                       | With an opt-in modifier                                                 |
+| --------- | --------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `initial` | The first screen of the process, labelled by the tracker        | Same                                                                    |
+| `push`    | A screen appears that was not on the stack                      | `otelNavigationPath(_:)` sees the path grow                             |
+| `pop`     | One screen is freed, revealing another                          | The path loses its last element                                         |
+| `pop_to`  | Several screens are freed at once                               | The path loses several elements                                         |
+| `replace` | Not detected                                                    | The path swaps its last element; needs `.id(route)` on each destination |
+| `reset`   | Not detected                                                    | The path is replaced; needs `.id(route)` on each destination            |
+| `modal`   | UIKit tracking sees a hosting controller presented; else `push` | `otelModal(_:)` sees `true`, or `otelModal(item:)` an item              |
+| `dismiss` | UIKit tracking sees a hosting controller dismissed; else `pop`  | `otelModal(_:)` sees `false`, or `otelModal(item:)` `nil`               |
+| `switch`  | Not detected; a first visit reports `push`, a revisit no type   | `otelTabSelection(_:)` sees a new selection                             |
 
 ```swift
 NavigationStack(path: $path) {
@@ -92,7 +92,7 @@ Each modifier watches the value with `onChange`, which sees every change, whethe
 
 <dl>
 <dt>Gaps</dt>
-<dd>Without the modifiers: replace, reset, tab switches and split-view selection go undetected, and a replace or reset whose destination keeps its view type fires no callbacks at all, so the current screen goes stale. Pushing several screens in one step reports the wrong top. Without UIKit tracking, a sheet reports <code>push</code>, not <code>modal</code>. A list row marked as a screen reports a false screen each time it scrolls into view. A pop is reported about half a second after the revealed screen appears. Unverified: iPad and regular-width split views, <code>NavigationPath</code>, and real devices.</dd>
+<dd>Without the modifiers: replace, reset, tab switches and split-view selection go undetected, a tab's first visit reports <code>push</code>, and a replace or reset whose destination keeps its view type fires no callbacks at all, so the current screen goes stale. Pushing several screens in one step reports the wrong top. Without UIKit tracking, a sheet reports <code>push</code>, not <code>modal</code>. A list row marked as a screen reports a false screen each time it scrolls into view. A pop is reported about half a second after the revealed screen appears. Unverified: iPad and regular-width split views, <code>NavigationPath</code>, and real devices.</dd>
 <dt>Opting out</dt>
 <dd><code>recordsNavigation: false</code> emits no event; the stack still names the current screen. <code>recordsTimeToFirstDraw: false</code> reads no frame.</dd>
 </dl>

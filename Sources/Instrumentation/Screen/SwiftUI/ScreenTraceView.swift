@@ -41,8 +41,6 @@
     /// the one from the value it inserts, so later rebuilds do not move this.
     let loadTime: Date
     private var hasAppeared = false
-    /// When the time to first draw starts, chosen when the screen first appears.
-    private var drawStart: Date?
     private var didStartFirstDraw = false
     private var pendingDraw: FirstFrameRead?
 
@@ -73,8 +71,7 @@
                           firstFrameReader: FirstFrameReader? = ScreenTraceState.defaultFirstFrameReader,
                           schedule: (TimeInterval, @escaping @Sendable () -> Void) -> Void = ScreenTraceState.scheduleOnMainQueue) {
       let tracker = screenTracker ?? ScreenTrackerProvider.getInstance()
-      let loadTime = drawStart ?? tracker.firstDrawStart(loadTime: loadTime, shownTime: now)
-      drawStart = loadTime
+      let loadTime = tracker.firstDrawStart(loadTime: loadTime, shownTime: now)
       // The tracker labels the first screen of the process `initial`.
       let isNew = !hasAppeared && tracker.currentScreen != nil
       let isWaiting = tracker.appear(self,
@@ -135,14 +132,13 @@
       schedule(Self.removalCheckDelay) { tracker.resolve(timestamp: now) }
     }
 
-    /// Drops a read still waiting for a frame. A display link pauses in the background, so a read
-    /// left running would end at a frame drawn after the user came back. The screen's next
-    /// appearance measures again.
+    /// Drops a read still waiting for a frame, for good. A display link pauses in the background,
+    /// so a read left running would end at a frame drawn after the user came back, and a read
+    /// restarted at the screen's next appearance would count the time in between. The screen
+    /// records no span.
     func cancelPendingDraw() {
-      guard let pendingDraw else { return }
-      pendingDraw.cancel()
-      self.pendingDraw = nil
-      didStartFirstDraw = false
+      pendingDraw?.cancel()
+      pendingDraw = nil
     }
   }
 

@@ -23,6 +23,7 @@ import OpenTelemetryApi
   }
 
   private class CustomizedBaseViewController: UIViewController, ScreenTrackingCustomization {
+    var customScreenName: String? { nil }
     var tracksScreen: Bool { true }
   }
 
@@ -30,7 +31,12 @@ import OpenTelemetryApi
     override var tracksScreen: Bool { false }
   }
 
+  private final class CheckoutViewController: CustomizedBaseViewController {
+    override var customScreenName: String? { "Checkout" }
+  }
+
   private final class SilentViewController: UIViewController, ScreenTrackingCustomization {
+    var customScreenName: String? { nil }
     var tracksScreen: Bool { false }
   }
 
@@ -110,6 +116,13 @@ import OpenTelemetryApi
     func testUsesACustomName() {
       let handler = makeHandler()
       XCTAssertEqual(handler.screenName(NamedViewController()), "Login")
+    }
+
+    @MainActor
+    func testUsesASubclassesNameOverItsParentsCustomization() {
+      let handler = makeHandler()
+      XCTAssertEqual(handler.screenName(CustomizedBaseViewController()), "CustomizedBaseViewController")
+      XCTAssertEqual(handler.screenName(CheckoutViewController()), "Checkout")
     }
 
     @MainActor
@@ -485,7 +498,7 @@ import OpenTelemetryApi
     }
 
     @MainActor
-    func testAScreenBackgroundedBeforeItsFirstDrawMeasuresOnItsNextAppearance() {
+    func testAScreenBackgroundedBeforeItsFirstDrawRecordsNoSpan() {
       let handler = makeHandler()
       let loaded = Date(timeIntervalSince1970: 1_700_000_000)
       let viewController = StoriesViewController()
@@ -494,11 +507,11 @@ import OpenTelemetryApi
       handler.onViewWillAppear(viewController)
       notificationCenter.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
       handler.onViewWillAppear(viewController)
-      frames.fire(at: loaded.addingTimeInterval(5))
+      frames.fire(at: loaded.addingTimeInterval(300))
 
-      XCTAssertEqual(timeToFirstDrawSpans().count, 1)
-      XCTAssertEqual(timeToFirstDrawSpans().first?.startTime, loaded)
-      XCTAssertEqual(timeToFirstDrawSpans().first?.endTime, loaded.addingTimeInterval(5))
+      XCTAssertEqual(frames.cancelledCount, 1)
+      XCTAssertEqual(frames.pendingCount, 0)
+      XCTAssertTrue(timeToFirstDrawSpans().isEmpty)
     }
 
     // MARK: - Navigation type

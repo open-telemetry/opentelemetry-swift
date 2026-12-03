@@ -6,7 +6,7 @@ What this instrumentation does not see, and how to run its tests so a failure is
 
 <dl>
 <dt>Navigation types are partial in SwiftUI</dt>
-<dd>Without the opt-in modifiers, SwiftUI reports a sheet UIKit does not see as a push, its dismissal as a pop, and a tab switch, replace or reset with no type. See each front end's navigation types for what it detects and misses: <a href="../UIKit/README.md#navigation-types">UIKit</a>, <a href="../SwiftUI/README.md#navigation-types">SwiftUI</a>.</dd>
+<dd>Without the opt-in modifiers, SwiftUI reports a sheet UIKit does not see as a push, its dismissal as a pop, a tab's first visit as a push, and a tab revisit, replace or reset with no type. See each front end's navigation types for what it detects and misses: <a href="../UIKit/README.md#navigation-types">UIKit</a>, <a href="../SwiftUI/README.md#navigation-types">SwiftUI</a>.</dd>
 <dt>A screen that never reports leaving stays on the stack</dt>
 <dd>A child view controller or a view controller in a window above <code>.normal</code> that opts in with <code>ScreenTrackingCustomization</code> stays visible to the stack until it disappears or is freed. A dismissal that would reveal an older screen reveals it instead.</dd>
 <dt>Work started before a screen appears belongs to the previous screen</dt>
@@ -15,6 +15,8 @@ What this instrumentation does not see, and how to run its tests so a failure is
 <dd>The swizzle sits on <code>UIViewController</code>, so a subclass reaches it only through its <code>super</code> call.</dd>
 <dt>Multiple windows share one current screen</dt>
 <dd>The attribute names the screen that appeared most recently, not the one the span belongs to.</dd>
+<dt>A SwiftUI pop to an earlier screen can go unreported on iOS 18</dt>
+<dd>In one of three <code>screen-navigation</code> runs on an iOS 18.5 simulator, the step that pops <code>[List, Detail, Author]</code> to <code>[List]</code> emitted no event: List never became current, and the next push named Author as the screen it left. Runs on iOS 26.2, 26.5 and 27.0 did not show it. The cause is not yet known; iOS 18 either skipped Author's <code>onDisappear</code> or List's <code>onAppear</code>.</dd>
 </dl>
 
 ## Running the tests
@@ -25,7 +27,7 @@ The UIKit tests drive a real `UIViewController`, so they run on the main actor.
 arch -arm64 swift test --enable-all-traits --filter Screen  # macOS skips the UIKit suite
 arch -arm64 xcodebuild test -scheme opentelemetry-swift-Package \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:ScreenTests
-                                                  # 140 tests
+                                                  # 153 tests
 ```
 
 The two counts differ by the UIKit-only tests, and that difference is the point: `swift test` runs on macOS, where `canImport(UIKit)` is false, so every UIKit path and its tests compile out. A green macOS run says nothing about lifecycle behaviour. Run the simulator suite as well for any change touching it.

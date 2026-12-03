@@ -10,11 +10,13 @@ import Foundation
 /// One `UserDefaults` key holds the session's identifier and its last number. A new session
 /// overwrites that one entry, so no key outlives the session it counts.
 ///
-/// Taking a number touches only memory, so a caller may hold its own lock while it does. The
-/// save runs later on the main queue and writes the newest count, so an earlier save never
-/// replaces a later one. `UserDefaults` posts `didChangeNotification` on the thread that
-/// saves, so the app's observers run on the main thread, outside any navigation: a main-actor
-/// observer would trap if a navigation reported from another thread saved there.
+/// Taking a number never writes, so a caller may hold its own lock while it does. The first
+/// number for a session reads the saved count from `UserDefaults`, which posts no notification;
+/// later numbers touch only memory. The save runs later on the main queue and writes the newest
+/// count, so an earlier save never replaces a later one. `UserDefaults` posts
+/// `didChangeNotification` on the thread that saves, so the app's observers run on the main
+/// thread, outside any navigation: a main-actor observer would trap if a navigation reported
+/// from another thread saved there.
 final class NavigationSequence: @unchecked Sendable {
   static let defaultsKey = "io.opentelemetry.screen.navigation_sequence"
   private static let sessionIdField = "session_id"

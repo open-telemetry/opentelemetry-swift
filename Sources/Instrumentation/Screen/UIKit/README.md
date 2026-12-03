@@ -35,7 +35,7 @@ Adopt it to rename a view controller or exclude it. It overrides `bundle` and `t
 
 <dl>
 <dt><code>customScreenName</code> <em>Read only</em></dt>
-<dd>The name to report. Defaults to <code>nil</code>: the class name, without module prefix or generic arguments.</dd>
+<dd>The name to report, or <code>nil</code> for the class name, without module prefix or generic arguments. Required, with no default, for the same reason as <code>tracksScreen</code>: a subclass's own name must <code>override</code> its parent's to be read.</dd>
 <dt><code>tracksScreen</code> <em>Read only</em></dt>
 <dd>Whether to report it. Required, with no default, so a subclass that returns <code>false</code> must <code>override</code> its parent's value and the opt-out takes effect. Return <code>false</code> for sensitive or pass-through screens.</dd>
 </dl>
@@ -47,6 +47,7 @@ final class LoginViewController: UIViewController, ScreenTrackingCustomization {
 }
 
 final class DebugViewController: UIViewController, ScreenTrackingCustomization {
+  var customScreenName: String? { nil }
   var tracksScreen: Bool { false }
 }
 ```
@@ -84,7 +85,7 @@ Apple documents this order in [Displaying and managing views with a view control
 <dt>First frame</dt>
 <dd>Changes made in <code>viewWillAppear(_:)</code> and <code>viewIsAppearing(_:)</code> "become visible to the user at the same time", in one transaction. A <code>CADisplayLink</code> started in <code>viewWillAppear(_:)</code> ignores its first refresh, when that transaction renders, and ends the span at the second, when it is displayed.</dd>
 <dt>Background</dt>
-<dd>A display link pauses in the background. Entering the background before the first frame cancels the read; the screen's next appearance measures again, from the same load time.</dd>
+<dd>A display link pauses in the background. Entering the background before the first frame cancels the read, and the screen records no span: neither <code>viewWillAppear(_:)</code> nor <code>viewDidAppear(_:)</code> runs on return to the foreground, so a read restarted at the next appearance would count the time in between.</dd>
 <dt>Transition animation (future scope)</dt>
 <dd>Not measured. A possible UIKit-only <code>app.screen.transition</code> span would run from <code>viewWillAppear(_:)</code> to <code>viewDidAppear(_:)</code>, for animated, non-interactive transitions only. It cannot be a child of <code>time_to_first_draw</code>, which ends where the transition begins. UIKit fixes most of its length, so dropped frames during it would say more than its duration. SwiftUI has no public transition-end callback to match.</dd>
 <dt>Navigation event timing</dt>

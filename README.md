@@ -196,6 +196,7 @@ Add the products you need to your target and follow their setup instructions; ad
 | [`ResourceExtension`](Sources/Instrumentation/SDKResourceExtension/README.md) | Application, device, OS and SDK resource attributes | Apple platforms |
 | [`SignPostIntegration`](Sources/Instrumentation/SignPostIntegration/README.md) | Connect spans to Apple signposts | Apple platforms; APIs differ by platform |
 | [`Sessions`](Sources/Instrumentation/Sessions/README.md) | Session lifecycle events and attribution for spans and logs | Apple platforms and Linux |
+| [`ScreenInstrumentation`](Sources/Instrumentation/Screen/README.md) | `app.screen.name` on spans and logs, navigation events and time to first draw, from UIKit, SwiftUI or the app | Every platform through `setCurrent`; SwiftUI on Apple platforms; UIKit except watchOS; experimental, unreleased on `main` |
 | [`Users`](Sources/Instrumentation/Users/README.md) | A persistent `user.hash` on spans and logs | Apple platforms and Linux; experimental, unreleased on `main` |
 | [`Vitals`](Sources/Instrumentation/Vitals/README.md) | CPU, memory and battery readings on spans and logs | Apple platforms, battery on iOS, visionOS and watchOS; experimental, unreleased on `main` |
 | [`MetricKitInstrumentation`](Sources/Instrumentation/MetricKit/README.md) | MetricKit performance and diagnostic payloads | Where MetricKit is available; excludes macOS and tvOS |

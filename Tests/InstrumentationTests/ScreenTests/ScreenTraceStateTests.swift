@@ -127,18 +127,18 @@ import OpenTelemetryApi
       XCTAssertEqual(tracker.currentScreen, "Settings")
     }
 
-    func testAScreenBackgroundedBeforeItsFirstDrawMeasuresOnItsNextAppearance() {
+    func testAScreenBackgroundedBeforeItsFirstDrawRecordsNoSpan() {
       let loaded = Date(timeIntervalSince1970: 1_700_000_000)
       let state = ScreenTraceState(loadTime: loaded)
 
       state.reportAppearance(screen: "Settings", attributes: [:], screenTracker: tracker, firstFrameReader: frames)
       state.cancelPendingDraw()
       state.reportAppearance(screen: "Settings", attributes: [:], screenTracker: tracker, firstFrameReader: frames)
-      frames.fire(at: loaded.addingTimeInterval(5))
+      frames.fire(at: loaded.addingTimeInterval(300))
 
-      XCTAssertEqual(timeToFirstDrawSpans().count, 1)
-      XCTAssertEqual(timeToFirstDrawSpans().first?.startTime, loaded)
-      XCTAssertEqual(timeToFirstDrawSpans().first?.endTime, loaded.addingTimeInterval(5))
+      XCTAssertEqual(frames.cancelledCount, 1)
+      XCTAssertEqual(frames.pendingCount, 0)
+      XCTAssertTrue(timeToFirstDrawSpans().isEmpty)
     }
 
     func testAScreenThatDisappearsBeforeItsFirstDrawRecordsNoSpan() {
