@@ -16,7 +16,7 @@ What this instrumentation does not see, and how to run its tests so a failure is
 <dt>Multiple windows share one current screen</dt>
 <dd>The attribute names the screen that appeared most recently, not the one the span belongs to.</dd>
 <dt>A SwiftUI pop to an earlier screen can go unreported on iOS 18</dt>
-<dd>In one of three <code>screen-navigation</code> runs on an iOS 18.5 simulator, the step that pops <code>[List, Detail, Author]</code> to <code>[List]</code> emitted no event: List never became current, and the next push named Author as the screen it left. Runs on iOS 26.2, 26.5 and 27.0 did not show it. The cause is not yet known; iOS 18 either skipped Author's <code>onDisappear</code> or List's <code>onAppear</code>.</dd>
+<dd>In one of six <code>screen-navigation</code> runs on an iOS 18.5 simulator, the step that pops <code>[List, Detail, Author]</code> to <code>[List]</code> emitted no event: List never became current, and the next push named Author as the screen it left. Runs on iOS 26.2, 26.5 and 27.0 did not show it. The cause is not yet known; iOS 18 either skipped Author's <code>onDisappear</code> or List's <code>onAppear</code>.</dd>
 </dl>
 
 ## Running the tests
