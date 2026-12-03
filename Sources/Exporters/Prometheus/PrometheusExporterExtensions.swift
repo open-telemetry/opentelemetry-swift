@@ -6,6 +6,7 @@
 #if Prometheus
 
 import Foundation
+import OpenTelemetryApi
 import OpenTelemetrySdk
 
 public enum PrometheusExporterExtensions {
@@ -82,8 +83,11 @@ public enum PrometheusExporterExtensions {
               doubleValue: Double(gauge.value)
             )
         case .Histogram:
-          guard let histogram = metricData as? HistogramPointData,
-                hasValidBucketLayout(histogram) else { break }
+          guard let histogram = metricData as? HistogramPointData else { break }
+          guard hasValidBucketLayout(histogram) else {
+            OpenTelemetry.instance.feedbackHandler?("Skipped a histogram point of \(metric.name) because its buckets do not fit its bounds or count")
+            break
+          }
           let count = histogram.count
           let sum = histogram.sum
           let bucketsBoundaries = histogram.boundaries
@@ -184,12 +188,16 @@ public enum PrometheusExporterExtensions {
     return prometheusMetric.write(timeStamp: timeStamp)
   }
 
-  // A point may carry neither bucket counts nor bounds; otherwise there is one more count than bounds.
+  // A point may carry neither bucket counts nor bounds. Otherwise it needs one more count than bounds,
+  // non-negative counts, strictly increasing bounds, and a count equal to the bucket total.
   private static func hasValidBucketLayout(_ histogram: HistogramPointData) -> Bool {
     if histogram.counts.isEmpty, histogram.boundaries.isEmpty {
       return true
     }
     return histogram.counts.count == histogram.boundaries.count + 1
+      && histogram.counts.allSatisfy { $0 >= 0 }
+      && zip(histogram.boundaries, histogram.boundaries.dropFirst()).allSatisfy { $0 < $1 }
+      && histogram.counts.reduce(UInt64(0)) { $0 &+ UInt64($1) } == histogram.count
   }
 
   private static func writeHistogram(prometheusMetric: PrometheusMetric, timeStamp: String, labels: [String: String], metricName: String, sum: Double?, count: UInt64, bucketsBoundaries: [Double], bucketsCounts: [Int]) -> String {
