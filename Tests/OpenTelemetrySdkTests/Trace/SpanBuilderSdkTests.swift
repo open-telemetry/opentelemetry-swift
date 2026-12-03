@@ -85,6 +85,24 @@ class SpanBuilderSdkTest: SpanBuilderSdkTestInfo {
     XCTAssertEqual(span.toSpanData().attributes.count, 4)
   }
 
+  func testSetAttribute_truncatesValuesToLengthLimit() {
+    tracerSdkFactory.updateActiveSpanLimits(tracerSdkFactory.getActiveSpanLimits().settingAttributeValueLengthLimit(3))
+    let span = tracerSdk.spanBuilder(spanName: spanName)
+      .setAttribute(key: "string", value: "abcdef")
+      .setAttribute(key: "set", value: .set(AttributeSet(labels: [
+        "array": .array(AttributeArray(values: [.string("abcdef")]))
+      ])))
+      .startSpan() as! SpanSdk
+
+    let attributes = span.toSpanData().attributes
+    XCTAssertEqual(attributes["string"], .string("abc"))
+    XCTAssertEqual(attributes["set"], .set(AttributeSet(labels: [
+      "array": .array(AttributeArray(values: [.string("abc")]))
+    ])))
+    span.end()
+    tracerSdkFactory.updateActiveSpanLimits(SpanLimits())
+  }
+
   func testDroppingAttributes() {
     let maxNumberOfAttrs = 8
     let spanLimits = tracerSdkFactory.getActiveSpanLimits().settingAttributeCountLimit(UInt(maxNumberOfAttrs))

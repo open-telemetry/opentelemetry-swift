@@ -246,13 +246,7 @@ public class SpanSdk: ReadableSpan, @unchecked Sendable {
       if attributes[key] == nil, totalAttributeCount > maxNumberOfAttributes {
         return
       }
-      /// Process only `string` type value
-      if case let .string(value) = value {
-        let formattedValue = value.count > maxValueLengthPerSpanAttribute ? String(value.prefix(maxValueLengthPerSpanAttribute)) : value
-        attributes[key] = AttributeValue(formattedValue)
-      } else {
-        attributes[key] = value
-      }
+      attributes[key] = value?.truncated(toLength: maxValueLengthPerSpanAttribute)
     }
   }
 

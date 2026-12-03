@@ -43,7 +43,8 @@ class SpanBuilderSdk: SpanBuilder {
     self.instrumentationScopeInfo = instrumentationScopeInfo
     self.tracerSharedState = tracerSharedState
     self.spanLimits = spanLimits
-    attributes = AttributesDictionary(capacity: spanLimits.attributeCountLimit)
+    attributes = AttributesDictionary(capacity: spanLimits.attributeCountLimit,
+                                      valueLengthLimit: spanLimits.attributeValueLengthLimit)
   }
 
   @discardableResult func setParent(_ parent: Span) -> Self {

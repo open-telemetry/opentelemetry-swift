@@ -37,29 +37,7 @@ public struct AttributesDictionary {
   }
 
   @discardableResult public mutating func updateValue(value: AttributeValue, forKey key: String) -> AttributeValue? {
-    var attributedValue = value
-    switch value {
-    case let .string(v):
-      if v.count > valueLengthLimit {
-        attributedValue = AttributeValue.string(
-          String(v.prefix(valueLengthLimit)))
-      }
-    case let .array(v):
-      var array = [AttributeValue]()
-      v.values.forEach { value in
-        switch value {
-        case let .string(value):
-          array.append(
-            AttributeValue.string(String(value.prefix(valueLengthLimit))))
-        default:
-          array.append(value)
-        }
-        attributedValue = AttributeValue.array(AttributeArray(values: array))
-      }
-    default:
-      break
-    }
-    let oldValue = attributes.updateValue(attributedValue, forKey: key)
+    let oldValue = attributes.updateValue(value.truncated(toLength: valueLengthLimit), forKey: key)
     if oldValue == nil {
       recordedAttributes += 1
       keys.append(key)
@@ -116,6 +94,21 @@ public struct AttributesDictionary {
 
   static func != (lhs: AttributesDictionary, rhs: AttributesDictionary) -> Bool {
     lhs.keys != rhs.keys || lhs.attributes != rhs.attributes
+  }
+}
+
+extension AttributeValue {
+  func truncated(toLength maxLength: Int) -> AttributeValue {
+    switch self {
+    case let .string(string):
+      return string.count > maxLength ? .string(String(string.prefix(maxLength))) : self
+    case let .array(array):
+      return .array(AttributeArray(values: array.values.map { $0.truncated(toLength: maxLength) }))
+    case let .set(set):
+      return .set(AttributeSet(labels: set.labels.mapValues { $0.truncated(toLength: maxLength) }))
+    default:
+      return self
+    }
   }
 }
 

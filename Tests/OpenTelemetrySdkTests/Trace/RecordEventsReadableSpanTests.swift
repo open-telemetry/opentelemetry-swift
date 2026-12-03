@@ -523,6 +523,27 @@ class SpanSdkTest: XCTestCase {
     }
   }
 
+  func testAttributesValueLength_truncatesNestedValues() {
+    let span = createTestSpan(config: SpanLimits().settingAttributeValueLengthLimit(3))
+    span.setAttribute(key: "nestedArray", value: .array(AttributeArray(values: [
+      .array(AttributeArray(values: [.string("abcdef")]))
+    ])))
+    span.setAttribute(key: "set", value: .set(AttributeSet(labels: [
+      "string": .string("abcdef"),
+      "nestedSet": .set(AttributeSet(labels: ["string": .string("abcdef")]))
+    ])))
+    span.end()
+
+    let attributes = span.toSpanData().attributes
+    XCTAssertEqual(attributes["nestedArray"], .array(AttributeArray(values: [
+      .array(AttributeArray(values: [.string("abc")]))
+    ])))
+    XCTAssertEqual(attributes["set"], .set(AttributeSet(labels: [
+      "string": .string("abc"),
+      "nestedSet": .set(AttributeSet(labels: ["string": .string("abc")]))
+    ])))
+  }
+
   func testDroppingAndAddingAttributes() {
     let maxNumberOfAttributes = 8
     let spanLimits = SpanLimits().settingAttributeCountLimit(UInt(maxNumberOfAttributes))
