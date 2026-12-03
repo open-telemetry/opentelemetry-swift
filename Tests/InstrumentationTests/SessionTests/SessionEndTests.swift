@@ -7,6 +7,7 @@ import XCTest
 import OpenTelemetryApi
 @testable import Sessions
 @testable import OpenTelemetrySdk
+import SharedTestUtils
 
 final class SessionEndTests: XCTestCase {
   private var previousQueuedEvents: [SessionEvent] = []
@@ -174,7 +175,11 @@ final class SessionEndTests: XCTestCase {
     let persistence = InspectingSessionPersistence()
     let manager = try SessionManager(persistence: persistence)
     let original = manager.getSession()
-    persistence.onClear = { XCTAssertEqual(manager.peekSession(), original) }
+    let clearObserved = DispatchSemaphore(value: 0)
+    persistence.onClear = {
+      XCTAssertNil(manager.peekSession())
+      clearObserved.signal()
+    }
     defer { persistence.onClear = nil }
     let completed = expectation(description: "Clear callback completed")
 
@@ -184,11 +189,12 @@ final class SessionEndTests: XCTestCase {
     }
     wait(for: [completed], timeout: 3)
 
+    XCTAssertEqual(clearObserved.wait(timeout: .now()), .success)
     XCTAssertNil(manager.peekSession())
     XCTAssertNil(persistence.read())
   }
 
-  func testEndWaitsForInFlightResetPersistence() throws {
+  func testEndDoesNotWaitForInFlightResetPersistence() throws {
     let persistence = InspectingSessionPersistence()
     let manager = try SessionManager(persistence: persistence)
     let recorder = EndSessionLogRecordProcessor()
@@ -214,10 +220,9 @@ final class SessionEndTests: XCTestCase {
       endReturned.signal()
     }
     XCTAssertEqual(endAttempted.wait(timeout: .now() + 2), .success)
-    XCTAssertEqual(endReturned.wait(timeout: .now() + 0.1), .timedOut)
+    XCTAssertEqual(endReturned.wait(timeout: .now() + 3), .success)
     releaseWrite.signal()
     wait(for: [resetReturned], timeout: 3)
-    XCTAssertEqual(endReturned.wait(timeout: .now() + 3), .success)
     let drained = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       recorder.records.count == 4
     }, object: nil)
@@ -230,6 +235,52 @@ final class SessionEndTests: XCTestCase {
     let records = recorder.records
     guard records.count == 4 else { return }
     XCTAssertEqual(records[2].attributes[SemanticConventions.Session.id.rawValue], records[3].attributes[SemanticConventions.Session.id.rawValue])
+  }
+
+  func testResetDuringAnotherWriteEmitsEventsOnlyAfterItsSaveIsAttempted() throws {
+    let persistence = InspectingSessionPersistence()
+    let manager = try SessionManager(persistence: persistence)
+    let writesAtEmission = ConcurrentCollector<Int>()
+    let recorder = EndSessionLogRecordProcessor { _ in
+      writesAtEmission.append(persistence.writeCount)
+    }
+    install(recorder, manager: manager)
+    manager.getSession()
+    let writesStarted = ConcurrentCounter()
+    let enteredWrite = DispatchSemaphore(value: 0)
+    let releaseWrite = DispatchSemaphore(value: 0)
+    persistence.onWrite = {
+      writesStarted.increment()
+      guard writesStarted.value == 1 else { return }
+      enteredWrite.signal()
+      XCTAssertEqual(releaseWrite.wait(timeout: .now() + 5), .success)
+    }
+    let activitySaved = expectation(description: "Activity refresh saved")
+    DispatchQueue.global().async {
+      manager.getSession()
+      activitySaved.fulfill()
+    }
+    XCTAssertEqual(enteredWrite.wait(timeout: .now() + 2), .success)
+    let resetReturned = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      manager.resetSession()
+      resetReturned.signal()
+    }
+
+    XCTAssertEqual(resetReturned.wait(timeout: .now() + 3), .success)
+    XCTAssertEqual(recorder.records.count, 1)
+    releaseWrite.signal()
+    wait(for: [activitySaved], timeout: 3)
+    let drained = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      recorder.records.count == 3
+    }, object: nil)
+    wait(for: [drained], timeout: 3)
+
+    XCTAssertEqual(recorder.records.map(\.eventName), [SessionConstants.sessionStartEvent,
+                                                       SessionConstants.sessionEndEvent, SessionConstants.sessionStartEvent])
+    XCTAssertEqual(writesAtEmission.values, [1, 3, 3])
+    XCTAssertEqual(recorder.records.last?.attributes[SemanticConventions.Session.id.rawValue],
+                   persistence.persistedSessionId.map { .string($0) })
   }
 
   func testEndPreservesFutureRecordAndKeepsSubsequentWritesBlocked() throws {

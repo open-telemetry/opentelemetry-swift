@@ -8,10 +8,9 @@ import Foundation
 /// Stores the encoded session record used by ``SessionManager``.
 ///
 /// Implementations must serialize access to each logical record within their supported
-/// ownership model. Calls run without the ``SessionManager`` state lock held, so an implementation
-/// may inspect the previously published session with ``SessionManager/peekSession()``. During initial
-/// creation this can be `nil`. Implementations must not call session APIs that can write persistence
-/// from inside these methods.
+/// ownership model. Calls run without session locks held, so an implementation may inspect the
+/// session with ``SessionManager/peekSession()``; it already reflects the change being persisted.
+/// Implementations must not call session APIs that can write persistence from inside these methods.
 public protocol SessionPersistence: Sendable {
   /// Reads the complete encoded record, or `nil` when no record exists.
   func read() -> Data?

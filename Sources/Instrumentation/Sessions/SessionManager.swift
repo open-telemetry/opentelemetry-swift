@@ -102,7 +102,8 @@ public class SessionManager: @unchecked Sendable {
   ///
   /// Use this after a sign-out, account change, or another explicit session boundary.
   /// An immediate persistence attempt happens before lifecycle events are emitted. Rejected
-  /// writes are retried by the session store.
+  /// writes are retried by the session store. When another write is already in flight, the events
+  /// follow it on the writing thread, which can be after this method returns.
   /// - Returns: The newly created session
   @discardableResult
   public func resetSession() -> Session {
@@ -117,7 +118,7 @@ public class SessionManager: @unchecked Sendable {
           previous.isExpired() ? previous : endedSession(previous, at: now)
         }
         let nextSession = startSession(candidate: candidate, previousId: previousSession?.id, at: now)
-        sessionStore.saveImmediately(session: nextSession)
+        sessionStore.requestImmediateSave(session: nextSession)
         lock.withLock {
           session = nextSession
           persistedPreviousSession = nil
@@ -130,9 +131,7 @@ public class SessionManager: @unchecked Sendable {
       }
     }()
 
-    if access.shouldDrainEffects {
-      drainClaimedTransition()
-    }
+    sessionStore.persistRequestedChanges(then: access.shouldDrainEffects ? { [self] in drainClaimedTransition() } : nil)
     return access.session
   }
 
@@ -148,7 +147,7 @@ public class SessionManager: @unchecked Sendable {
       let previousSessionToEnd = previousSession.isExpired()
         ? previousSession
         : endedSession(previousSession, at: Date())
-      sessionStore.clear()
+      sessionStore.requestClear()
       lock.withLock {
         session = nil
         persistedPreviousSession = nil
@@ -156,9 +155,7 @@ public class SessionManager: @unchecked Sendable {
       return enqueueTransition(SessionTransition(session: nil, previousSessionToEnd: previousSessionToEnd))
     }
 
-    if shouldDrainEffects {
-      drainClaimedTransition()
-    }
+    sessionStore.persistRequestedChanges(then: shouldDrainEffects ? { [self] in drainClaimedTransition() } : nil)
   }
 
   /// Gets the current session without extending its inactivity deadline
@@ -246,6 +243,7 @@ public class SessionManager: @unchecked Sendable {
     if let activeAccess = sessionMutationLock.withLock({
       accessActiveSession(at: Date())
     }) {
+      sessionStore.persistRequestedChanges()
       return activeAccess.session
     }
 
@@ -268,7 +266,7 @@ public class SessionManager: @unchecked Sendable {
 
         let previousSession = lock.withLock { session ?? persistedPreviousSession }
         let nextSession = startSession(candidate: candidate, previousId: previousSession?.id, at: now)
-        sessionStore.saveImmediately(session: nextSession)
+        sessionStore.requestImmediateSave(session: nextSession)
         lock.withLock {
           session = nextSession
           persistedPreviousSession = nil
@@ -281,9 +279,7 @@ public class SessionManager: @unchecked Sendable {
       }
     }()
 
-    if access.shouldDrainEffects {
-      drainClaimedTransition()
-    }
+    sessionStore.persistRequestedChanges(then: access.shouldDrainEffects ? { [self] in drainClaimedTransition() } : nil)
     return access.session
   }
 
@@ -295,7 +291,7 @@ public class SessionManager: @unchecked Sendable {
     }
 
     let updatedSession = refreshedSession(session: currentSession, at: now)
-    sessionStore.scheduleSave(session: updatedSession)
+    sessionStore.requestScheduledSave(session: updatedSession)
     lock.withLock { session = updatedSession }
     return SessionAccess(session: updatedSession, shouldDrainEffects: false)
   }
