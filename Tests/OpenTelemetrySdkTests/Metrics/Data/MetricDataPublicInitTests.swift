@@ -152,4 +152,55 @@ final class MetricDataPublicInitTests: XCTestCase {
     XCTAssertTrue(histogramPoint.exemplars.isEmpty)
   }
 
+  func testProducerExportsThroughItsOwnReader() {
+    let point = DoublePointData(startEpochNanos: startEpochNanos, endEpochNanos: endEpochNanos, attributes: attributes, value: 3.5)
+    let metric = MetricData.createDoubleSum(
+      resource: resource,
+      instrumentationScopeInfo: scope,
+      name: "sum",
+      description: "description",
+      unit: "1",
+      isMonotonic: true,
+      aggregationTemporality: .delta,
+      points: [point]
+    )
+    let exporter = CapturingMetricExporter()
+    let reader = PeriodicMetricReaderBuilder(exporter: exporter).build()
+    defer { _ = reader.shutdown() }
+
+    reader.register(registration: PrecomputedMetricProducer(metrics: [metric]))
+
+    XCTAssertEqual(reader.forceFlush(), .success)
+    XCTAssertEqual(exporter.exported, [metric])
+  }
+}
+
+private final class CapturingMetricExporter: MetricExporter, @unchecked Sendable {
+  private let lock = NSLock()
+  private var _exported: [MetricData] = []
+
+  var exported: [MetricData] {
+    lock.lock()
+    defer { lock.unlock() }
+    return _exported
+  }
+
+  func export(metrics: [MetricData]) -> ExportResult {
+    lock.lock()
+    _exported.append(contentsOf: metrics)
+    lock.unlock()
+    return .success
+  }
+
+  func flush() -> ExportResult {
+    .success
+  }
+
+  func shutdown() -> ExportResult {
+    .success
+  }
+
+  func getAggregationTemporality(for instrument: InstrumentType) -> AggregationTemporality {
+    .cumulative
+  }
 }
