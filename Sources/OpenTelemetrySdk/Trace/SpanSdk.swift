@@ -243,7 +243,7 @@ public class SpanSdk: ReadableSpan, @unchecked Sendable {
         return
       }
       totalAttributeCount += 1
-      if attributes[key] == nil, totalAttributeCount > maxNumberOfAttributes {
+      if attributes[key] == nil, attributes.count >= maxNumberOfAttributes {
         return
       }
       attributes[key] = value?.truncated(toLength: maxValueLengthPerSpanAttribute)
@@ -364,9 +364,10 @@ public class SpanSdk: ReadableSpan, @unchecked Sendable {
   }
 
   public func recordException(_ exception: any SpanException, attributes: [String: AttributeValue], timestamp: Date) {
+    let exceptionAttributes = exception.eventAttributes
     var limitedAttributes = AttributesDictionary(capacity: maxNumberOfAttributesPerEvent)
-    limitedAttributes.updateValues(attributes: attributes)
-    limitedAttributes.updateValues(attributes: exception.eventAttributes)
+    limitedAttributes.updateValues(attributes: exceptionAttributes)
+    limitedAttributes.updateValues(attributes: attributes.filter { exceptionAttributes[$0.key] == nil })
     addEvent(
       event: SpanData
         .Event(

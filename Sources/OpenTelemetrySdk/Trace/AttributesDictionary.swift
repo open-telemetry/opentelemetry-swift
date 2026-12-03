@@ -6,8 +6,7 @@
 import Foundation
 import OpenTelemetryApi
 
-// A dictionary implementation with a fixed capacity that drops events when the dictionary gets full. Eviction
-// is based on the access order.
+// A dictionary implementation with a fixed capacity that discards new keys when the dictionary gets full.
 public struct AttributesDictionary {
   var attributes: [String: AttributeValue]
   var keys: [String]
@@ -37,19 +36,15 @@ public struct AttributesDictionary {
   }
 
   @discardableResult public mutating func updateValue(value: AttributeValue, forKey key: String) -> AttributeValue? {
-    let oldValue = attributes.updateValue(value.truncated(toLength: valueLengthLimit), forKey: key)
-    if oldValue == nil {
+    if attributes[key] == nil {
       recordedAttributes += 1
+      guard attributes.count < capacity else { return nil }
       keys.append(key)
     } else {
       keys.remove(at: keys.firstIndex(of: key)!)
       keys.append(key)
     }
-    if attributes.count > capacity {
-      let key = keys.removeFirst()
-      attributes[key] = nil
-    }
-    return oldValue
+    return attributes.updateValue(value.truncated(toLength: valueLengthLimit), forKey: key)
   }
 
   public mutating func updateValues(attributes: [String: AttributeValue]) {

@@ -553,6 +553,17 @@ class SpanSdkTest: XCTestCase {
     XCTAssertEqual(span.toSpanData().attributes["stringArray"], .stringArray(["abc", "ab"]))
   }
 
+  func testSetAttribute_acceptsNewKeyBelowCountLimitAfterUpdates() {
+    let span = createTestSpan(config: SpanLimits().settingAttributeCountLimit(2))
+    for i in 0 ..< 3 {
+      span.setAttribute(key: "updated", value: .int(i))
+    }
+    span.setAttribute(key: "new", value: .int(0))
+    span.end()
+
+    XCTAssertEqual(span.toSpanData().attributes, ["updated": .int(2), "new": .int(0)])
+  }
+
   func testDroppingAndAddingAttributes() {
     let maxNumberOfAttributes = 8
     let spanLimits = SpanLimits().settingAttributeCountLimit(UInt(maxNumberOfAttributes))

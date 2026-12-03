@@ -114,8 +114,11 @@ class SpanBuilderSdkTest: SpanBuilderSdkTestInfo {
     let span = spanBuilder.startSpan() as! SpanSdk
     let attrs = span.toSpanData().attributes
     XCTAssertEqual(attrs.count, maxNumberOfAttrs)
+    // Spec: "if adding an attribute to an attribute collection would result in exceeding the limit
+    // (counting each attribute in the collection as 1), the SDK MUST discard that attribute"
+    // https://github.com/open-telemetry/opentelemetry-specification/blob/4e6e200fe911984d81c8fa15b12b06a83d631e93/specification/common/README.md#L334-L338
     for i in 0 ..< maxNumberOfAttrs {
-      XCTAssertEqual(attrs["key\(i + maxNumberOfAttrs)"], AttributeValue.int(i + maxNumberOfAttrs))
+      XCTAssertEqual(attrs["key\(i)"], AttributeValue.int(i))
     }
     span.end()
     tracerSdkFactory.updateActiveSpanLimits(SpanLimits())
