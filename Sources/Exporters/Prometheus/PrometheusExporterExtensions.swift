@@ -97,7 +97,7 @@ public enum PrometheusExporterExtensions {
               },
               metricName: metric.name,
               sum: histogram.hasSum ? Double(sum) : nil,
-              count: Int(count),
+              count: count,
               bucketsBoundaries: bucketsBoundaries,
               bucketsCounts: bucketsCounts
             )
@@ -116,7 +116,7 @@ public enum PrometheusExporterExtensions {
               },
               metricName: metric.name,
               sum: Double(sum),
-              count: Int(count),
+              count: count,
               bucketsBoundaries: bucketsBoundaries,
               bucketsCounts: bucketsCounts
             )
@@ -192,7 +192,7 @@ public enum PrometheusExporterExtensions {
     return histogram.counts.count == histogram.boundaries.count + 1
   }
 
-  private static func writeHistogram(prometheusMetric: PrometheusMetric, timeStamp: String, labels: [String: String], metricName: String, sum: Double?, count: Int, bucketsBoundaries: [Double], bucketsCounts: [Int]) -> String {
+  private static func writeHistogram(prometheusMetric: PrometheusMetric, timeStamp: String, labels: [String: String], metricName: String, sum: Double?, count: UInt64, bucketsBoundaries: [Double], bucketsCounts: [Int]) -> String {
     var prometheusMetric = prometheusMetric
     prometheusMetric.type = prometheusHistogramType
     labels.forEach {
@@ -209,7 +209,7 @@ public enum PrometheusExporterExtensions {
       prometheusMetric.values.append(PrometheusValue(name: metricName,
                                                      labels: [$0.key: $0.value,
                                                               prometheusHistogramLeLabelName: "+Inf"],
-                                                     value: Double(bucketsCounts.isEmpty ? count : bucketsCounts[bucketsBoundaries.count])))
+                                                     value: bucketsCounts.isEmpty ? Double(count) : Double(bucketsCounts[bucketsBoundaries.count])))
     }
     return prometheusMetric.write(timeStamp: timeStamp)
   }

@@ -191,6 +191,18 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
     XCTAssertTrue(out.contains("hist_count"))
   }
 
+  func testWriteHistogramWithoutBucketsKeepsCountAboveIntMax() {
+    let metric = makeHistogramMetric()
+    let point = metric.data.points.first as! HistogramPointData
+    point.boundaries = []
+    point.counts = []
+    point.count = UInt64.max
+    let exporter = exporterWith([[metric]])
+    let out = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
+    XCTAssertTrue(out.contains("hist_count"))
+    XCTAssertTrue(out.contains("le=\"+Inf\""))
+  }
+
   func testWriteSummaryProducesSummaryLines() {
     let exporter = exporterWith([[makeSummaryMetric()]])
     let out = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
