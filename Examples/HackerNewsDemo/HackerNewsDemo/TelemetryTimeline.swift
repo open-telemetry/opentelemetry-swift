@@ -462,8 +462,8 @@ struct TimelineSpanProcessor: SpanProcessor {
 
 /// Copies every log record into the timeline, then passes it on unchanged.
 ///
-/// Chained after `SessionLogRecordProcessor` and in front of the batch processor, so the
-/// timeline shows the same session-stamped record the exporter receives.
+/// Chained in front of the batch processor, after the processors that stamp session, user and
+/// vitals attributes, so the timeline shows the same record the exporter receives.
 final class TimelineLogRecordProcessor: LogRecordProcessor {
   private let nextProcessor: LogRecordProcessor
 

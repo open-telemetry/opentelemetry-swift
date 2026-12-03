@@ -30,14 +30,16 @@ Not yet available natively (tracked as `TODO` comments in `Telemetry.swift` and 
 The `Telemetry` tab shows the spans, logs and events the SDK handed to its exporters in this launch, with no collector needed. `TimelineSpanProcessor` and `TimelineLogRecordProcessor` copy each record into `TelemetryTimeline`, which keeps a bounded window of the newest records and running statistics for every record since the last clear. The tab shows what the SDK handed to its exporters, not what reached a collector, so exporter and OTLP encoding problems show up only in the collector.
 
 ```
-span  ─▶ SessionSpanProcessor ─▶ BatchSpanProcessor ─▶ exporter
-                              └▶ TimelineSpanProcessor ─┐   (on start and on end)
-log   ─▶ SessionLogRecordProcessor ─▶ TimelineLogRecordProcessor ─▶ BatchLogRecordProcessor ─▶ exporter
-                                                       │
-               utility queue: build entries ◀──────────┘   (at most every 0.2 s)
+span  ─▶ Session ─▶ User ─▶ Vitals ─▶ BatchSpanProcessor ─▶ exporter
+                                   └▶ TimelineSpanProcessor ─┐   (on start and on end)
+log   ─▶ Session ─▶ User ─▶ Vitals ─▶ TimelineLogRecordProcessor ─▶ BatchLogRecordProcessor ─▶ exporter
+                                                             │
+               utility queue: build entries ◀────────────────┘   (at most every 0.2 s)
                                 │
                main queue: window + aggregates ─▶ Raw, Aggregated, floating bar
 ```
+
+`Session`, `User` and `Vitals` stand for their span and log record processors. Vitals skips launch spans and crash reports, which still reach the timeline.
 
 ### Instance properties
 
