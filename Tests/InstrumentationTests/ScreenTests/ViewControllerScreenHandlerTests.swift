@@ -45,6 +45,8 @@ import OpenTelemetryApi
 
   private final class AppTabBarController: UITabBarController {}
 
+  private final class RootViewController: UIViewController {}
+
   final class ViewControllerScreenHandlerTests: XCTestCase {
     private var tracker: ScreenTracker!
     private var logs: RecordingLogRecordProcessor!
@@ -252,6 +254,48 @@ import OpenTelemetryApi
       XCTAssertTrue(handler.tracksScreen(product))
       XCTAssertFalse(handler.tracksScreen(photo))
       XCTAssertTrue(handler.tracksScreen(welcome))
+    }
+
+    @MainActor
+    func testTracksAScreenPushedInsideTheAppsOwnRootContainer() {
+      let handler = makeHandler()
+      let stories = StoriesViewController()
+      let detail = CommentsViewController()
+      let navigation = UINavigationController(rootViewController: stories)
+      let tabs = UITabBarController()
+      tabs.viewControllers = [navigation]
+      let root = RootViewController()
+      root.addChild(tabs)
+      navigation.pushViewController(detail, animated: false)
+
+      handler.onViewDidAppear(stories)
+      handler.recordNavigation(.push, target: detail, in: nil)
+      handler.onViewDidDisappear(stories)
+      handler.onViewDidAppear(detail)
+
+      XCTAssertEqual(navigationTypes(), ["initial", "push"])
+      XCTAssertEqual(tracker.currentScreen, "CommentsViewController")
+      XCTAssertIdentical(tabs.parent, root)
+    }
+
+    @MainActor
+    func testTracksAScreenPushedInsideASwiftUIRoot() {
+      let handler = makeHandler()
+      let stories = StoriesViewController()
+      let detail = CommentsViewController()
+      let navigation = UINavigationController(rootViewController: stories)
+      let root = UIHostingController(rootView: Text("Root"))
+      root.addChild(navigation)
+      navigation.pushViewController(detail, animated: false)
+
+      handler.onViewDidAppear(stories)
+      handler.recordNavigation(.push, target: detail, in: nil)
+      handler.onViewDidDisappear(stories)
+      handler.onViewDidAppear(detail)
+
+      XCTAssertEqual(navigationTypes(), ["initial", "push"])
+      XCTAssertEqual(tracker.currentScreen, "CommentsViewController")
+      XCTAssertIdentical(navigation.parent, root)
     }
 
     @MainActor
