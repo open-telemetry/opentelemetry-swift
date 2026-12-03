@@ -376,10 +376,11 @@
     /// - It is not a SwiftUI hosting controller, unless `tracksHostingControllers` is on, because
     ///   the `.otelScreen` modifier already names what it hosts.
     /// - It is not part of another screen. A child counts only when a container shows it as one of
-    ///   its screens, and that container is not itself inside a screen. A pane, or the pages of a
-    ///   carousel inside a screen, are part of the screen around them. A tab bar controller lists
-    ///   every child as a tab, so its children all count. A child that is leaving its container
-    ///   still counts, so the stack sees it go.
+    ///   its screens. A pane, or the pages of a page view controller placed directly inside a
+    ///   screen, such as a carousel, are part of the screen around them. A container's own parent
+    ///   does not matter otherwise, so the screens under an app's root container or a SwiftUI root
+    ///   still count. A tab bar controller lists every child as a tab, so its children all count.
+    ///   A child that is leaving its container still counts, so the stack sees it go.
     /// - It is not in a window above `.normal`, such as a toast or an alert.
     func tracksScreen(_ viewController: UIViewController) -> Bool {
       if let customized = viewController as? ScreenTrackingCustomization {
@@ -387,7 +388,8 @@
       }
       guard tracksScreenClass(type(of: viewController)) else { return false }
       if let parent = viewController.parent {
-        guard Self.ancestors(of: parent).allSatisfy(Self.isContainer),
+        let isEmbeddedPages = parent is UIPageViewController && parent.parent.map { !Self.isContainer($0) } ?? false
+        guard Self.isContainer(parent), !isEmbeddedPages,
               Self.screens(of: parent).contains(viewController) || viewController.isMovingFromParent
         else { return false }
       }
