@@ -147,8 +147,16 @@ final class SessionStore: @unchecked Sendable {
   private var shouldClearLegacyAfterNextSave = false
   private var isPersistenceRequested = false
   private var isPersisting = false
+  /// Work, such as publishing lifecycle events, that waits for the caller now persisting to write
+  /// the change it follows.
+  private var effectsAwaitingPersistence: [() -> Void] = []
   private let saveInterval: TimeInterval
   private var saveTimer: Timer?
+
+  /// Writes one caller makes before leaving the rest to the retry timer. A storage observer that
+  /// starts a session on every write, as one can with a zero session timeout, would otherwise
+  /// keep its caller writing forever.
+  static let maxWritesPerClaim = 4
 
   init(persistence: any SessionPersistence, saveInterval: TimeInterval = 30) {
     self.persistence = persistence
@@ -277,7 +285,7 @@ final class SessionStore: @unchecked Sendable {
 
     if isRecordUnreadable {
       _ = persistence.clear()
-      persistClaimedChanges()
+      finish(persistClaimedChanges())
     }
     return loadedSession
   }
@@ -337,23 +345,56 @@ final class SessionStore: @unchecked Sendable {
     }
   }
 
+  private enum PersistenceClaim {
+    case claimed
+    case deferred
+    case idle
+  }
+
   /// Writes requested changes without holding `lock`, because storage can run observer code synchronously.
   ///
   /// One caller persists at a time. A call made while another caller is persisting, including a
   /// reentrant call from a storage observer, returns at once and leaves its change to that caller.
-  func persistRequestedChanges() {
-    let isClaimed = lock.withLock {
-      guard isPersistenceRequested, !isPersisting else { return false }
+  ///
+  /// - Parameter effects: Work that must follow this change's persistence attempt, such as
+  ///   publishing lifecycle events. It runs on this thread after the writes, or, when another
+  ///   caller is persisting, on that caller's thread once it has written this change too.
+  func persistRequestedChanges(then effects: (() -> Void)? = nil) {
+    let claim: PersistenceClaim = lock.withLock {
+      if isPersisting {
+        if let effects {
+          effectsAwaitingPersistence.append(effects)
+        }
+        return .deferred
+      }
+      guard isPersistenceRequested else { return .idle }
       isPersisting = true
-      return true
+      return .claimed
     }
-    if isClaimed {
-      persistClaimedChanges()
+    switch claim {
+    case .deferred:
+      return
+    case .idle:
+      effects?()
+    case .claimed:
+      let released = persistClaimedChanges()
+      effects?()
+      finish(released)
     }
   }
 
-  private func persistClaimedChanges() {
-    while let change = lock.withLock({ locked_takeRequestedChange() }) {
+  /// Writes the requested changes, at most `maxWritesPerClaim` of them, then releases the claim.
+  private func persistClaimedChanges() -> (effects: [() -> Void], timer: Timer?) {
+    var writes = 0
+    while true {
+      let next: (change: PersistenceChange?, released: (effects: [() -> Void], timer: Timer?)?) = lock.withLock {
+        if writes < Self.maxWritesPerClaim, let change = locked_takeRequestedChange() {
+          return (change, nil)
+        }
+        return (nil, locked_releasePersistenceClaim())
+      }
+      guard let change = next.change else { return next.released ?? ([], nil) }
+      writes += 1
       let isPersisted = persist(change)
       let (timerToInvalidate, timerToSchedule) = lock.withLock {
         locked_recordResult(of: change, isPersisted: isPersisted)
@@ -363,19 +404,31 @@ final class SessionStore: @unchecked Sendable {
     }
   }
 
-  /// Returns the latest requested change, or releases the persistence claim when none remains.
+  /// Returns the latest requested change, or `nil` when none remains.
   private func locked_takeRequestedChange() -> PersistenceChange? {
-    if isPersistenceRequested {
-      isPersistenceRequested = false
-      if isClearPending {
-        return .clear
-      }
-      if let pendingSession, !isWriteBlockedByFutureRecord {
-        return .save(pendingSession, clearsLegacySession: shouldClearLegacyAfterNextSave)
-      }
+    guard isPersistenceRequested else { return nil }
+    isPersistenceRequested = false
+    if isClearPending {
+      return .clear
     }
-    isPersisting = false
+    if let pendingSession, !isWriteBlockedByFutureRecord {
+      return .save(pendingSession, clearsLegacySession: shouldClearLegacyAfterNextSave)
+    }
     return nil
+  }
+
+  /// Ends the caller's persistence and hands back the effects that waited for it. A change still
+  /// requested goes to the retry timer.
+  private func locked_releasePersistenceClaim() -> (effects: [() -> Void], timer: Timer?) {
+    isPersisting = false
+    let effects = effectsAwaitingPersistence
+    effectsAwaitingPersistence = []
+    return (effects, isPersistenceRequested ? locked_makeSaveTimerIfNeeded() : nil)
+  }
+
+  private func finish(_ released: (effects: [() -> Void], timer: Timer?)) {
+    scheduleTimerOnMainIfNeeded(released.timer)
+    released.effects.forEach { $0() }
   }
 
   private func persist(_ change: PersistenceChange) -> Bool {

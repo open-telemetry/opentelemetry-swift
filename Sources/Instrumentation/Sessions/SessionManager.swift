@@ -102,7 +102,8 @@ public class SessionManager: @unchecked Sendable {
   ///
   /// Use this after a sign-out, account change, or another explicit session boundary.
   /// An immediate persistence attempt happens before lifecycle events are emitted. Rejected
-  /// writes are retried by the session store.
+  /// writes are retried by the session store. When another write is already in flight, the events
+  /// follow it on the writing thread, which can be after this method returns.
   /// - Returns: The newly created session
   @discardableResult
   public func resetSession() -> Session {
@@ -130,10 +131,7 @@ public class SessionManager: @unchecked Sendable {
       }
     }()
 
-    sessionStore.persistRequestedChanges()
-    if access.shouldDrainEffects {
-      drainClaimedTransition()
-    }
+    sessionStore.persistRequestedChanges(then: access.shouldDrainEffects ? { [self] in drainClaimedTransition() } : nil)
     return access.session
   }
 
@@ -157,10 +155,7 @@ public class SessionManager: @unchecked Sendable {
       return enqueueTransition(SessionTransition(session: nil, previousSessionToEnd: previousSessionToEnd))
     }
 
-    sessionStore.persistRequestedChanges()
-    if shouldDrainEffects {
-      drainClaimedTransition()
-    }
+    sessionStore.persistRequestedChanges(then: shouldDrainEffects ? { [self] in drainClaimedTransition() } : nil)
   }
 
   /// Gets the current session without extending its inactivity deadline
@@ -284,10 +279,7 @@ public class SessionManager: @unchecked Sendable {
       }
     }()
 
-    sessionStore.persistRequestedChanges()
-    if access.shouldDrainEffects {
-      drainClaimedTransition()
-    }
+    sessionStore.persistRequestedChanges(then: access.shouldDrainEffects ? { [self] in drainClaimedTransition() } : nil)
     return access.session
   }
 
