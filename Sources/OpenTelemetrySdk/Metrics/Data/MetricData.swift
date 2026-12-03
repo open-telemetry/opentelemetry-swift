@@ -280,12 +280,12 @@ extension MetricData {
 }
 
 public extension MetricData {
-  static func createDoubleGauge(resource: Resource, instrumentationScopeInfo: InstrumentationScopeInfo, name: String, description: String, unit: String, aggregationTemporality: AggregationTemporality, points: [DoublePointData]) -> MetricData {
-    createDoubleGauge(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: description, unit: unit, data: GaugeData(aggregationTemporality: aggregationTemporality, points: points))
+  static func createDoubleGauge(resource: Resource, instrumentationScopeInfo: InstrumentationScopeInfo, name: String, description: String, unit: String, points: [DoublePointData]) -> MetricData {
+    createDoubleGauge(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: description, unit: unit, data: GaugeData(aggregationTemporality: .cumulative, points: points))
   }
 
-  static func createLongGauge(resource: Resource, instrumentationScopeInfo: InstrumentationScopeInfo, name: String, description: String, unit: String, aggregationTemporality: AggregationTemporality, points: [LongPointData]) -> MetricData {
-    createLongGauge(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: description, unit: unit, data: GaugeData(aggregationTemporality: aggregationTemporality, points: points))
+  static func createLongGauge(resource: Resource, instrumentationScopeInfo: InstrumentationScopeInfo, name: String, description: String, unit: String, points: [LongPointData]) -> MetricData {
+    createLongGauge(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: description, unit: unit, data: GaugeData(aggregationTemporality: .cumulative, points: points))
   }
 
   static func createDoubleSum(resource: Resource, instrumentationScopeInfo: InstrumentationScopeInfo, name: String, description: String, unit: String, isMonotonic: Bool, aggregationTemporality: AggregationTemporality, points: [DoublePointData]) -> MetricData {

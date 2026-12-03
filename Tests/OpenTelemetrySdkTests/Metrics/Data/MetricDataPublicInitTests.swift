@@ -88,7 +88,6 @@ final class MetricDataPublicInitTests: XCTestCase {
       name: "long_gauge",
       description: "description",
       unit: "1",
-      aggregationTemporality: .cumulative,
       points: [longPoint]
     )
     let doubleGauge = MetricData.createDoubleGauge(
@@ -97,7 +96,6 @@ final class MetricDataPublicInitTests: XCTestCase {
       name: "double_gauge",
       description: "description",
       unit: "1",
-      aggregationTemporality: .cumulative,
       points: [doublePoint]
     )
 
@@ -143,4 +141,5 @@ final class MetricDataPublicInitTests: XCTestCase {
     XCTAssertEqual(collectedPoint.counts, [2, 1])
     XCTAssertEqual(collectedPoint.sum, 15.0)
   }
+
 }
