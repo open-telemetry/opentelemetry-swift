@@ -544,6 +544,15 @@ class SpanSdkTest: XCTestCase {
     ])))
   }
 
+  @available(*, deprecated)
+  func testAttributesValueLength_truncatesDeprecatedStringArray() {
+    let span = createTestSpan(config: SpanLimits().settingAttributeValueLengthLimit(3))
+    span.setAttribute(key: "stringArray", value: .stringArray(["abcdef", "ab"]))
+    span.end()
+
+    XCTAssertEqual(span.toSpanData().attributes["stringArray"], .stringArray(["abc", "ab"]))
+  }
+
   func testDroppingAndAddingAttributes() {
     let maxNumberOfAttributes = 8
     let spanLimits = SpanLimits().settingAttributeCountLimit(UInt(maxNumberOfAttributes))

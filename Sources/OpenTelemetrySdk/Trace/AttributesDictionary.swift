@@ -102,6 +102,8 @@ extension AttributeValue {
     switch self {
     case let .string(string):
       return string.count > maxLength ? .string(String(string.prefix(maxLength))) : self
+    case let .stringArray(strings):
+      return .stringArray(strings.map { $0.count > maxLength ? String($0.prefix(maxLength)) : $0 })
     case let .array(array):
       return .array(AttributeArray(values: array.values.map { $0.truncated(toLength: maxLength) }))
     case let .set(set):

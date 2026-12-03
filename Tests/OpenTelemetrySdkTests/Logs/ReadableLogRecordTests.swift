@@ -57,6 +57,17 @@ class ReadableLogRecordTests: XCTestCase {
     ])
   }
 
+  @available(*, deprecated)
+  func testSetAttributeTruncatesStringsInDeprecatedStringArray() throws {
+    let provider = LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeLength: 3)).with(processors: [processor]).build()
+    provider.get(instrumentationScopeName: "temp").logRecordBuilder().emit()
+    var logRecord = try XCTUnwrap(processor.onEmitCalledLogRecord)
+
+    logRecord.setAttribute(key: "stringArray", value: AttributeValue.stringArray(["abcdef", "ab"]))
+
+    XCTAssertEqual(logRecord.attributes, ["stringArray": AttributeValue.stringArray(["abc", "ab"])])
+  }
+
   func testSetAttributeTruncatesStringsInNestedValues() throws {
     let provider = LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeLength: 3)).with(processors: [processor]).build()
     provider.get(instrumentationScopeName: "temp").logRecordBuilder().emit()
