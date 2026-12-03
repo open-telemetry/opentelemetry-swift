@@ -4,13 +4,16 @@
  */
 
 import SwiftUI
+import InstrumentationSemanticConventions
 import Sessions
 import Users
 import OpenTelemetryApi
+import Vitals
 
 struct SettingsView: View {
   @State private var sessionData: [(String, String)] = []
   @State private var configData: [(String, String)] = []
+  @State private var vitalsData: [(String, String)] = []
   @State private var troubleshootingData: [(String, String)] = []
   @State private var showingToast = false
   @State private var showingHangPicker = false
@@ -23,14 +26,14 @@ struct SettingsView: View {
   @State private var showingCpuTest = false
   @State private var showingMemoryTest = false
   @State private var timer: Timer?
+  @ObservedObject private var cpuTest = CPULoadTest.shared
+  @ObservedObject private var memoryTest = MemoryLoadTest.shared
 
   // Entries whose instrumentation is not available in this repo yet. They are
   // shown disabled so nobody expects telemetry from them; the picker views
   // stay in the file for when the instrumentations land.
   private static let comingSoon: Set<String> = [
-    "Trigger App Hang",
-    "CPU Test",
-    "Memory Test"
+    "Trigger App Hang"
   ]
 
   var body: some View {
@@ -74,6 +77,16 @@ struct SettingsView: View {
         }
       }
 
+      Section {
+        ForEach(vitalsData, id: \.0) { item in
+          SettingsRow(title: item.0, value: item.1, isCopyable: false)
+        }
+      } header: {
+        Text("Vitals")
+      } footer: {
+        Text("What a span started on the main thread now would carry. process.pid is on the resource.")
+      }
+
       Section("Troubleshooting") {
         ForEach(troubleshootingData, id: \.0) { item in
           if Self.comingSoon.contains(item.0) {
@@ -99,7 +112,7 @@ struct SettingsView: View {
                   .font(.system(.caption, design: .monospaced, weight: .medium))
                   .foregroundColor(.primary)
                 Spacer(minLength: 20)
-                Text(item.1)
+                Text(troubleshootingValue(item))
                   .font(.system(.caption, design: .monospaced))
                   .foregroundColor(.blue)
                   .multilineTextAlignment(.trailing)
@@ -118,6 +131,7 @@ struct SettingsView: View {
     .navigationTitle("Settings")
     .onAppear {
       loadSessionData()
+      loadVitalsData()
       startTimer()
     }
     .onDisappear {
@@ -174,6 +188,14 @@ struct SettingsView: View {
     )
   }
 
+  private func troubleshootingValue(_ item: (String, String)) -> String {
+    switch item.0 {
+    case "CPU Test": return cpuTest.summary
+    case "Memory Test": return memoryTest.summary
+    default: return item.1
+    }
+  }
+
   private func loadSessionData() {
     configData = [
       ("Service Name", TelemetryConfig.serviceName),
@@ -228,7 +250,30 @@ struct SettingsView: View {
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
       updateExpiryTime()
+      loadVitalsData()
     }
+  }
+
+  private func loadVitalsData() {
+    let vitals = VitalsManagerProvider.getInstance()
+    let cpu = vitals.cpu
+    var thread: UInt64 = 0
+    pthread_threadid_np(nil, &thread)
+
+    vitalsData = [
+      (FederatedSemanticConventions.Process.cpuUtilization.rawValue, vitalText(cpu?.utilization) { String(format: "%.4f", $0) }),
+      (FederatedSemanticConventions.Process.cpuUsedTime.rawValue, vitalText(cpu?.usedTime) { String(format: "%.4f s", $0) }),
+      (FederatedSemanticConventions.Process.cpuAvailableTime.rawValue, vitalText(cpu?.availableTime) { String(format: "%.4f s", $0) }),
+      (FederatedSemanticConventions.Process.memoryUsage.rawValue, vitalText(vitals.memoryUsage) { "\($0) bytes" }),
+      (FederatedSemanticConventions.Hw.batteryCharge.rawValue, vitalText(vitals.batteryCharge) { String(format: "%.3f", $0) }),
+      (SemanticConventions.Thread.id.rawValue, "\(thread)"),
+      (FederatedSemanticConventions.Thread.isMain.rawValue, "\(Thread.isMainThread)"),
+      (SemanticConventions.Process.pid.rawValue, "\(ProcessInfo.processInfo.processIdentifier)")
+    ]
+  }
+
+  private func vitalText<Value>(_ value: Value?, format: (Value) -> String) -> String {
+    value.map(format) ?? "unavailable"
   }
 
   private func updateExpiryTime() {
@@ -714,7 +759,7 @@ struct HangPickerView: View {
     guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
           let window = windowScene.windows.first else { return }
 
-    let toast = createToast(text: "Hang Starting in 3...", in: window)
+    let toast = Toast.make(text: "Hang Starting in 3...", in: window)
 
     var countdown = 3
     Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { timer in
@@ -752,28 +797,6 @@ struct HangPickerView: View {
         }
       }
     }
-  }
-
-  private func createToast(text: String, in window: UIWindow) -> UILabel {
-    let toast = UILabel()
-    toast.text = text
-    toast.font = .systemFont(ofSize: 16, weight: .medium)
-    toast.textColor = .white
-    toast.backgroundColor = .systemRed.withAlphaComponent(0.9)
-    toast.textAlignment = .center
-    toast.layer.cornerRadius = 8
-    toast.clipsToBounds = true
-    toast.translatesAutoresizingMaskIntoConstraints = false
-
-    window.addSubview(toast)
-    NSLayoutConstraint.activate([
-      toast.centerXAnchor.constraint(equalTo: window.centerXAnchor),
-      toast.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 20),
-      toast.widthAnchor.constraint(equalToConstant: 200),
-      toast.heightAnchor.constraint(equalToConstant: 40)
-    ])
-
-    return toast
   }
 
   private func performSyncNetworkCall(duration: TimeInterval) {
@@ -876,7 +899,7 @@ struct CrashPickerView: View {
           let window = windowScene.windows.first else { return }
 
     var countdown = Int(delay)
-    let toast = createToast(text: "Crash Starting in \(countdown)...", in: window)
+    let toast = Toast.make(text: "Crash Starting in \(countdown)...", in: window)
 
     let timer = Timer(timeInterval: 1.0, repeats: true) { timer in
       countdown -= 1
@@ -896,28 +919,6 @@ struct CrashPickerView: View {
     // Common modes include the tracking mode the main run loop is in while a scroll view is being
     // dragged, so the countdown keeps going while the user scrolls.
     RunLoop.main.add(timer, forMode: .common)
-  }
-
-  private func createToast(text: String, in window: UIWindow) -> UILabel {
-    let toast = UILabel()
-    toast.text = text
-    toast.font = .systemFont(ofSize: 16, weight: .medium)
-    toast.textColor = .white
-    toast.backgroundColor = .systemRed.withAlphaComponent(0.9)
-    toast.textAlignment = .center
-    toast.layer.cornerRadius = 8
-    toast.clipsToBounds = true
-    toast.translatesAutoresizingMaskIntoConstraints = false
-
-    window.addSubview(toast)
-    NSLayoutConstraint.activate([
-      toast.centerXAnchor.constraint(equalTo: window.centerXAnchor),
-      toast.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 20),
-      toast.widthAnchor.constraint(equalToConstant: 200),
-      toast.heightAnchor.constraint(equalToConstant: 40)
-    ])
-
-    return toast
   }
 }
 
@@ -1438,333 +1439,5 @@ struct CustomTelemetryView: View {
       _ = builder.setEventName(trimmedEventName)
     }
     builder.emit()
-  }
-}
-
-struct CpuTestView: View {
-  @Environment(\.dismiss) private var dismiss
-  @State private var isRunning = false
-  @State private var duration: Int = 30
-  @State private var cpuTimer: Timer?
-  @State private var logTimer: Timer?
-  @State private var startTime: Date?
-  @State private var cpuIntensity: Double = 0.0
-
-  var body: some View {
-    // TODO: no SwiftUI view instrumentation for CpuTestView
-    NavigationView {
-      VStack(spacing: 20) {
-        Text("CPU Load Test")
-          .font(.system(.headline, design: .monospaced, weight: .medium))
-          .padding()
-
-        Text("Gradually increases CPU utilization over time")
-          .font(.system(.caption, design: .monospaced))
-          .foregroundColor(.secondary)
-          .multilineTextAlignment(.center)
-          .padding(.horizontal)
-
-        VStack(spacing: 12) {
-          HStack {
-            Text("Duration:")
-              .font(.system(.body, design: .monospaced, weight: .medium))
-            Spacer()
-            Stepper(value: $duration, in: 10 ... 300, step: 10) {
-              Text("\(duration)s")
-                .font(.system(.body, design: .monospaced))
-            }
-          }
-
-          if isRunning {
-            VStack(spacing: 8) {
-              Text("CPU Usage: \(Int(cpuIntensity * 100))%")
-                .font(.system(.body, design: .monospaced, weight: .medium))
-                .foregroundColor(.orange)
-
-              ProgressView(value: cpuIntensity)
-                .progressViewStyle(LinearProgressViewStyle(tint: .orange))
-            }
-          }
-        }
-        .padding(.horizontal)
-
-        Button(isRunning ? "Stop Test" : "Start CPU Test") {
-          if isRunning {
-            stopCpuTest()
-          } else {
-            startCpuTest()
-          }
-        }
-        .foregroundColor(.white)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 12)
-        .background(isRunning ? Color.red : Color.orange)
-        .cornerRadius(8)
-
-        Spacer()
-      }
-      .padding(.horizontal, 16)
-      .navigationTitle("CPU Test")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .navigationBarLeading) {
-          Button("Cancel") {
-            stopCpuTest()
-            dismiss()
-          }
-        }
-      }
-      .onDisappear {
-        stopCpuTest()
-      }
-    }
-  }
-
-  private func startCpuTest() {
-    isRunning = true
-    startTime = Date()
-    cpuIntensity = 0.0
-
-    let logger = OpenTelemetry.instance.loggerProvider.get(instrumentationScopeName: debugScope)
-
-    // Log once per second
-    logTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
-      guard let start = startTime else { return }
-      let elapsed = Date().timeIntervalSince(start)
-
-      logger.logRecordBuilder()
-        .setEventName("CPU Test Progress \(String(format: "%.1f", elapsed))/\(duration)s")
-        .setTimestamp(Date())
-        .setAttributes([
-          "test.type": AttributeValue.string("cpu_load"),
-          "test.elapsed_seconds": AttributeValue.double(elapsed),
-          "test.duration_seconds": AttributeValue.int(duration),
-          "test.cpu_intensity": AttributeValue.double((cpuIntensity * 100).rounded() / 100),
-          "test.progress_percent": AttributeValue.double((elapsed / Double(duration)) * 100)
-        ])
-        .emit()
-    }
-
-    // CPU intensive work with increasing intensity
-    cpuTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-      guard let start = startTime else { return }
-      let elapsed = Date().timeIntervalSince(start)
-
-      if elapsed >= Double(duration) {
-        stopCpuTest()
-        return
-      }
-
-      // Gradually increase CPU intensity over time (targeting 100% max)
-      cpuIntensity = min(elapsed / Double(duration), 1.0)
-
-      // Create sustained CPU load on multiple threads
-      let threadCount = max(1, min(Int(cpuIntensity * 8), 8))
-      for _ in 0 ..< threadCount {
-        DispatchQueue.global(qos: .userInitiated).async {
-          // Continuous work without pauses for higher CPU usage
-          let endTime = Date().addingTimeInterval(0.09)
-          var counter = 0
-          while Date() < endTime {
-            // More intensive mathematical operations
-            for i in 0 ..< 5000 {
-              counter += i * i * i + i * i + i
-            }
-          }
-        }
-      }
-    }
-  }
-
-  private func stopCpuTest() {
-    isRunning = false
-    cpuTimer?.invalidate()
-    logTimer?.invalidate()
-    cpuTimer = nil
-    logTimer = nil
-
-    if let start = startTime {
-      let elapsed = Date().timeIntervalSince(start)
-      let logger = OpenTelemetry.instance.loggerProvider.get(instrumentationScopeName: debugScope)
-
-      logger.logRecordBuilder()
-        .setEventName("CPU Test Completed")
-        .setTimestamp(Date())
-        .setAttributes([
-          "test.type": AttributeValue.string("cpu_load"),
-          "test.total_duration": AttributeValue.double(elapsed),
-          "test.max_intensity": AttributeValue.double((cpuIntensity * 100).rounded() / 100)
-        ])
-        .emit()
-    }
-
-    startTime = nil
-    cpuIntensity = 0.0
-  }
-}
-
-struct MemoryTestView: View {
-  @Environment(\.dismiss) private var dismiss
-  @State private var isRunning = false
-  @State private var duration: Int = 30
-  @State private var memoryTimer: Timer?
-  @State private var logTimer: Timer?
-  @State private var startTime: Date?
-  @State private var memoryIntensity: Double = 0.0
-  @State private var allocatedMemory: [Data] = []
-
-  var body: some View {
-    // TODO: no SwiftUI view instrumentation for MemoryTestView
-    NavigationView {
-      VStack(spacing: 20) {
-        Text("Memory Load Test")
-          .font(.system(.headline, design: .monospaced, weight: .medium))
-          .padding()
-
-        Text("Gradually increases memory allocation over time")
-          .font(.system(.caption, design: .monospaced))
-          .foregroundColor(.secondary)
-          .multilineTextAlignment(.center)
-          .padding(.horizontal)
-
-        VStack(spacing: 12) {
-          HStack {
-            Text("Duration:")
-              .font(.system(.body, design: .monospaced, weight: .medium))
-            Spacer()
-            Stepper(value: $duration, in: 10 ... 300, step: 10) {
-              Text("\(duration)s")
-                .font(.system(.body, design: .monospaced))
-            }
-          }
-
-          if isRunning {
-            VStack(spacing: 8) {
-              Text("Memory Allocated: \(Int(memoryIntensity * 50))MB")
-                .font(.system(.body, design: .monospaced, weight: .medium))
-                .foregroundColor(.blue)
-
-              ProgressView(value: memoryIntensity)
-                .progressViewStyle(LinearProgressViewStyle(tint: .blue))
-            }
-          }
-        }
-        .padding(.horizontal)
-
-        Button(isRunning ? "Stop Test" : "Start Memory Test") {
-          if isRunning {
-            stopMemoryTest()
-          } else {
-            startMemoryTest()
-          }
-        }
-        .foregroundColor(.white)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 12)
-        .background(isRunning ? Color.red : Color.blue)
-        .cornerRadius(8)
-
-        Spacer()
-      }
-      .padding(.horizontal, 16)
-      .navigationTitle("Memory Test")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .navigationBarLeading) {
-          Button("Cancel") {
-            stopMemoryTest()
-            dismiss()
-          }
-        }
-      }
-      .onDisappear {
-        stopMemoryTest()
-      }
-    }
-  }
-
-  private func startMemoryTest() {
-    isRunning = true
-    startTime = Date()
-    memoryIntensity = 0.0
-    allocatedMemory = []
-
-    let logger = OpenTelemetry.instance.loggerProvider.get(instrumentationScopeName: debugScope)
-
-    // Log once per second
-    logTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-      guard let start = startTime else { return }
-      let elapsed = Date().timeIntervalSince(start)
-
-      logger.logRecordBuilder()
-        .setEventName("Memory Test Progress \(String(format: "%.1f", elapsed))/\(duration)s")
-        .setTimestamp(Date())
-        .setAttributes([
-          "test.type": AttributeValue.string("memory_load"),
-          "test.elapsed_seconds": AttributeValue.double(elapsed),
-          "test.duration_seconds": AttributeValue.int(duration),
-          "test.memory_allocated_mb": AttributeValue.double(memoryIntensity * 50),
-          "test.progress_percent": AttributeValue.double((elapsed / Double(duration)) * 100)
-        ])
-        .emit()
-    }
-
-    // Memory allocation with increasing intensity
-    memoryTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
-      guard let start = startTime else { return }
-      let elapsed = Date().timeIntervalSince(start)
-
-      if elapsed >= Double(duration) {
-        stopMemoryTest()
-        return
-      }
-
-      // Gradually increase memory allocation over time (up to 50MB for safety)
-      memoryIntensity = min(elapsed / Double(duration), 1.0)
-
-      // Allocate memory in 1MB chunks and actually use it to force RSS allocation
-      let chunkSize = 1024 * 1024 // 1MB
-      let targetChunks = Int(memoryIntensity * 50) // Up to 50 chunks (50MB)
-
-      while allocatedMemory.count < targetChunks {
-        var chunk = Data(count: chunkSize)
-        // Actually write to the memory to force physical allocation
-        chunk.withUnsafeMutableBytes { bytes in
-          let buffer = bytes.bindMemory(to: UInt8.self)
-          for i in stride(from: 0, to: chunkSize, by: 4096) { // Write every 4KB page
-            buffer[i] = UInt8(i % 256)
-          }
-        }
-        allocatedMemory.append(chunk)
-      }
-    }
-  }
-
-  private func stopMemoryTest() {
-    isRunning = false
-    memoryTimer?.invalidate()
-    logTimer?.invalidate()
-    memoryTimer = nil
-    logTimer = nil
-
-    if let start = startTime {
-      let elapsed = Date().timeIntervalSince(start)
-      let logger = OpenTelemetry.instance.loggerProvider.get(instrumentationScopeName: debugScope)
-
-      logger.logRecordBuilder()
-        .setEventName("Memory Test Completed")
-        .setTimestamp(Date())
-        .setAttributes([
-          "test.type": AttributeValue.string("memory_load"),
-          "test.total_duration": AttributeValue.double(elapsed),
-          "test.max_memory_allocated_mb": AttributeValue.double(memoryIntensity * 50)
-        ])
-        .emit()
-    }
-
-    // Release allocated memory
-    allocatedMemory.removeAll()
-    startTime = nil
-    memoryIntensity = 0.0
   }
 }

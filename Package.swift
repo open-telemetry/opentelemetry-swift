@@ -595,6 +595,7 @@ extension Package {
         .executable(name: "OTLPHTTPExporter", targets: ["OTLPHTTPExporter"]),
         .library(name: "SignPostIntegration", targets: ["SignPostIntegration"]),
         .library(name: "ResourceExtension", targets: ["ResourceExtension"]),
+        .library(name: "Vitals", targets: ["Vitals"]),
         .library(
           name: "MetricKitInstrumentation",
           targets: ["MetricKitInstrumentation"]
@@ -798,6 +799,25 @@ extension Package {
             "OpenTelemetrySdk",
           ],
           path: "Tests/InstrumentationTests/SDKResourceExtensionTests"
+        ),
+        .target(
+          name: "Vitals",
+          dependencies: [
+            "OpenTelemetryApi",
+            "OpenTelemetrySdk",
+            "InstrumentationSemanticConventions",
+          ],
+          path: "Sources/Instrumentation/Vitals",
+          exclude: ["README.md", "img"]
+        ),
+        .testTarget(
+          name: "VitalsTests",
+          dependencies: [
+            "Vitals",
+            "InstrumentationSemanticConventions",
+            "OpenTelemetrySdk",
+          ],
+          path: "Tests/InstrumentationTests/VitalsTests"
         ),
         .target(
           name: "MetricKitInstrumentation",

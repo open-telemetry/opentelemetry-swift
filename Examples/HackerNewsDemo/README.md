@@ -13,12 +13,13 @@ Instrumentation used from this repo:
 - `URLSessionInstrumentation` - spans for every Hacker News API request
 - `Sessions` - session IDs on spans/logs plus session start/end events
 - `Users` - a persistent `user.hash` on every span and log, set from a raw identifier in Settings
-- `ResourceExtension` - device/OS/app resource attributes
+- `Vitals` - `process.cpu.utilization` with its numerator and denominator, `process.memory.usage` and, on a device, `hw.battery.charge`, with `thread.id` and `thread.is_main`, on every span and log except the launch spans and crash reports, which are about an earlier time
+- `ResourceExtension` - device/OS/process/app resource attributes
 - `Crash` - KSCrash crash reports, sent as `device.crash` logs on the next launch with the session the crash happened in
 - `MincoreLaunchInstrumentation` - an `app.start` span for every launch (`app.start.type` = `cold`, `warm` or `prewarmed`) and an `app.resume` span for every resume, each with a child span per phase, ending at the first frame
 - `OpenTelemetryProtocolExporterHTTP` - OTLP/HTTP trace and log export
 
-Not yet available natively (tracked as `TODO` comments in `Telemetry.swift` and `SettingsView.swift`): app hang and UIKit/SwiftUI view instrumentation. The Settings rows that depend on these (Trigger App Hang, CPU Test, Memory Test) are shown grayed out with a "Coming soon" badge; the picker views stay in `SettingsView.swift` for when the instrumentations land.
+Not yet available natively (tracked as `TODO` comments in `Telemetry.swift` and `SettingsView.swift`): app hang and UIKit/SwiftUI view instrumentation. The Settings row that depends on these (Trigger App Hang) is shown grayed out with a "Coming soon" badge; the picker views stay in `SettingsView.swift` for when the instrumentations land.
 
 1. The `Home` tab is built entirely with UIKit, and each post/comment involved triggers a separate HTTP request.
 2. And the `Settings` tab is built with SwiftUI!
@@ -137,7 +138,9 @@ The Settings tab is primarily made with SwiftUI, though the root controller is m
 
 1. Click on Tap to configure for "Load Test" to generate custom logs and spans
 2. Click on "Trigger App Crash" to crash the app on purpose; the crash is reported as a `device.crash` log the next time the app launches
-3. "Trigger App Hang", "CPU Test" and "Memory Test" are grayed out with a "Coming soon" badge until the matching instrumentation exists
+3. Click on "CPU Test" or "Memory Test" to load the CPU or allocate memory, ramping between the minimum and maximum you set; the sheet shows live values and progress, the test goes on after you close it, with its progress in a toast on every screen, and a log each second carries `process.cpu.utilization` and `process.memory.usage`
+4. See every attribute `Vitals` stamps, and the resource's `process.pid`, in "Vitals", updated each second; "unavailable" means the attribute is left off, as the battery is in the simulator
+5. "Trigger App Hang" is grayed out with a "Coming soon" badge until the matching instrumentation exists
 
 </td>
 <td width="300px" style="vertical-align: top;">

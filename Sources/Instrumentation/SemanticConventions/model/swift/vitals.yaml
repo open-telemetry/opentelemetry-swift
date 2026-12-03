@@ -1,0 +1,64 @@
+groups:
+  - id: registry.swift.vitals
+    type: attribute_group
+    brief: >
+      The readings `Vitals` adds to spans and log records.
+    stability: development
+    attributes:
+      - id: process.cpu.utilization
+        type: double
+        stability: development
+        brief: >
+          The share of the available CPU time the process used, from 0 to 1.
+        examples: [0.12, 0.5]
+        note: >
+          The same quantity as the upstream `process.cpu.utilization` metric, as an attribute: the
+          difference in process CPU time since the last measurement, divided by the elapsed time and
+          the number of CPUs available to the process. User and system time are added together, so
+          there is no `cpu.mode`.
+      - id: process.cpu.used_time
+        type: double
+        stability: development
+        brief: >
+          The CPU time the process used, in seconds, behind `process.cpu.utilization`.
+        examples: [0.48]
+        note: >
+          The numerator: user and system time of all the process's threads since the last
+          measurement. Unlike the upstream `process.cpu.time` metric, it isn't cumulative.
+      - id: process.cpu.available_time
+        type: double
+        stability: development
+        brief: >
+          The CPU time available to the process, in seconds, behind `process.cpu.utilization`.
+        examples: [4.0]
+        note: >
+          The denominator: the time elapsed since the last measurement, times the number of CPUs
+          available to the process.
+      - id: process.memory.usage
+        type: int
+        stability: development
+        brief: >
+          The physical memory the process uses, in bytes.
+        examples: [52428800]
+        note: >
+          The same quantity as the upstream `process.memory.usage` metric, as an attribute. On Apple
+          platforms it is the task's physical footprint, which counts dirty and compressed memory and
+          leaves out clean memory the system can discard, rather than its resident size.
+      - id: thread.is_main
+        type: boolean
+        stability: development
+        brief: >
+          Whether the thread is the process's main thread.
+        examples: [true]
+        note: >
+          Goes with the upstream `thread.id`, whose numbers don't say which thread is main. Upstream
+          doesn't define it.
+      - id: hw.battery.charge
+        type: double
+        stability: development
+        brief: >
+          The remaining fraction of the device's battery charge, from 0 to 1.
+        examples: [0.85]
+        note: >
+          The same quantity as the upstream `hw.battery.charge` metric, as an attribute, without the
+          `hw.id` that tells several batteries apart.

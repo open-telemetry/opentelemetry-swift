@@ -11,6 +11,7 @@ public class DefaultResources {
   let application = ApplicationResourceProvider(source: ApplicationDataSource())
   let device = DeviceResourceProvider(source: DeviceDataSource())
   let os = OSResourceProvider(source: OperatingSystemDataSource())
+  let process = ProcessResourceProvider(source: ProcessDataSource())
 
   let telemetry = TelemetryResourceProvider(source: TelemetryDataSource())
 

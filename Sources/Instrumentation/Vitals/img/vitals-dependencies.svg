@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 466" width="940" height="466" role="img" aria-label="What each attribute depends on">
+  <rect x="0" y="0" width="940" height="466" fill="#ffffff"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" fill="#1b2733">
+    <text x="20" y="26" font-size="15" font-weight="600">What each attribute depends on</text>
+    <text x="20" y="44" font-size="11" fill="#55606b">process.pid is on the resource, from ProcessInfo.</text>
+    <g font-size="11" font-weight="600" fill="#33414e">
+      <text x="20" y="82">Attribute</text><text x="230" y="82">Reading</text><text x="420" y="82">Call</text><text x="760" y="82">Module</text>
+    </g>
+    <line x1="20" y1="90" x2="920" y2="90" stroke="#c3ccd5"/>
+    <text x="20" y="120" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">process.cpu.used_time</text>
+    <text x="230" y="120" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">processCPUTime</text>
+    <rect x="412" y="104" width="330" height="25" rx="3" fill="#fbeee0" stroke="#b5762a"/>
+    <text x="420" y="120" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">clock_gettime_nsec_np → getrusage</text>
+    <text x="760" y="120" font-size="11">Darwin (libc)</text>
+    <text x="20" y="152" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">process.cpu.available_time</text>
+    <text x="230" y="152" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">monotonicTime</text>
+    <rect x="412" y="136" width="330" height="25" rx="3" fill="#fbeee0" stroke="#b5762a"/>
+    <text x="420" y="152" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">clock_gettime_nsec_np → mach_continuous_time</text>
+    <text x="760" y="152" font-size="11">Darwin (libc)</text>
+    <text x="230" y="184" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">activeProcessorCount</text>
+    <rect x="412" y="168" width="330" height="25" rx="3" fill="#e4ecf6" stroke="#4a6fa5"/>
+    <text x="420" y="184" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">ProcessInfo.activeProcessorCount</text>
+    <text x="760" y="184" font-size="11">Foundation</text>
+    <text x="20" y="216" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">process.cpu.utilization</text>
+    <rect x="412" y="200" width="330" height="25" rx="3" fill="#f4f6f8" stroke="#c3ccd5"/>
+    <text x="420" y="216" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">used ÷ available</text>
+    <text x="20" y="248" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">process.memory.usage</text>
+    <text x="230" y="248" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">processMemoryFootprint</text>
+    <rect x="412" y="232" width="330" height="25" rx="3" fill="#fbeee0" stroke="#b5762a"/>
+    <text x="420" y="248" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">task_info (TASK_VM_INFO)</text>
+    <text x="760" y="248" font-size="11">Darwin (Mach)</text>
+    <text x="20" y="280" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">hw.battery.charge</text>
+    <text x="230" y="280" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">BatteryReader.charge</text>
+    <rect x="412" y="264" width="330" height="25" rx="3" fill="#e4ecf6" stroke="#4a6fa5"/>
+    <text x="420" y="280" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">UIDevice battery state and level</text>
+    <text x="760" y="280" font-size="11">UIKit</text>
+    <text x="32" y="312" font-size="11" fill="#55606b">watchOS</text>
+    <rect x="412" y="296" width="330" height="25" rx="3" fill="#e4ecf6" stroke="#4a6fa5"/>
+    <text x="420" y="312" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">WKInterfaceDevice, the same</text>
+    <text x="760" y="312" font-size="11">WatchKit</text>
+    <text x="20" y="344" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">thread.id</text>
+    <text x="230" y="344" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">currentThreadID</text>
+    <rect x="412" y="328" width="330" height="25" rx="3" fill="#fbeee0" stroke="#b5762a"/>
+    <text x="420" y="344" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">pthread_threadid_np</text>
+    <text x="760" y="344" font-size="11">Darwin (pthread)</text>
+    <text x="20" y="376" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">thread.is_main</text>
+    <text x="230" y="376" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">isMainThread</text>
+    <rect x="412" y="360" width="330" height="25" rx="3" fill="#fbeee0" stroke="#b5762a"/>
+    <text x="420" y="376" font-family="SF Mono, Menlo, Consolas, monospace" font-size="10.5">pthread_main_np</text>
+    <text x="760" y="376" font-size="11">Darwin (pthread)</text>
+    <rect x="20" y="402" width="14" height="14" rx="3" fill="#fbeee0" stroke="#b5762a"/><text x="42" y="413" font-size="11">System call, Mach or pthread</text>
+    <rect x="270" y="402" width="14" height="14" rx="3" fill="#e4ecf6" stroke="#4a6fa5"/><text x="292" y="413" font-size="11">Apple framework</text>
+    <rect x="430" y="402" width="14" height="14" rx="3" fill="#f4f6f8" stroke="#c3ccd5"/><text x="452" y="413" font-size="11">Computed</text>
+    <text x="20" y="442" font-size="11" fill="#55606b">The battery is read on the main thread, through Dispatch. Every attribute is stamped through OpenTelemetryApi and OpenTelemetrySdk.</text>
+  </g>
+</svg>
