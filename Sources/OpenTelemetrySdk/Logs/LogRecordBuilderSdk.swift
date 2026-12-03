@@ -15,7 +15,7 @@ public class LogRecordBuilderSdk: EventBuilder {
   private var observedTimestamp: Date?
   private var body: AttributeValue?
   private var severity: Severity?
-  private var attributes: AttributesDictionary
+  private var attributes = [String: AttributeValue]()
   private var spanContext: SpanContext?
   private var eventName: String?
 
@@ -25,8 +25,6 @@ public class LogRecordBuilderSdk: EventBuilder {
     limits = sharedState.logLimits
     self.includeSpanContext = includeSpanContext
     self.instrumentationScope = instrumentationScope
-    attributes = AttributesDictionary(capacity: sharedState.logLimits.maxAttributeCount,
-                                      valueLengthLimit: sharedState.logLimits.maxAttributeLength)
   }
 
   public func setTimestamp(_ timestamp: Date) -> Self {
@@ -56,12 +54,14 @@ public class LogRecordBuilderSdk: EventBuilder {
   }
 
   public func setAttributes(_ attributes: [String: OpenTelemetryApi.AttributeValue]) -> Self {
-    self.attributes.updateValues(attributes: attributes)
+    for (key, value) in attributes {
+      self.attributes.setAttribute(key: key, value: value, logLimits: limits)
+    }
     return self
   }
 
   public func setData(_ attributes: [String: AttributeValue]) -> Self {
-    self.attributes["event.data"] = AttributeValue(AttributeSet(labels: attributes))
+    self.attributes.setAttribute(key: "event.data", value: AttributeValue(AttributeSet(labels: attributes)), logLimits: limits)
     return self
   }
   
@@ -83,7 +83,8 @@ public class LogRecordBuilderSdk: EventBuilder {
                                    spanContext: spanContext,
                                    severity: severity,
                                    body: body,
-                                   attributes: attributes.attributesCopy(),
-                                   eventName: eventName))
+                                   attributes: attributes,
+                                   eventName: eventName,
+                                   logLimits: limits))
   }
 }

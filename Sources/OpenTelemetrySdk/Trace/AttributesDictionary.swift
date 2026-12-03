@@ -6,8 +6,7 @@
 import Foundation
 import OpenTelemetryApi
 
-// A dictionary implementation with a fixed capacity that drops events when the dictionary gets full. Eviction
-// is based on the access order.
+// A dictionary implementation with a fixed capacity that discards new keys when the dictionary gets full.
 public struct AttributesDictionary {
   var attributes: [String: AttributeValue]
   var keys: [String]
@@ -37,41 +36,15 @@ public struct AttributesDictionary {
   }
 
   @discardableResult public mutating func updateValue(value: AttributeValue, forKey key: String) -> AttributeValue? {
-    var attributedValue = value
-    switch value {
-    case let .string(v):
-      if v.count > valueLengthLimit {
-        attributedValue = AttributeValue.string(
-          String(v.prefix(valueLengthLimit)))
-      }
-    case let .array(v):
-      var array = [AttributeValue]()
-      v.values.forEach { value in
-        switch value {
-        case let .string(value):
-          array.append(
-            AttributeValue.string(String(value.prefix(valueLengthLimit))))
-        default:
-          array.append(value)
-        }
-        attributedValue = AttributeValue.array(AttributeArray(values: array))
-      }
-    default:
-      break
-    }
-    let oldValue = attributes.updateValue(attributedValue, forKey: key)
-    if oldValue == nil {
+    if attributes[key] == nil {
       recordedAttributes += 1
+      guard attributes.count < capacity else { return nil }
       keys.append(key)
     } else {
       keys.remove(at: keys.firstIndex(of: key)!)
       keys.append(key)
     }
-    if attributes.count > capacity {
-      let key = keys.removeFirst()
-      attributes[key] = nil
-    }
-    return oldValue
+    return attributes.updateValue(value.truncated(toLength: valueLengthLimit), forKey: key)
   }
 
   public mutating func updateValues(attributes: [String: AttributeValue]) {
@@ -116,6 +89,23 @@ public struct AttributesDictionary {
 
   static func != (lhs: AttributesDictionary, rhs: AttributesDictionary) -> Bool {
     lhs.keys != rhs.keys || lhs.attributes != rhs.attributes
+  }
+}
+
+extension AttributeValue {
+  func truncated(toLength maxLength: Int) -> AttributeValue {
+    switch self {
+    case let .string(string):
+      return string.count > maxLength ? .string(String(string.prefix(maxLength))) : self
+    case let .stringArray(strings):
+      return .stringArray(strings.map { $0.count > maxLength ? String($0.prefix(maxLength)) : $0 })
+    case let .array(array):
+      return .array(AttributeArray(values: array.values.map { $0.truncated(toLength: maxLength) }))
+    case let .set(set):
+      return .set(AttributeSet(labels: set.labels.mapValues { $0.truncated(toLength: maxLength) }))
+    default:
+      return self
+    }
   }
 }
 
