@@ -40,6 +40,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
+  var telemetryBarWindow: UIWindow?
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
     guard let windowScene = scene as? UIWindowScene else { return }
@@ -58,14 +59,23 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     settingsNavController.tabBarItem = UITabBarItem(title: nil, image: UIImage(systemName: "gearshape"), tag: 1)
     settingsNavController.interactivePopGestureRecognizer?.isEnabled = true
 
+    let timelineController = UIHostingController(rootView: TelemetryTimelineView())
+    timelineController.tabBarItem = UITabBarItem(title: nil, image: UIImage(systemName: "waveform.path.ecg"), tag: 2)
+
     let tabBarController = UITabBarController()
-    tabBarController.viewControllers = [homeNavController, settingsNavController]
+    tabBarController.viewControllers = [homeNavController, timelineController, settingsNavController]
+    TelemetryTimeline.shared.showTimeline = { [weak tabBarController] in
+      // A sheet would otherwise stay on top of the tab it switched to.
+      tabBarController?.presentedViewController?.dismiss(animated: true)
+      tabBarController?.selectedViewController = timelineController
+    }
     if IntegrationTestScenario.isEnabled {
       tabBarController.selectedViewController = settingsNavController
     }
 
     window?.rootViewController = tabBarController
     window?.makeKeyAndVisible()
+    telemetryBarWindow = TelemetryBarWindow(windowScene: windowScene)
     print("SceneDelegate: Window setup complete")
   }
 }
@@ -120,12 +130,20 @@ class HackerNewsViewController: UIViewController {
     titleLabel.text = "Hacker News"
     titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
     titleLabel.textAlignment = .left
-    navigationItem.leftBarButtonItem = UIBarButtonItem(customView: titleLabel)
+    let titleItem = UIBarButtonItem(customView: titleLabel)
+    if #available(iOS 26.0, *) {
+      titleItem.hidesSharedBackground = true
+    }
+    navigationItem.leftBarButtonItem = titleItem
 
     let segmentedControl = UISegmentedControl(items: FeedType.allCases.map(\.displayName))
     segmentedControl.selectedSegmentIndex = 0
     segmentedControl.addTarget(self, action: #selector(feedTypeChanged), for: .valueChanged)
-    navigationItem.rightBarButtonItem = UIBarButtonItem(customView: segmentedControl)
+    let feedTypeItem = UIBarButtonItem(customView: segmentedControl)
+    if #available(iOS 26.0, *) {
+      feedTypeItem.hidesSharedBackground = true
+    }
+    navigationItem.rightBarButtonItem = feedTypeItem
 
     tableView.delegate = self
     tableView.dataSource = self
@@ -659,7 +677,11 @@ class CommentsViewController: UIViewController {
     let segmentedControl = UISegmentedControl(items: CommentSortType.allCases.map(\.displayName))
     segmentedControl.selectedSegmentIndex = 1 // Default to "Hot"
     segmentedControl.addTarget(self, action: #selector(sortTypeChanged), for: .valueChanged)
-    navigationItem.rightBarButtonItem = UIBarButtonItem(customView: segmentedControl)
+    let sortTypeItem = UIBarButtonItem(customView: segmentedControl)
+    if #available(iOS 26.0, *) {
+      sortTypeItem.hidesSharedBackground = true
+    }
+    navigationItem.rightBarButtonItem = sortTypeItem
 
     tableView.delegate = self
     tableView.dataSource = self
