@@ -11,8 +11,10 @@ import OpenTelemetryProtocolExporterCommon
 import OpenTelemetryProtocolExporterHttp
 import OpenTelemetrySdk
 import ResourceExtension
+import ScreenInstrumentation
 import Sessions
 import Users
+import UIKit
 import URLSessionInstrumentation
 import Vitals
 
@@ -78,6 +80,23 @@ enum TelemetryConfig {
     IntegrationTestScenario.isEnabled ? IntegrationTestScenario.sessionConfig : SessionConfigStore.load()
   }
 
+  // Screen instrumentation reads these at install, so edits made in Settings are persisted by
+  // ScreenConfigStore and applied on next launch.
+  static var screenConfig: ScreenConfigStore.Values {
+    IntegrationTestScenario.isEnabled ? ScreenConfigStore.Values() : ScreenConfigStore.load()
+  }
+
+  static var screenInstrumentationConfiguration: ScreenInstrumentationConfiguration {
+    let config = screenConfig
+    return ScreenInstrumentationConfiguration(
+      recordsNavigation: config.recordsNavigation,
+      recordsTimeToFirstDraw: config.recordsTimeToFirstDraw,
+      uiKit: config.tracksUIKit
+        ? .init(bundle: config.uikitBundle.bundle, tracksHostingControllers: config.tracksHostingControllers)
+        : nil
+    )
+  }
+
   static var crashConfig: KSCrashInstrumentationConfig {
     IntegrationTestScenario.isEnabled ? IntegrationTestScenario.crashConfig : .default
   }
@@ -97,6 +116,7 @@ enum Telemetry {
   /// Spelled out because neither instrumentation exports its scope name.
   private static let scopesAboutThePast: Set<String> = ["io.opentelemetry.lifecycle", "io.opentelemetry.kscrash"]
 
+  @MainActor
   static func start() {
     OpenTelemetry.setDebugEnabled(true)
 
@@ -115,14 +135,19 @@ enum Telemetry {
     let tracesEndpoint = TelemetryConfig.tracesEndpoint
     let logsEndpoint = TelemetryConfig.logsEndpoint
 
+    let screenConfig = TelemetryConfig.screenConfig
     let spanExporter = OtlpHttpTraceExporter(endpoint: tracesEndpoint,
                                              envVarHeaders: TelemetryConfig.exporterHeaders)
+    var tracerProviderBuilder = TracerProviderBuilder()
+      .with(resource: resource)
+      .add(spanProcessor: SessionSpanProcessor())
+      .add(spanProcessor: UserSpanProcessor())
+      .add(spanProcessor: ScopeSkippingSpanProcessor(VitalsSpanProcessor(), skipping: scopesAboutThePast))
+    if screenConfig.stampsSpans {
+      tracerProviderBuilder = tracerProviderBuilder.add(spanProcessor: ScreenSpanProcessor())
+    }
     OpenTelemetry.registerTracerProvider(tracerProvider:
-      TracerProviderBuilder()
-        .with(resource: resource)
-        .add(spanProcessor: SessionSpanProcessor())
-        .add(spanProcessor: UserSpanProcessor())
-        .add(spanProcessor: ScopeSkippingSpanProcessor(VitalsSpanProcessor(), skipping: scopesAboutThePast))
+      tracerProviderBuilder
         .add(spanProcessor: BatchSpanProcessor(spanExporter: spanExporter))
         .build()
     )
@@ -130,19 +155,19 @@ enum Telemetry {
     let logExporter = OtlpHttpLogExporter(endpoint: logsEndpoint,
                                           envVarHeaders: TelemetryConfig.exporterHeaders)
     let batchLogProcessor = BatchLogRecordProcessor(logRecordExporter: logExporter)
+    let vitalsLogProcessor = ScopeSkippingLogRecordProcessor(
+      VitalsLogRecordProcessor(nextProcessor: batchLogProcessor),
+      skipping: scopesAboutThePast,
+      nextProcessor: batchLogProcessor
+    )
     OpenTelemetry.registerLoggerProvider(loggerProvider:
       LoggerProviderBuilder()
         .with(resource: resource)
         .with(processors: [
-          SessionLogRecordProcessor(
-            nextProcessor: UserLogRecordProcessor(
-              nextProcessor: ScopeSkippingLogRecordProcessor(
-                VitalsLogRecordProcessor(nextProcessor: batchLogProcessor),
-                skipping: scopesAboutThePast,
-                nextProcessor: batchLogProcessor
-              )
-            )
-          )
+          SessionLogRecordProcessor(nextProcessor: UserLogRecordProcessor(nextProcessor: screenConfig.stampsLogs
+            ? ScreenLogRecordProcessor(nextProcessor: vitalsLogProcessor)
+            : vitalsLogProcessor)),
+          ScreenStackLogRecordProcessor()
         ])
         .build()
     )
@@ -154,6 +179,11 @@ enum Telemetry {
     if !IntegrationTestScenario.installsAppLaunchLate {
       MincoreLaunchInstrumentation.install()
     }
+
+    // Installed after the providers are registered, because the first screen appears right
+    // after this returns. Swizzling UIViewController reports the UIKit screens; the Settings
+    // tab is SwiftUI and reports itself through .otelScreen in SettingsView.
+    ScreenInstrumentation.install(configuration: TelemetryConfig.screenInstrumentationConfiguration)
 
     // Installed after the session manager and logger provider are registered:
     // crashes from the previous run are reported on install, and each crash
@@ -300,5 +330,68 @@ enum SessionConfigStore {
       defaults.removeObject(forKey: maxLifetimeKey)
     }
     defaults.set(restorePersistedSession, forKey: restoreKey)
+  }
+}
+
+// Screen settings edited from the Settings tab. Read once at startup by
+// TelemetryConfig.screenInstrumentationConfiguration.
+enum ScreenConfigStore {
+  private static let key = "HackerNewsDemo.screen.config"
+
+  /// Which bundle's view controllers the UIKit front end reports.
+  enum UIKitBundle: String, Codable, CaseIterable {
+    case main
+    case uikit
+
+    var bundle: Bundle {
+      switch self {
+      case .main: .main
+      case .uikit: Bundle(for: UIViewController.self)
+      }
+    }
+
+    var label: String {
+      switch self {
+      case .main: "App"
+      case .uikit: "UIKit"
+      }
+    }
+  }
+
+  struct Values: Codable, Equatable {
+    var recordsNavigation = true
+    var recordsTimeToFirstDraw = true
+    var tracksUIKit = true
+    var uikitBundle = UIKitBundle.main
+    var tracksHostingControllers = false
+    var stampsSpans = true
+    var stampsLogs = true
+
+    init() {}
+
+    // Decodes field by field so a value saved before a field existed keeps its default.
+    init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      let defaults = Values()
+      recordsNavigation = try container.decodeIfPresent(Bool.self, forKey: .recordsNavigation) ?? defaults.recordsNavigation
+      recordsTimeToFirstDraw = try container.decodeIfPresent(Bool.self, forKey: .recordsTimeToFirstDraw) ?? defaults.recordsTimeToFirstDraw
+      tracksUIKit = try container.decodeIfPresent(Bool.self, forKey: .tracksUIKit) ?? defaults.tracksUIKit
+      uikitBundle = try container.decodeIfPresent(UIKitBundle.self, forKey: .uikitBundle) ?? defaults.uikitBundle
+      tracksHostingControllers = try container.decodeIfPresent(Bool.self, forKey: .tracksHostingControllers) ?? defaults.tracksHostingControllers
+      stampsSpans = try container.decodeIfPresent(Bool.self, forKey: .stampsSpans) ?? defaults.stampsSpans
+      stampsLogs = try container.decodeIfPresent(Bool.self, forKey: .stampsLogs) ?? defaults.stampsLogs
+    }
+  }
+
+  static func load() -> Values {
+    guard let data = UserDefaults.standard.data(forKey: key),
+          let values = try? JSONDecoder().decode(Values.self, from: data) else {
+      return Values()
+    }
+    return values
+  }
+
+  static func save(_ values: Values) {
+    UserDefaults.standard.set(try? JSONEncoder().encode(values), forKey: key)
   }
 }
