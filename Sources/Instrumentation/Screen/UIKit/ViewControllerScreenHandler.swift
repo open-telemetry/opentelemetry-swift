@@ -416,8 +416,8 @@
       return tracks
     }
 
-    /// The view controllers `container` shows as its screens, which leaves out a child the app
-    /// added to it with `addChild(_:)`.
+    /// The view controllers `container` shows as its screens. This can leave out a child the app
+    /// added with `addChild(_:)`, such as an overlay on a page view controller.
     static func screens(of container: UIViewController) -> [UIViewController] {
       switch container {
       case let navigation as UINavigationController: navigation.viewControllers
