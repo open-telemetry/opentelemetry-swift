@@ -312,6 +312,18 @@ final class TelemetryTimeline: ObservableObject {
     pausedSnapshot = isPaused ? nil : snapshot(takenAt: Date())
   }
 
+  /// Applies the records not yet applied, without waiting for the next flush, and moves a
+  /// paused tab's snapshot up to now. A paused tab stays paused.
+  @MainActor
+  func refresh() async {
+    await withCheckedContinuation { continuation in flushNow { continuation.resume() } }
+    if isPaused { pausedSnapshot = snapshot(takenAt: Date()) }
+  }
+
+  private func flushNow(then completion: @escaping () -> Void) {
+    processingQueue.async { [self] in process(then: completion) }
+  }
+
   /// Hands a span to the timeline. Safe to call from any thread.
   func enqueue(span: SpanData, change: Change) {
     enqueue(.span(span, change))
@@ -363,7 +375,7 @@ final class TelemetryTimeline: ObservableObject {
 
   /// Builds the entries off the main queue, where masking names and sorting attributes for
   /// thousands of records would stall the UI, then applies them on the main queue.
-  private func process() {
+  private func process(then completion: (() -> Void)? = nil) {
     pendingLock.lock()
     let batch = pending
     pending = []
@@ -372,7 +384,10 @@ final class TelemetryTimeline: ObservableObject {
     pendingLock.unlock()
 
     let built = batch.map(\.entry)
-    DispatchQueue.main.async { [self] in apply(built, generation: batchGeneration) }
+    DispatchQueue.main.async { [self] in
+      apply(built, generation: batchGeneration)
+      completion?()
+    }
   }
 
   private func apply(_ batch: [(entry: TimelineEntry, change: Change)], generation batchGeneration: Int) {

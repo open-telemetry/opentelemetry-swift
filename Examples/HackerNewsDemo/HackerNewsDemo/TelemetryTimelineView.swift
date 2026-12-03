@@ -177,6 +177,7 @@ struct TelemetryTimelineView: View {
         }
       }
       .environment(\.defaultMinListRowHeight, 0)
+      .refreshable { await timeline.refresh() }
       .navigationTitle("Telemetry")
       .navigationDestination(for: String.self) { id in
         TimelineEntryDetailView(entryId: id, path: $path)

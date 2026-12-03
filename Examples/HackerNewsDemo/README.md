@@ -69,6 +69,9 @@ log   ─▶ Session ─▶ User ─▶ Vitals ─▶ TimelineLogRecordProcessor
 `togglePause()`
 : Freezes or resumes the tab.
 
+`refresh()`
+: Applies records not yet applied, without waiting for the next flush, and moves a paused tab's snapshot up to now. The tab stays paused. Pulling down on the tab calls it.
+
 `clear()`
 : Empties the window, the statistics and any records not yet applied. A paused tab stays paused.
 
