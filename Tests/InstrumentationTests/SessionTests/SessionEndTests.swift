@@ -283,6 +283,29 @@ final class SessionEndTests: XCTestCase {
                    persistence.persistedSessionId.map { .string($0) })
   }
 
+  func testResetQueuedBehindABlockedCallbackPublishesOnlyAfterItsSave() throws {
+    let (records, persistedAtEmission) = try publishTransitionQueuedBehindABlockedCallbackAndWriter(
+      { $0.resetSession() }, expectedRecords: 5)
+
+    XCTAssertEqual(records.map(\.eventName), [SessionConstants.sessionStartEvent,
+                                              SessionConstants.sessionEndEvent, SessionConstants.sessionStartEvent,
+                                              SessionConstants.sessionEndEvent, SessionConstants.sessionStartEvent])
+    guard records.count == 5 else { return }
+    XCTAssertEqual(records[4].attributes[SemanticConventions.Session.id.rawValue],
+                   persistedAtEmission[4].map { .string($0) })
+  }
+
+  func testEndQueuedBehindABlockedCallbackPublishesOnlyAfterItsClear() throws {
+    let (records, persistedAtEmission) = try publishTransitionQueuedBehindABlockedCallbackAndWriter(
+      { $0.endSession() }, expectedRecords: 4)
+
+    XCTAssertEqual(records.map(\.eventName), [SessionConstants.sessionStartEvent,
+                                              SessionConstants.sessionEndEvent, SessionConstants.sessionStartEvent,
+                                              SessionConstants.sessionEndEvent])
+    guard records.count == 4 else { return }
+    XCTAssertNil(persistedAtEmission[3])
+  }
+
   func testEndPreservesFutureRecordAndKeepsSubsequentWritesBlocked() throws {
     let persistence = TestSessionPersistence()
     let saved = Session(id: "future-session", expireTime: Date(timeIntervalSinceNow: 1800))
@@ -597,6 +620,74 @@ final class SessionEndTests: XCTestCase {
     guard records.count == 4 else { return }
     XCTAssertEqual(records[0].attributes[SemanticConventions.Session.id.rawValue], records[1].attributes[SemanticConventions.Session.id.rawValue])
     XCTAssertEqual(records[2].attributes[SemanticConventions.Session.id.rawValue], records[3].attributes[SemanticConventions.Session.id.rawValue])
+  }
+
+  /// Queues `transition` while another reset's start-event callback is paused and an activity
+  /// refresh is blocked in its write, then resumes only the callback. Returns the records and the
+  /// persisted session id each one saw when it was emitted.
+  private func publishTransitionQueuedBehindABlockedCallbackAndWriter(
+    _ transition: @escaping @Sendable (SessionManager) -> Void,
+    expectedRecords: Int
+  ) throws -> (records: [ReadableLogRecord], persistedAtEmission: [String?]) {
+    let persistence = InspectingSessionPersistence()
+    let manager = try SessionManager(persistence: persistence)
+    let persistedAtEmission = ConcurrentCollector<String?>()
+    let startEvents = ConcurrentCounter()
+    let callbackEntered = DispatchSemaphore(value: 0)
+    let releaseCallback = DispatchSemaphore(value: 0)
+    let recorder = EndSessionLogRecordProcessor { record in
+      persistedAtEmission.append(persistence.persistedSessionId)
+      guard record.eventName == SessionConstants.sessionStartEvent else { return }
+      startEvents.increment()
+      guard startEvents.value == 2 else { return }
+      callbackEntered.signal()
+      XCTAssertEqual(releaseCallback.wait(timeout: .now() + 5), .success)
+    }
+    install(recorder, manager: manager)
+    manager.getSession()
+    let writesStarted = ConcurrentCounter()
+    let writerEntered = DispatchSemaphore(value: 0)
+    let releaseWriter = DispatchSemaphore(value: 0)
+    persistence.onWrite = {
+      writesStarted.increment()
+      guard writesStarted.value == 2 else { return }
+      writerEntered.signal()
+      XCTAssertEqual(releaseWriter.wait(timeout: .now() + 5), .success)
+    }
+    let resetReturned = expectation(description: "Reset returned")
+    let activitySaved = expectation(description: "Activity refresh saved")
+    let transitionReturned = DispatchSemaphore(value: 0)
+
+    DispatchQueue.global().async {
+      manager.resetSession()
+      resetReturned.fulfill()
+    }
+    XCTAssertEqual(callbackEntered.wait(timeout: .now() + 2), .success)
+    DispatchQueue.global().async {
+      manager.getSession()
+      activitySaved.fulfill()
+    }
+    XCTAssertEqual(writerEntered.wait(timeout: .now() + 2), .success)
+    DispatchQueue.global().async {
+      transition(manager)
+      transitionReturned.signal()
+    }
+    XCTAssertEqual(transitionReturned.wait(timeout: .now() + 3), .success)
+    releaseCallback.signal()
+    wait(for: [resetReturned], timeout: 3)
+
+    let publishedBeforeItsWrite = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      recorder.records.count == expectedRecords
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter().wait(for: [publishedBeforeItsWrite], timeout: 1), .timedOut,
+                   "The queued transition was published while its own persistence was still waiting")
+    releaseWriter.signal()
+    wait(for: [activitySaved], timeout: 3)
+    let drained = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      recorder.records.count == expectedRecords
+    }, object: nil)
+    wait(for: [drained], timeout: 3)
+    return (recorder.records, persistedAtEmission.values)
   }
 
   @discardableResult

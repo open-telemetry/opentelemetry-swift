@@ -10,13 +10,15 @@ import Foundation
 /// Sessions are extended on access and persisted through the configured storage implementation.
 public class SessionManager: @unchecked Sendable {
   private struct SessionTransition {
+    let id: UInt64
     let session: Session?
     let previousSessionToEnd: Session?
+    var isPersistenceAttempted = false
   }
 
   private struct SessionAccess {
     let session: Session
-    let shouldDrainEffects: Bool
+    let transitionId: UInt64?
   }
 
   private struct SessionCandidate {
@@ -35,6 +37,7 @@ public class SessionManager: @unchecked Sendable {
   private let effectDrainQueue = DispatchQueue(label: "io.opentelemetry.sessions.effects")
   private var pendingTransitions: [SessionTransition] = []
   private var isDrainingEffects = false
+  private var nextTransitionId: UInt64 = 0
   private var isCreatingSession = false
   private var sessionCreatorThread: ObjectIdentifier?
 
@@ -123,15 +126,12 @@ public class SessionManager: @unchecked Sendable {
           session = nextSession
           persistedPreviousSession = nil
         }
-        let shouldDrainEffects = enqueueTransition(SessionTransition(
-          session: nextSession,
-          previousSessionToEnd: previousSessionToEnd
-        ))
-        return SessionAccess(session: nextSession, shouldDrainEffects: shouldDrainEffects)
+        let transitionId = enqueueTransition(session: nextSession, previousSessionToEnd: previousSessionToEnd)
+        return SessionAccess(session: nextSession, transitionId: transitionId)
       }
     }()
 
-    sessionStore.persistRequestedChanges(then: access.shouldDrainEffects ? { [self] in drainClaimedTransition() } : nil)
+    sessionStore.persistRequestedChanges(then: publishAfterPersistence(of: access.transitionId))
     return access.session
   }
 
@@ -142,8 +142,8 @@ public class SessionManager: @unchecked Sendable {
   /// attribution, start a fresh session without a previous-session link.
   /// This does not pause telemetry collection.
   public func endSession() {
-    let shouldDrainEffects = sessionMutationLock.withLock {
-      guard let previousSession = lock.withLock({ session ?? persistedPreviousSession }) else { return false }
+    let transitionId: UInt64? = sessionMutationLock.withLock {
+      guard let previousSession = lock.withLock({ session ?? persistedPreviousSession }) else { return nil }
       let previousSessionToEnd = previousSession.isExpired()
         ? previousSession
         : endedSession(previousSession, at: Date())
@@ -152,10 +152,10 @@ public class SessionManager: @unchecked Sendable {
         session = nil
         persistedPreviousSession = nil
       }
-      return enqueueTransition(SessionTransition(session: nil, previousSessionToEnd: previousSessionToEnd))
+      return enqueueTransition(session: nil, previousSessionToEnd: previousSessionToEnd)
     }
 
-    sessionStore.persistRequestedChanges(then: shouldDrainEffects ? { [self] in drainClaimedTransition() } : nil)
+    sessionStore.persistRequestedChanges(then: publishAfterPersistence(of: transitionId))
   }
 
   /// Gets the current session without extending its inactivity deadline
@@ -271,15 +271,12 @@ public class SessionManager: @unchecked Sendable {
           session = nextSession
           persistedPreviousSession = nil
         }
-        let shouldDrainEffects = enqueueTransition(SessionTransition(
-          session: nextSession,
-          previousSessionToEnd: previousSession
-        ))
-        return SessionAccess(session: nextSession, shouldDrainEffects: shouldDrainEffects)
+        let transitionId = enqueueTransition(session: nextSession, previousSessionToEnd: previousSession)
+        return SessionAccess(session: nextSession, transitionId: transitionId)
       }
     }()
 
-    sessionStore.persistRequestedChanges(then: access.shouldDrainEffects ? { [self] in drainClaimedTransition() } : nil)
+    sessionStore.persistRequestedChanges(then: publishAfterPersistence(of: access.transitionId))
     return access.session
   }
 
@@ -293,7 +290,7 @@ public class SessionManager: @unchecked Sendable {
     let updatedSession = refreshedSession(session: currentSession, at: now)
     sessionStore.requestScheduledSave(session: updatedSession)
     lock.withLock { session = updatedSession }
-    return SessionAccess(session: updatedSession, shouldDrainEffects: false)
+    return SessionAccess(session: updatedSession, transitionId: nil)
   }
 
   private func currentActiveSession() -> Session? {
@@ -332,14 +329,36 @@ public class SessionManager: @unchecked Sendable {
     return isCreatingSession && sessionCreatorThread == ObjectIdentifier(Thread.current)
   }
 
-  /// Enqueues a transition and claims its drain while a state transition holds `sessionMutationLock`.
-  /// Transition draining never acquires `lock` while holding `effectsLock`.
-  private func enqueueTransition(_ transition: SessionTransition) -> Bool {
+  /// Queues a transition while a state transition holds `sessionMutationLock`. It is published
+  /// once its own persistence attempt and those of every earlier transition have happened.
+  private func enqueueTransition(session: Session?, previousSessionToEnd: Session?) -> UInt64 {
     return effectsLock.withLock {
-      pendingTransitions.append(transition)
-      guard !isDrainingEffects else { return false }
+      nextTransitionId += 1
+      pendingTransitions.append(SessionTransition(id: nextTransitionId,
+                                                  session: session,
+                                                  previousSessionToEnd: previousSessionToEnd))
+      return nextTransitionId
+    }
+  }
+
+  /// The work to run after the persistence attempt for `transitionId`.
+  private func publishAfterPersistence(of transitionId: UInt64?) -> (() -> Void)? {
+    return transitionId.map { id in { [self] in publishTransitions(afterPersisting: id) } }
+  }
+
+  /// Marks a transition's persistence as attempted, then publishes the transitions now ready
+  /// unless another caller is already publishing them.
+  private func publishTransitions(afterPersisting transitionId: UInt64) {
+    let isClaimed = effectsLock.withLock {
+      if let index = pendingTransitions.firstIndex(where: { $0.id == transitionId }) {
+        pendingTransitions[index].isPersistenceAttempted = true
+      }
+      guard !isDrainingEffects, pendingTransitions.first?.isPersistenceAttempted == true else { return false }
       isDrainingEffects = true
       return true
+    }
+    if isClaimed {
+      drainClaimedTransition()
     }
   }
 
@@ -352,9 +371,11 @@ public class SessionManager: @unchecked Sendable {
     publish(transition)
 
     let shouldContinue = effectsLock.withLock {
-      guard pendingTransitions.isEmpty else { return true }
-      isDrainingEffects = false
-      return false
+      guard pendingTransitions.first?.isPersistenceAttempted == true else {
+        isDrainingEffects = false
+        return false
+      }
+      return true
     }
     if shouldContinue {
       effectDrainQueue.async { [self] in drainRemainingTransitions() }
@@ -368,10 +389,12 @@ public class SessionManager: @unchecked Sendable {
     }
   }
 
-  /// Returns the next transition or releases the drain claim atomically with the empty check.
+  /// Returns the next transition whose persistence was attempted, or releases the drain claim
+  /// atomically with that check. A transition still waiting for its write is published by the
+  /// caller that attempts it.
   private func takeNextTransitionOrReleaseClaim() -> SessionTransition? {
     return effectsLock.withLock {
-      guard !pendingTransitions.isEmpty else {
+      guard pendingTransitions.first?.isPersistenceAttempted == true else {
         isDrainingEffects = false
         return nil
       }
