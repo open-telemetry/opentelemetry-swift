@@ -130,12 +130,20 @@ class HackerNewsViewController: UIViewController {
     titleLabel.text = "Hacker News"
     titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
     titleLabel.textAlignment = .left
-    navigationItem.leftBarButtonItem = UIBarButtonItem(customView: titleLabel)
+    let titleItem = UIBarButtonItem(customView: titleLabel)
+    if #available(iOS 26.0, *) {
+      titleItem.hidesSharedBackground = true
+    }
+    navigationItem.leftBarButtonItem = titleItem
 
     let segmentedControl = UISegmentedControl(items: FeedType.allCases.map(\.displayName))
     segmentedControl.selectedSegmentIndex = 0
     segmentedControl.addTarget(self, action: #selector(feedTypeChanged), for: .valueChanged)
-    navigationItem.rightBarButtonItem = UIBarButtonItem(customView: segmentedControl)
+    let feedTypeItem = UIBarButtonItem(customView: segmentedControl)
+    if #available(iOS 26.0, *) {
+      feedTypeItem.hidesSharedBackground = true
+    }
+    navigationItem.rightBarButtonItem = feedTypeItem
 
     tableView.delegate = self
     tableView.dataSource = self
@@ -669,7 +677,11 @@ class CommentsViewController: UIViewController {
     let segmentedControl = UISegmentedControl(items: CommentSortType.allCases.map(\.displayName))
     segmentedControl.selectedSegmentIndex = 1 // Default to "Hot"
     segmentedControl.addTarget(self, action: #selector(sortTypeChanged), for: .valueChanged)
-    navigationItem.rightBarButtonItem = UIBarButtonItem(customView: segmentedControl)
+    let sortTypeItem = UIBarButtonItem(customView: segmentedControl)
+    if #available(iOS 26.0, *) {
+      sortTypeItem.hidesSharedBackground = true
+    }
+    navigationItem.rightBarButtonItem = sortTypeItem
 
     tableView.delegate = self
     tableView.dataSource = self
