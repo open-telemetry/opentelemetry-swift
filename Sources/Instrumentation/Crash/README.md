@@ -78,6 +78,7 @@ Crashes are reported on the next launch as log events with:
 - `exception.message`: the most descriptive text KSCrash recorded, see below
 - `exception.stacktrace`: Apple-format crash report, see [Report size](#report-size)
 - `session.id` / `session.previous_id`: the session that was current when the crash happened
+- `crash.context.recovered`: `true` when the session above is the crashed run's, `false` when it could not be recovered and describes the launch that reported the crash instead
 
 `exception.type` and `exception.message` are read from KSCrash's structured report (its `Report` model), not parsed from the Apple-format text.
 
@@ -102,4 +103,4 @@ See [Examples](#examples) for what real crashes are reported as.
 
 ## Session Integration
 
-Works with `Sessions` instrumentation to capture session context at crash time: every session start updates the context KSCrash stores with a crash. When a stored crash is reported, its original session id, previous session id and timestamp are restored, so the crash is attributed to the session it happened in rather than the one that reports it. If the context cannot be recovered, the crash is timestamped when it is reported and gets the current session.
+Works with `Sessions` instrumentation to capture session context at crash time: every session start updates the context KSCrash stores with a crash. When a stored crash is reported, its original session id, previous session id and timestamp are restored, so the crash is attributed to the session it happened in rather than the one that reports it. If the session cannot be recovered, the crash gets the current session and has `crash.context.recovered` set to `false`. It keeps the time it happened whenever the report has it, and is timestamped when it is reported only when it doesn't.

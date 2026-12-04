@@ -58,14 +58,14 @@ public class KSCrashInstrumentation: Instrumentation {
     set { installLock.withLock { _maxStackTraceBytes = newValue } }
   }
 
-  // Only `userInfo` is written after install, and only from `queue`.
+  // Only the crash context in its user info is written after install, and only from `queue`.
   nonisolated(unsafe) static let reporter = KSCrash.shared
   // Mutated only from `queue`.
   nonisolated(unsafe) static var observers: [NSObjectProtocol] = []
 
-  // Single serial queue is the only writer of `reporter.userInfo` and the
-  // only mutator of `observers`. Anything that touches that state must hop
-  // onto this queue.
+  // Single serial queue is the only writer of the crash context in
+  // `reporter`'s user info and the only mutator of `observers`. Anything
+  // that touches that state must hop onto this queue.
   static let queue = DispatchQueue(label: "io.opentelemetry.kscrash", qos: .utility)
   // Guards `_isInstalled`, `_maxStackTraceBytes` and `_installedConfig`, and makes the install()
   // check-then-set on `_isInstalled` one step.
@@ -76,6 +76,9 @@ public class KSCrashInstrumentation: Instrumentation {
   private static var installedConfig: KSCrashInstrumentationConfig {
     installLock.withLock { _installedConfig }
   }
+
+  // No semantic convention covers this yet, so the key is defined here.
+  static let contextRecoveredKey = "crash.context.recovered"
 
   private static var logger: Logger {
     OpenTelemetry.instance.loggerProvider.get(instrumentationScopeName: "io.opentelemetry.kscrash")
@@ -120,7 +123,7 @@ public class KSCrashInstrumentation: Instrumentation {
     }
 
     // Registered before returning, otherwise a session that starts right after
-    // install would never reach `reporter.userInfo` and a crash in it would be
+    // install would never reach the crash context and a crash in it would be
     // reported without its session. Run on `queue`, outside `installLock`,
     // because `observers` belongs to `queue` and work there reads install state.
     queue.sync {
@@ -128,7 +131,7 @@ public class KSCrashInstrumentation: Instrumentation {
     }
 
     // Hand off remaining setup to the serial queue so all later writes to
-    // `reporter.userInfo` and `observers` happen from the same context.
+    // the crash context and `observers` happen from the same context.
     queue.async {
       cacheCrashContext()
       processStoredCrashes()
@@ -152,19 +155,12 @@ public class KSCrashInstrumentation: Instrumentation {
     observers.append(sessionObserver)
   }
 
-  /// Must run on `queue`. Sole writer of `reporter.userInfo`.
+  /// Must run on `queue`. Sole writer of the crash context in `reporter`'s user info.
+  /// A nil value removes the key, so a session without a predecessor doesn't keep the last one's.
   static func cacheCrashContext(session: Session? = nil) {
-    var userInfo: [String: Any] = [:]
-
-    let sessionManager = SessionManagerProvider.getInstance()
-    if let session = session ?? sessionManager.peekSession() {
-      userInfo[SemanticConventions.Session.id.rawValue] = session.id
-      if let prevSessionId = session.previousId {
-        userInfo[SemanticConventions.Session.previousId.rawValue] = prevSessionId
-      }
-    }
-
-    reporter.userInfo = userInfo
+    let session = session ?? SessionManagerProvider.getInstance().peekSession()
+    reporter.setUserInfo(session?.id, forKey: SemanticConventions.Session.id.rawValue)
+    reporter.setUserInfo(session?.previousId, forKey: SemanticConventions.Session.previousId.rawValue)
   }
 
   /// Report cached crashes from KSCrash store (just a local file).
@@ -212,7 +208,7 @@ public class KSCrashInstrumentation: Instrumentation {
     // first so any that the report style shows are readable.
     let filter = CrashReportFilterPipeline(filters: [
       CrashReportFilterDemangle(),
-      CrashReportFilterAppleFmt(reportStyle: installedConfig.reportStyle),
+      CrashReportFilterAppleFmt(reportStyle: installedConfig.reportStyle)
     ])
     filter.filterReports([crashReport]) { reports, _ in
       let appleFormatReport = UTF8Truncation.truncate(
@@ -260,29 +256,31 @@ public class KSCrashInstrumentation: Instrumentation {
     return "\(exceptionType) at \(module) + \(offset)"
   }
 
-  /// If sessionId and timestamp can be recovered, then attempt to restore original context.
-  /// However, if user session context cannot be recovered, then we use the current timestamp
-  /// and let sessions id processors do their work. For this edge case, users can look
-  /// at the current `session.previous_id` to see if the previous session had crashed.
+  /// Restores the crashed run's time and session from a KSCrash report.
+  /// The two are read separately: the report keeps the time KSCrash wrote whenever it can be read,
+  /// even when the session can't be. `crash.context.recovered` says whether the session was
+  /// recovered. When it wasn't, the session processors attach the current session, and users can
+  /// look at its `session.previous_id` to see whether the previous session crashed.
   static func recoverCrashContext(from rawCrash: [String: Any],
                                   log: LogRecordBuilder,
                                   attributes: [String: AttributeValue]) -> [String: AttributeValue] {
-    guard let report = rawCrash["report"] as? [String: Any],
-          let timestampString = report["timestamp"] as? String,
-          let timestamp = timestampFormatter.date(from: timestampString),
-          let userInfo = rawCrash["user"] as? [String: Any],
-          let sessionId = userInfo[SemanticConventions.Session.id.rawValue] as? String else {
-      _ = log.setTimestamp(Date())
-      return attributes
-    }
+    let report = rawCrash["report"] as? [String: Any]
+    let crashTime = (report?["timestamp"] as? String).flatMap { timestampFormatter.date(from: $0) }
+    let userInfo = rawCrash["user"] as? [String: Any]
+    let sessionId = userInfo?[SemanticConventions.Session.id.rawValue] as? String
+
+    _ = log.setTimestamp(crashTime ?? Date())
     var mutatedAttributes = attributes
+    mutatedAttributes[contextRecoveredKey] = AttributeValue.bool(sessionId != nil)
+    guard let sessionId else {
+      return mutatedAttributes
+    }
 
     // required attributes for recovery
-    _ = log.setTimestamp(timestamp)
     mutatedAttributes[SemanticConventions.Session.id.rawValue] = AttributeValue.string(sessionId)
 
-    // `session.previous_id` is also nice-to-have, and may not even exist if there was no previous session
-    if let previousSessionId = userInfo[SemanticConventions.Session.previousId.rawValue] as? String {
+    // `session.previous_id` may not exist if there was no previous session
+    if let previousSessionId = userInfo?[SemanticConventions.Session.previousId.rawValue] as? String {
       mutatedAttributes[SemanticConventions.Session.previousId.rawValue] = AttributeValue.string(previousSessionId)
     }
 

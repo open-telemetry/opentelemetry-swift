@@ -35,18 +35,61 @@ final class KSCrashInstrumentationTests: XCTestCase {
     super.tearDown()
   }
 
-  func testCacheCrashContext() {
+  /// Writes a non-fatal report and returns its `user` section, where KSCrash merges the cached
+  /// crash context. KSCrash keeps no readable copy of it, so a report is the only way to see it.
+  static func reportedUserInfo() -> [String: Any]? {
+    guard let store = KSCrashInstrumentation.reporter.reportStore else {
+      return nil
+    }
+    // Stored crashes from install are processed on `queue`; let them finish so they don't race.
+    KSCrashInstrumentation.queue.sync {}
+    let existingIDs = Set(store.reportIDs.compactMap { $0 as? Int64 })
+    KSCrashInstrumentation.reporter.reportUserException(
+      "crash-context-probe",
+      reason: nil,
+      language: nil,
+      lineOfCode: nil,
+      stackTrace: nil,
+      logAllThreads: false,
+      terminateProgram: false
+    )
+    let newIDs = store.reportIDs.compactMap { $0 as? Int64 }.filter { !existingIDs.contains($0) }
+    defer { newIDs.forEach { store.deleteReport(with: $0) } }
+    guard let id = newIDs.first, let report = store.report(for: id) else {
+      return nil
+    }
+    return report.value["user"] as? [String: Any]
+  }
+
+  // Sorts after `testInstallMethod`: KSCrash only records the crash context once installed.
+  func testReporterCachesCrashContext() {
+    KSCrashInstrumentation.install(config: Self.testConfig())
     let session = Session(
       id: "cache-session-id",
       expireTime: Date(timeIntervalSinceNow: 1800),
       previousId: "cache-prev-id"
     )
 
-    KSCrashInstrumentation.cacheCrashContext(session: session)
+    KSCrashInstrumentation.queue.sync { KSCrashInstrumentation.cacheCrashContext(session: session) }
 
-    let userInfo = KSCrashInstrumentation.reporter.userInfo as? [String: String]
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue], "cache-session-id")
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.previousId.rawValue], "cache-prev-id")
+    let userInfo = Self.reportedUserInfo()
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue] as? String, "cache-session-id")
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.previousId.rawValue] as? String, "cache-prev-id")
+  }
+
+  func testReporterDropsStalePreviousSessionId() {
+    KSCrashInstrumentation.install(config: Self.testConfig())
+    let first = Session(id: "first-session", expireTime: Date(timeIntervalSinceNow: 1800), previousId: "older-session")
+    let second = Session(id: "second-session", expireTime: Date(timeIntervalSinceNow: 1800))
+
+    KSCrashInstrumentation.queue.sync {
+      KSCrashInstrumentation.cacheCrashContext(session: first)
+      KSCrashInstrumentation.cacheCrashContext(session: second)
+    }
+
+    let userInfo = Self.reportedUserInfo()
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue] as? String, "second-session")
+    XCTAssertNil(userInfo?[SemanticConventions.Session.previousId.rawValue])
   }
 
   func testReporterConfiguration() {
@@ -151,6 +194,19 @@ final class KSCrashInstrumentationTests: XCTestCase {
 
     XCTAssertEqual(result[SemanticConventions.Session.id.rawValue]?.description, "test-session-id")
     XCTAssertEqual(result[SemanticConventions.Session.previousId.rawValue]?.description, "test-prev-session-id")
+    XCTAssertEqual(result[KSCrashInstrumentation.contextRecoveredKey], .bool(true))
+    XCTAssertEqual(mockLogBuilder.timestamp?.timeIntervalSince1970 ?? 0, 1761687535.554842, accuracy: 0.001)
+  }
+
+  func testTimestampIsKeptWhenOnlyTheSessionIsMissing() {
+    let builder = MockLogRecordBuilder()
+    let rawCrash: [String: Any] = ["report": ["timestamp": "2025-10-28T21:38:55.554842Z"]]
+
+    let result = KSCrashInstrumentation.recoverCrashContext(from: rawCrash, log: builder, attributes: [:])
+
+    XCTAssertEqual(result[KSCrashInstrumentation.contextRecoveredKey], .bool(false))
+    XCTAssertNil(result[SemanticConventions.Session.id.rawValue])
+    XCTAssertEqual(builder.timestamp?.timeIntervalSince1970 ?? 0, 1761687535.554842, accuracy: 0.001)
   }
 
   func testRecoverCrashContextNoSessionId() {
@@ -159,6 +215,7 @@ final class KSCrashInstrumentationTests: XCTestCase {
 
     let result = KSCrashInstrumentation.recoverCrashContext(from: [:], log: mockLogBuilder, attributes: initialAttributes)
     XCTAssertNil(result[SemanticConventions.Session.id.rawValue])
+    XCTAssertEqual(result[KSCrashInstrumentation.contextRecoveredKey], .bool(false))
   }
 
   func testRecoverCrashContextMissingPreviousSessionId() {
@@ -180,7 +237,33 @@ final class KSCrashInstrumentationTests: XCTestCase {
     XCTAssertNil(result[SemanticConventions.Session.previousId.rawValue])
   }
 
+  // KSCrash stitches the run's user info into a non-fatal report when it writes it, so a later
+  // session rollover must not move the report to the new session.
+  func testNonFatalReportKeepsTheSessionItWasWrittenIn() {
+    KSCrashInstrumentation.install(config: Self.testConfig())
+    guard let store = KSCrashInstrumentation.reporter.reportStore else {
+      return XCTFail("no report store")
+    }
+    KSCrashInstrumentation.queue.sync {}
+    let first = Session(id: "first", expireTime: Date(timeIntervalSinceNow: 1800))
+    let second = Session(id: "second", expireTime: Date(timeIntervalSinceNow: 1800), previousId: "first")
+
+    KSCrashInstrumentation.queue.sync { KSCrashInstrumentation.cacheCrashContext(session: first) }
+    let existing = Set(store.reportIDs.compactMap { $0 as? Int64 })
+    KSCrashInstrumentation.reporter.reportUserException(
+      "nonfatal", reason: nil, language: nil, lineOfCode: nil,
+      stackTrace: nil, logAllThreads: false, terminateProgram: false
+    )
+    let ids = store.reportIDs.compactMap { $0 as? Int64 }.filter { !existing.contains($0) }
+    defer { ids.forEach { store.deleteReport(with: $0) } }
+    KSCrashInstrumentation.queue.sync { KSCrashInstrumentation.cacheCrashContext(session: second) }
+
+    let user = ids.first.flatMap { store.report(for: $0) }?.value["user"] as? [String: Any]
+    XCTAssertEqual(user?[SemanticConventions.Session.id.rawValue] as? String, "first")
+  }
+
   func testNotificationHandling() {
+    KSCrashInstrumentation.install(config: Self.testConfig())
     KSCrashInstrumentation.queue.sync { KSCrashInstrumentation.setupNotificationObservers() }
     defer {
       KSCrashInstrumentation.queue.sync {
@@ -197,11 +280,12 @@ final class KSCrashInstrumentationTests: XCTestCase {
     // The observer hops onto `queue`, so draining it makes the update visible.
     KSCrashInstrumentation.queue.sync {}
 
-    let userInfo = KSCrashInstrumentation.reporter.userInfo as? [String: String]
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue], "notification-session")
+    let userInfo = Self.reportedUserInfo()
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue] as? String, "notification-session")
   }
 
   func testSessionRolloverUpdatesCrashContext() throws {
+    KSCrashInstrumentation.install(config: Self.testConfig())
     KSCrashInstrumentation.queue.sync { KSCrashInstrumentation.setupNotificationObservers() }
     defer {
       KSCrashInstrumentation.queue.sync {
@@ -220,9 +304,9 @@ final class KSCrashInstrumentationTests: XCTestCase {
     // The observer hops onto `queue`, so draining it makes the update visible.
     KSCrashInstrumentation.queue.sync {}
 
-    let userInfo = KSCrashInstrumentation.reporter.userInfo as? [String: String]
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue], second.id)
-    XCTAssertEqual(userInfo?[SemanticConventions.Session.previousId.rawValue], first.id)
+    let userInfo = Self.reportedUserInfo()
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.id.rawValue] as? String, second.id)
+    XCTAssertEqual(userInfo?[SemanticConventions.Session.previousId.rawValue] as? String, first.id)
   }
 
   func testInstallMethod() {
@@ -253,30 +337,32 @@ final class InMemorySessionPersistence: SessionPersistence, @unchecked Sendable 
   }
 }
 
-class MockLogRecordBuilder: LogRecordBuilder {
+// The protocol's setters return `Self`: a setter returning `LogRecordBuilder` would not implement
+// the requirement, and the protocol's default (which records nothing) would run instead.
+final class MockLogRecordBuilder: LogRecordBuilder {
   var timestamp: Date?
   var attributes: [String: AttributeValue] = [:]
   var eventName: String?
 
-  func setTimestamp(_ timestamp: Date) -> LogRecordBuilder {
+  func setTimestamp(_ timestamp: Date) -> Self {
     self.timestamp = timestamp
     return self
   }
 
-  func setObservedTimestamp(_ timestamp: Date) -> LogRecordBuilder { return self }
-  func setEventName(_ name: String) -> LogRecordBuilder {
+  func setObservedTimestamp(_ timestamp: Date) -> Self { return self }
+  func setEventName(_ name: String) -> Self {
     eventName = name
     return self
   }
 
-  func setSeverity(_ severity: Severity) -> LogRecordBuilder { return self }
-  func setBody(_ body: AttributeValue) -> LogRecordBuilder { return self }
-  func setAttributes(_ attributes: [String: AttributeValue]) -> LogRecordBuilder {
+  func setSeverity(_ severity: Severity) -> Self { return self }
+  func setBody(_ body: AttributeValue) -> Self { return self }
+  func setAttributes(_ attributes: [String: AttributeValue]) -> Self {
     self.attributes = attributes
     return self
   }
 
-  func addAttribute(key: String, value: AttributeValue) -> LogRecordBuilder {
+  func addAttribute(key: String, value: AttributeValue) -> Self {
     attributes[key] = value
     return self
   }
