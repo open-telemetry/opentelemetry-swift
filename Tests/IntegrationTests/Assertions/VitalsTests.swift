@@ -142,10 +142,12 @@ final class PeriodicVitalsTests: XCTestCase {
     let event = try XCTUnwrap(events.first)
     let memory = try XCTUnwrap(event.record.attributes.int(memoryKey))
 
-    // The manager starts before the scene enters the foreground. Timers on a loaded runner can
-    // fire a few seconds late, but the reading still comes before a second window could end.
+    // The marker and the manager observe the same notification, in either order, so allow a
+    // little before two seconds; the unit tests check the delay exactly. Timers on a loaded
+    // runner can fire a few seconds late, but the reading still comes before a second window
+    // could end.
     let delay = Double(event.record.timeUnixNano) / 1e9 - Double(foreground.span.startTimeUnixNano) / 1e9
-    XCTAssertTrue((2 ... 2 * Scenario.vitalsEventIntervalSeconds + 2).contains(delay), "\(delay)")
+    XCTAssertTrue((1.9 ... 2 * Scenario.vitalsEventIntervalSeconds + 2).contains(delay), "\(delay)")
     XCTAssertTrue((1 << 20 ..< 1 << 33).contains(memory), "\(memory)")
     for key in [utilizationKey, usedKey, availableKey, countKey] {
       XCTAssertNil(event.record.attributes[key], key)

@@ -64,7 +64,7 @@ repo work together inside a real iOS app. The flow is:
      `launch_history`.
    - `vitals`: `--vitalsEventInterval 3` turns on periodic `app.vitals` events in
      three-second windows, which the other launches leave off so their logs don't keep a
-     session from timing out. A thread is busy for the first five seconds, so
+     session from timing out. A thread is busy for the first five seconds, then idle for eight, so
      `PeriodicVitalsTests` can check the memory-only event two seconds in, that each
      window is measured whole over about the interval, and that the busy windows show CPU use.
    - `app-start-mincore`: the simulator shares the Mac's page cache, so the

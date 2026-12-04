@@ -259,10 +259,10 @@ enum IntegrationTestScenario {
     case .vitals:
       DispatchQueue.global().async {
         // Busy across the first two windows, so they show CPU use well above zero, then idle
-        // until the second has ended.
+        // long enough for both to end, even with a slow launch and late timers.
         let busyUntil = Date().addingTimeInterval(5)
         while Date() < busyUntil {}
-        Thread.sleep(forTimeInterval: 3)
+        Thread.sleep(forTimeInterval: 8)
         span(tracer, probeSpanName).end()
         complete(tracer: tracer)
       }

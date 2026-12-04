@@ -164,8 +164,8 @@ final class PeriodicVitals: @unchecked Sendable {
     guard isCurrent(visit) else { return }
     let start = windowStart
     let end = sample()
-    var attributes = memoryAttributes()
     let time = Date()
+    var attributes = memoryAttributes()
     if let start {
       attributes.merge(cpuAttributes(from: start, to: end)) { $1 }
     }
