@@ -78,6 +78,10 @@ Each is `nil`, and its attribute left off, when there is no reading. No value st
 <dd>Seconds a memory reading is reused. Default 1.</dd>
 <dt><code>batteryExpiration</code></dt>
 <dd>Seconds a battery reading is reused. Default 1.</dd>
+<dt><code>periodicEvents</code></dt>
+<dd>Whether to emit <a href="#periodic-appvitals-events"><code>app.vitals</code> events</a> while the app is visible. Default <code>false</code>.</dd>
+<dt><code>periodicEventInterval</code></dt>
+<dd>Seconds in each <code>app.vitals</code> window. Default 30, least 1.</dd>
 </dl>
 
 A negative or undefined expiration counts as zero, which takes a new memory or battery reading every time.
@@ -88,7 +92,7 @@ A span takes the readings current when it starts, a log record those current whe
 
 No group is added that would take a span or record past its attribute count limit: the span's [`SpanLimits`](../../OpenTelemetrySdk/Trace/SpanLimits.swift), or the `LogLimits` passed to `VitalsLogRecordProcessor(nextProcessor:vitalsManager:logLimits:)`. A log record can't tell a processor its limits, so pass the ones the logger provider was built with. Groups that fit are added in the order CPU, thread, memory, battery.
 
-Readings are taken on demand, and each is shared by all the telemetry until it expires. No timer runs. On an iPhone 16 Pro Max (iOS 27.2.1), in a release build, returning cached readings costs about 0.09 µs, a new memory reading 1.0 µs, a new battery reading 1.2 µs, and starting and ending a span 1.9 µs, against 1.1 µs without the processor. The thread attributes account for about 0.5 µs of that. Apple warns that [`task_info`](https://developer.apple.com/documentation/os/os_proc_available_memory), the source of the memory reading, "is an expensive call".
+Readings are taken on demand, and each is shared by all the telemetry until it expires. No timer runs for stamping, even with [periodic events](#periodic-appvitals-events). On an iPhone 16 Pro Max (iOS 27.2.1), in a release build, returning cached readings costs about 0.09 µs, a new memory reading 1.0 µs, a new battery reading 1.2 µs, and starting and ending a span 1.9 µs, against 1.1 µs without the processor. The thread attributes account for about 0.5 µs of that. Apple warns that [`task_info`](https://developer.apple.com/documentation/os/os_proc_available_memory), the source of the memory reading, "is an expensive call".
 
 ### `process.cpu.*`
 
@@ -201,20 +205,48 @@ The processors stamp what is true now, so a record about an earlier time carries
 
 Metrics carry no readings. A metric of these would be aggregated across devices; stamped on a span, a reading keeps its session and its moment.
 
+## Periodic `app.vitals` events
+
+Stamping reads only when telemetry happens, so an idle app gets no CPU reading, and a launch none until a second has passed. With `periodicEvents` on, the manager also emits a log record event named `app.vitals` on a timer while the app is visible:
+
+```swift
+VitalsManagerProvider.register(vitalsManager: VitalsManager(configuration: VitalsConfig(periodicEvents: true)))
+```
+
+| When | Attributes | Timestamp |
+| ---- | ---------- | --------- |
+| At the end of each window of `periodicEventInterval`, 30 seconds by default | `process.cpu.utilization`, `process.cpu.used_time`, `process.cpu.available_time`, `cpu.logical_count` for the window; `process.memory.usage` at its end | The end of the window |
+| Two seconds after the app becomes visible, or after the manager starts in a visible app | `process.memory.usage` | The reading |
+
+<dl>
+<dt>Visibility</dt>
+<dd>Visible from <code>willEnterForegroundNotification</code> to <code>didEnterBackgroundNotification</code> of <code>UIApplication</code>, or <code>WKApplication</code> on watchOS, so an inactive app, such as one under Control Center, counts as visible. With several scenes, the app is visible until its last scene enters the background. On macOS, visible while <code>occlusionState</code> contains <code>.visible</code>. In an app extension, where the visibility can't be followed, no events are emitted, except in the WatchKit extension of a watch app built in two targets. Notifications posted off the main thread are ignored, as the system posts these on it.</dd>
+<dt>Windows</dt>
+<dd>A window starts when the app becomes visible, and the next one when it ends. A window the app was hidden in is dropped, with the memory reading still pending. A window over twice <code>periodicEventInterval</code> long means the timer was held up, as while the process is suspended, so its event carries memory only, and the next window starts from then. An idle window reports a utilization of 0.</dd>
+<dt>Readings</dt>
+<dd>Taken on a serial queue of utility priority, off the main thread, and from their own CPU window: stamping doesn't shorten it. <code>cpu</code> and <code>memory</code> apply: a reading that is off, or unavailable, is left off, and an event with no reading isn't emitted. <code>cpu.logical_count</code> is the count <code>process.cpu.available_time</code> was multiplied by, so the window's length is <code>process.cpu.available_time</code> divided by it.</dd>
+<dt>Logger</dt>
+<dd>The logger provider registered with <code>OpenTelemetry</code> when each event is emitted, with the instrumentation scope <code>io.opentelemetry.vitals</code>, so a provider registered after the manager is used. <code>VitalsLogRecordProcessor</code> adds the thread and battery to these events, but not CPU or memory, and reads neither for them.</dd>
+<dt>Stopping</dt>
+<dd>Events stop when the manager is released, such as when <code>VitalsManagerProvider</code> is given another one.</dd>
+<dt>Gaps</dt>
+<dd>A visit shorter than a window has no CPU reading. The event describes the process, not a span or a screen. A suspension that doesn't make the app hidden, and is shorter than a window, is counted as idle time. Each event is a log record, so with [Sessions](../Sessions/README.md) each event it emits counts as activity and refreshes the session's inactivity timeout. The watchOS, visionOS and Catalyst lifecycles have only been built, not run.</dd>
+</dl>
+
 ## Instance methods
 
 ### `VitalsManager`
 
 <dl>
 <dt><code>init(configuration:)</code></dt>
-<dd>Starts the first CPU window. Reads nothing else, and leaves battery monitoring alone, until the first span, record or property read.</dd>
+<dd>Starts the first CPU window. Reads nothing else, and leaves battery monitoring alone, until the first span, record or property read. With <code>periodicEvents</code>, also starts following the app's visibility for the <code>app.vitals</code> events.</dd>
 </dl>
 
 ### `VitalsConfig`
 
 <dl>
-<dt><code>init(cpu:memory:battery:thread:enablesBatteryMonitoring:cpuExpiration:memoryExpiration:batteryExpiration:)</code></dt>
-<dd>Every argument has a default. A reading that is off is never taken.</dd>
+<dt><code>init(cpu:memory:battery:thread:enablesBatteryMonitoring:cpuExpiration:memoryExpiration:batteryExpiration:periodicEvents:periodicEventInterval:)</code></dt>
+<dd>Every argument has a default. A reading that is off is never taken, for stamping or for events.</dd>
 </dl>
 
 ### `VitalsManagerProvider`
@@ -239,6 +271,7 @@ Upstream defines three of these names as metrics, not attributes, so the [federa
 | `hw.battery.charge`          | double  | `1`  | [Gauge](https://opentelemetry.io/docs/specs/semconv/hardware/battery/): "Remaining fraction of battery charge"                                                                                                     | No `hw.id`, as there is one battery                      |
 | `thread.id`                  | int     | —    | None: an [attribute](https://opentelemetry.io/docs/specs/semconv/registry/attributes/thread/), "Current 'managed' thread ID (as opposed to OS thread ID)"                                                          | The OS identifier, as Swift has no managed one           |
 | `thread.is_main`             | boolean | —    | None                                                                                                                                                                                                               | Federated                                                |
+| `cpu.logical_count`          | int     | —    | None: [`system.cpu.logical.count`](https://opentelemetry.io/docs/specs/semconv/system/system-metrics/) is a metric of the whole system                                                                            | On `app.vitals` only: the CPUs available to the process  |
 
 OpenTelemetry Android has no CPU reading. It puts [`battery.percent`](https://github.com/open-telemetry/opentelemetry-android/blob/main/semconv/model/android/registry.yaml), from 0 to 100, and `heap.free`, the free Java heap, on crash reports only. Neither is used here: the first differs in unit from the upstream name, and the second has no Apple counterpart.
 

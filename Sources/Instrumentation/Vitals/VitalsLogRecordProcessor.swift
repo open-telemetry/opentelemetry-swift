@@ -8,7 +8,8 @@ import OpenTelemetryApi
 import OpenTelemetrySdk
 
 /// Adds CPU, memory and battery readings, and the current thread, to every log record, then forwards it. A reading the
-/// record already carries is left alone, and a group of attributes that would pass `logLimits` is left off whole.
+/// record already carries is left alone, and a group of attributes that would pass `logLimits` is left off whole. An
+/// `app.vitals` event gets no CPU or memory readings, as it carries its own.
 public final class VitalsLogRecordProcessor: LogRecordProcessor {
   private let nextProcessor: LogRecordProcessor
   private let injectedManager: VitalsManager?
@@ -29,7 +30,9 @@ public final class VitalsLogRecordProcessor: LogRecordProcessor {
     var enhancedRecord = logRecord
     let manager = injectedManager ?? VitalsManagerProvider.getInstance()
     let capacity = logLimits.maxAttributeCount - logRecord.attributes.count
-    for (key, value) in manager.attributes(addingTo: logRecord.attributes, capacity: capacity) {
+    let isVitalsEvent = logRecord.eventName == PeriodicVitals.eventName
+      && logRecord.instrumentationScopeInfo.name == VitalsManager.instrumentationScopeName
+    for (key, value) in manager.attributes(addingTo: logRecord.attributes, capacity: capacity, process: !isVitalsEvent) {
       enhancedRecord.setAttribute(key: key, value: value)
     }
     nextProcessor.onEmit(logRecord: enhancedRecord)

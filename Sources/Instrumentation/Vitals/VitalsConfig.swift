@@ -33,6 +33,16 @@ public struct VitalsConfig: Sendable {
   /// How long a battery reading is reused, in seconds.
   public let batteryExpiration: TimeInterval
 
+  /// Whether to emit an `app.vitals` event with the CPU and memory readings at the end of every
+  /// `periodicEventInterval` while the app is visible, and one with memory only two seconds after it
+  /// becomes visible. Off by default. The readings are taken off the main thread, and follow `cpu`
+  /// and `memory`.
+  public let periodicEvents: Bool
+
+  /// The length of each `app.vitals` window, in seconds. Default 30. Values under a second, and
+  /// undefined ones, count as a second.
+  public let periodicEventInterval: TimeInterval
+
   /// A negative or undefined expiration counts as zero, which takes a new reading every time.
   public init(cpu: Bool = true,
               memory: Bool = true,
@@ -41,7 +51,9 @@ public struct VitalsConfig: Sendable {
               enablesBatteryMonitoring: Bool = true,
               cpuExpiration: TimeInterval = 1,
               memoryExpiration: TimeInterval = 1,
-              batteryExpiration: TimeInterval = 1) {
+              batteryExpiration: TimeInterval = 1,
+              periodicEvents: Bool = false,
+              periodicEventInterval: TimeInterval = 30) {
     self.cpu = cpu
     self.memory = memory
     self.battery = battery
@@ -50,5 +62,7 @@ public struct VitalsConfig: Sendable {
     self.cpuExpiration = cpuExpiration
     self.memoryExpiration = memoryExpiration
     self.batteryExpiration = batteryExpiration
+    self.periodicEvents = periodicEvents
+    self.periodicEventInterval = periodicEventInterval
   }
 }

@@ -244,6 +244,32 @@ final class VitalsProcessorTests: XCTestCase {
     XCTAssertEqual(next.shutdownTimeouts, [4])
   }
 
+  // MARK: - app.vitals
+
+  func testAnAppVitalsEventKeepsItsOwnReadingsAndGetsTheThreadAndBattery() {
+    let manager = makeManager()
+    let next = RecordingLogRecordProcessor()
+    let cpuReads = process.cpuReads
+    let memoryReads = process.memoryReads
+
+    VitalsLogRecordProcessor(nextProcessor: next, vitalsManager: manager)
+      .onEmit(logRecord: record([memoryKey: .int(7)], eventName: "app.vitals", scope: "io.opentelemetry.vitals"))
+
+    XCTAssertEqual(next.records.first?.attributes,
+                   expected.filter { !$0.key.hasPrefix("process.") }.merging([memoryKey: .int(7)]) { $1 })
+    XCTAssertEqual(process.cpuReads, cpuReads)
+    XCTAssertEqual(process.memoryReads, memoryReads)
+  }
+
+  func testAnAppVitalsRecordOfAnotherScopeIsStampedLikeAnyOther() {
+    let next = RecordingLogRecordProcessor()
+
+    VitalsLogRecordProcessor(nextProcessor: next, vitalsManager: makeManager())
+      .onEmit(logRecord: record(eventName: "app.vitals", scope: "other"))
+
+    XCTAssertEqual(next.records.first?.attributes, expected)
+  }
+
   // MARK: - Helpers
 
   private func span(_ processor: VitalsSpanProcessor,
@@ -259,11 +285,14 @@ final class VitalsProcessorTests: XCTestCase {
     try XCTUnwrap(span as? ReadableSpan).getAttributes()
   }
 
-  private func record(_ attributes: [String: AttributeValue] = [:]) -> ReadableLogRecord {
+  private func record(_ attributes: [String: AttributeValue] = [:],
+                      eventName: String? = nil,
+                      scope: String = "") -> ReadableLogRecord {
     ReadableLogRecord(resource: Resource(attributes: [:]),
-                      instrumentationScopeInfo: InstrumentationScopeInfo(),
+                      instrumentationScopeInfo: InstrumentationScopeInfo(name: scope),
                       timestamp: Date(),
-                      attributes: attributes)
+                      attributes: attributes,
+                      eventName: eventName)
   }
 }
 
