@@ -256,52 +256,35 @@ public class KSCrashInstrumentation: Instrumentation {
     return "\(exceptionType) at \(module) + \(offset)"
   }
 
-  /// If sessionId and timestamp can be recovered, then attempt to restore original context.
-  /// However, if user session context cannot be recovered, then we use the current timestamp
-  /// and let sessions id processors do their work. For this edge case, users can look
-  /// at the current `session.previous_id` to see if the previous session had crashed.
-  /// `crash.context.recovered` says which of the two happened.
+  /// Restores the crashed run's time and session from a KSCrash report.
+  /// The two are read separately: the report keeps the time KSCrash wrote whenever it can be read,
+  /// even when the session can't be. `crash.context.recovered` says whether the session was
+  /// recovered. When it wasn't, the session processors attach the current session, and users can
+  /// look at its `session.previous_id` to see whether the previous session crashed.
   static func recoverCrashContext(from rawCrash: [String: Any],
                                   log: LogRecordBuilder,
                                   attributes: [String: AttributeValue]) -> [String: AttributeValue] {
-    let context = RecoveredCrashContext(rawCrash: rawCrash)
+    let report = rawCrash["report"] as? [String: Any]
+    let crashTime = (report?["timestamp"] as? String).flatMap { timestampFormatter.date(from: $0) }
+    let userInfo = rawCrash["user"] as? [String: Any]
+    let sessionId = userInfo?[SemanticConventions.Session.id.rawValue] as? String
+
+    _ = log.setTimestamp(crashTime ?? Date())
     var mutatedAttributes = attributes
-    mutatedAttributes[contextRecoveredKey] = AttributeValue.bool(context != nil)
-    _ = log.setTimestamp(context?.timestamp ?? Date())
-    guard let context else {
+    mutatedAttributes[contextRecoveredKey] = AttributeValue.bool(sessionId != nil)
+    guard let sessionId else {
       return mutatedAttributes
     }
 
     // required attributes for recovery
-    mutatedAttributes[SemanticConventions.Session.id.rawValue] = AttributeValue.string(context.sessionId)
+    mutatedAttributes[SemanticConventions.Session.id.rawValue] = AttributeValue.string(sessionId)
 
-    // `session.previous_id` is also nice-to-have, and may not even exist if there was no previous session
-    if let previousSessionId = context.previousSessionId {
+    // `session.previous_id` may not exist if there was no previous session
+    if let previousSessionId = userInfo?[SemanticConventions.Session.previousId.rawValue] as? String {
       mutatedAttributes[SemanticConventions.Session.previousId.rawValue] = AttributeValue.string(previousSessionId)
     }
 
     return mutatedAttributes
-  }
-
-  /// The crashed run's time and session, read back from a KSCrash report.
-  private struct RecoveredCrashContext {
-    let timestamp: Date
-    let sessionId: String
-    let previousSessionId: String?
-
-    /// Nil unless both the timestamp and the session id can be recovered.
-    init?(rawCrash: [String: Any]) {
-      guard let report = rawCrash["report"] as? [String: Any],
-            let timestampString = report["timestamp"] as? String,
-            let timestamp = KSCrashInstrumentation.timestampFormatter.date(from: timestampString),
-            let userInfo = rawCrash["user"] as? [String: Any],
-            let sessionId = userInfo[SemanticConventions.Session.id.rawValue] as? String else {
-        return nil
-      }
-      self.timestamp = timestamp
-      self.sessionId = sessionId
-      previousSessionId = userInfo[SemanticConventions.Session.previousId.rawValue] as? String
-    }
   }
 }
 
