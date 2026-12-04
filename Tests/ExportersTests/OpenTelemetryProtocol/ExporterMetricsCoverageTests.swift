@@ -141,6 +141,27 @@ final class ExporterMetricsCoverageTests: XCTestCase {
     XCTAssertEqual(succeeded.reduce(0) { $0 + $1.value }, 0)
   }
 
+  func testFlushAttemptsAreCountedAsSeen() throws {
+    let collector = CapturingMetricExporter()
+    let provider = makeProvider(collector)
+    defer { _ = provider.shutdown() }
+    let client = DeferredHTTPClient()
+    let endpoint = URL(string: "http://localhost")!
+    let exporter = OtlpHttpTraceExporter(endpoint: endpoint, config: OtlpConfiguration(timeout: 0), meterProvider: provider, httpClient: client)
+
+    XCTAssertEqual(exporter.export(spans: [TelemetryFixtures.spanData()]), .failure)
+    try client.complete(.failure(URLError(.timedOut)))
+    XCTAssertEqual(exporter.flush(), .failure)
+
+    XCTAssertEqual(provider.forceFlush(), .success)
+    func total(_ name: String) -> Int {
+      (collector.captured.last { $0.name == name }?.data.points ?? [])
+        .compactMap { ($0 as? LongPointData)?.value }.reduce(0, +)
+    }
+    XCTAssertEqual(total("otlp.exporter.seen"), 2)
+    XCTAssertEqual(total("otlp.exporter.exported"), 2)
+  }
+
   private final class DeferredHTTPClient: HTTPClient {
     private var completion: ((Result<HTTPURLResponse, Error>) -> Void)?
 

@@ -81,7 +81,6 @@ public final class OtlpHttpTraceExporter: SpanExporter, @unchecked Sendable {
       }
     let request = base.createRequest(body: body, endpoint: base.endpoint)
     let timeout = min(explicitTimeout ?? TimeInterval.greatestFiniteMagnitude, base.config.timeout)
-    exporterMetrics?.addSeen(value: sendingSpans.count)
     let succeeded = base.send(request, timeout: timeout, metrics: exporterMetrics, count: sendingSpans.count,
                               onFailure: { [weak self] in self?.base.requeue(sendingSpans) })
     return succeeded ? .success : .failure

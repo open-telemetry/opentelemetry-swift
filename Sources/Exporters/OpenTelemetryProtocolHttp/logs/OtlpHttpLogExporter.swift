@@ -81,7 +81,6 @@ public final class OtlpHttpLogExporter: LogRecordExporter, @unchecked Sendable {
       }
     let request = base.createRequest(body: body, endpoint: base.endpoint)
     let timeout = min(explicitTimeout ?? TimeInterval.greatestFiniteMagnitude, base.config.timeout)
-    exporterMetrics?.addSeen(value: sendingLogRecords.count)
     let succeeded = base.send(request, timeout: timeout, metrics: exporterMetrics, count: sendingLogRecords.count,
                               onFailure: { [weak self] in self?.base.requeue(sendingLogRecords) })
     return succeeded ? .success : .failure

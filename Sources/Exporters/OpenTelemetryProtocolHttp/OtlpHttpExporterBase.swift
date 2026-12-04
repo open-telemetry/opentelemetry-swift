@@ -83,6 +83,7 @@ final class OtlpHttpExporterBase<Signal: Sendable>: @unchecked Sendable {
 
   func send(_ request: URLRequest, timeout: TimeInterval, metrics: ExporterMetrics?, count: Int,
             onSuccess: @escaping () -> Void = {}, onFailure: @escaping () -> Void = {}) -> Bool {
+    metrics?.addSeen(value: count)
     var request = request
     request.timeoutInterval = timeout
     let semaphore = DispatchSemaphore(value: 0)
@@ -99,7 +100,7 @@ final class OtlpHttpExporterBase<Signal: Sendable>: @unchecked Sendable {
       semaphore.signal()
     }
 
-    // Only the waiting caller records the outcome. A late response can still update the queue.
+    // Record exactly one outcome per export. A late response may still update the queue, never the metrics.
     if semaphore.wait(timeout: .now() + timeout) == .success, succeeded {
       metrics?.addSuccess(value: count)
       return true

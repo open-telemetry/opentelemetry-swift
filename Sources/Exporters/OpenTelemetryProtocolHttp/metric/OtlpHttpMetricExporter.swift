@@ -116,7 +116,6 @@ public final class OtlpHttpMetricExporter: MetricExporter, @unchecked Sendable {
       }
     let request = base.createRequest(body: body, endpoint: base.endpoint)
     let timeout = min(TimeInterval.greatestFiniteMagnitude, base.config.timeout)
-    exporterMetrics?.addSeen(value: sendingMetrics.count)
     let succeeded = base.send(request, timeout: timeout, metrics: exporterMetrics, count: sendingMetrics.count,
                               onFailure: { [weak self] in self?.base.requeue(sendingMetrics) })
     return succeeded ? .success : .failure
