@@ -72,17 +72,22 @@ final class SystemAppVisibility: AppVisibility, @unchecked Sendable {
 
   #if canImport(UIKit) && !os(watchOS)
     /// The app's notifications, which sum up its scenes: it enters the background when its last
-    /// scene does.
+    /// scene does. Read again once the app has finished launching: an app without scenes posts no
+    /// `willEnterForegroundNotification` on a cold launch, and may start the manager before
+    /// `UIApplication.shared` exists.
     static let changes: [(Notification.Name, Bool?)] = [
       (UIApplication.willEnterForegroundNotification, true),
-      (UIApplication.didEnterBackgroundNotification, false)
+      (UIApplication.didEnterBackgroundNotification, false),
+      (UIApplication.didFinishLaunchingNotification, nil)
     ]
 
     @MainActor
     static func readIsVisible() -> Bool? {
       // `UIApplication.shared` is unavailable in app extensions, so look it up dynamically, as
-      // AppLaunch does. An extension posts none of these notifications.
-      guard let application = UIApplication.value(forKeyPath: #keyPath(UIApplication.shared)) as? UIApplication else {
+      // AppLaunch does. An extension posts none of these notifications, and its host's state
+      // isn't its own.
+      guard Bundle.main.bundleURL.pathExtension != "appex",
+            let application = UIApplication.value(forKeyPath: #keyPath(UIApplication.shared)) as? UIApplication else {
         return nil
       }
       return application.applicationState != .background
