@@ -11,7 +11,9 @@ import OpenTelemetryApi
 @testable import Sessions
 @testable import Crash
 
-#if canImport(KSCrash)
+#if canImport(KSCrashRecording)
+  import KSCrashRecording
+#elseif canImport(KSCrash)
   import KSCrash
 #endif
 
@@ -233,6 +235,37 @@ final class KSCrashInstrumentationTests: XCTestCase {
 
   func testProcessStoredCrashes() {
     XCTAssertNoThrow(KSCrashInstrumentation.processStoredCrashes())
+  }
+
+  func testProcessStoredCrashesRemovesOrphanedRunSidecars() throws {
+    KSCrashInstrumentation.install(config: Self.testConfig())
+    KSCrashInstrumentation.queue.sync {}
+    let runID = String(cString: kscrash_getRunID())
+    let runSidecars = try XCTUnwrap(Self.runSidecarsDirectory(containing: runID))
+    let orphan = runSidecars.appendingPathComponent(UUID().uuidString.lowercased())
+    try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: orphan) }
+
+    KSCrashInstrumentation.queue.sync { KSCrashInstrumentation.processStoredCrashes() }
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: runSidecars.appendingPathComponent(runID).path))
+  }
+
+  /// KSCrash keeps no public copy of its install path, so find the `RunSidecars` directory that
+  /// holds this run's sidecars under its default location.
+  static func runSidecarsDirectory(containing runID: String) -> URL? {
+    let fileManager = FileManager.default
+    guard let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first,
+          let installs = try? fileManager.contentsOfDirectory(
+            at: caches.appendingPathComponent("KSCrash"),
+            includingPropertiesForKeys: nil
+          ) else {
+      return nil
+    }
+    return installs
+      .map { $0.appendingPathComponent("RunSidecars") }
+      .first { fileManager.fileExists(atPath: $0.appendingPathComponent(runID).path) }
   }
 }
 
