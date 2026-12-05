@@ -141,6 +141,8 @@ final class SessionStore: @unchecked Sendable {
   /// A caller acknowledges every follow-up it releases before running any of them, so the work
   /// for several changes starts as one batch.
   struct PersistenceFollowUp {
+    /// Follow-ups with the same owner share one `run`, such as one manager's publisher.
+    let owner: ObjectIdentifier
     let acknowledge: () -> Void
     let run: () -> Void
   }
@@ -158,18 +160,20 @@ final class SessionStore: @unchecked Sendable {
   /// Follow-ups for changes requested while another caller persists. Each waits until a write
   /// that includes its change has been attempted.
   private var followUpsAwaitingPersistence: [PersistenceFollowUp] = []
-  private var persistingThread: ObjectIdentifier?
-  /// Set when a storage observer requested a follow-up from inside a write, which a continuation
-  /// would repeat forever.
-  private var isReentrantFollowUpWaiting = false
+  /// Continuations scheduled since a claim last ended with nothing requested.
+  private var chainedContinuations = 0
   private let saveInterval: TimeInterval
   private let continuationQueue = DispatchQueue(label: "io.opentelemetry.sessions.persistence")
   private var saveTimer: Timer?
 
-  /// Writes one caller makes before handing the rest to `continuationQueue`, when other threads'
-  /// follow-ups wait, or to the retry timer. A storage observer that starts a session on every
-  /// write, as one can with a zero session timeout, would otherwise keep its caller writing forever.
+  /// Writes one caller makes before handing the rest to `continuationQueue`, when follow-ups wait,
+  /// or to the retry timer. A storage observer that starts a session on every write, as one can
+  /// with a zero session timeout, would otherwise keep its caller writing forever.
   static let maxWritesPerClaim = 4
+
+  /// Delay before the second chained continuation. Each later one waits twice as long, up to the
+  /// save interval, so follow-ups that every write requests back off instead of looping.
+  static let firstContinuationBackoff: TimeInterval = 0.001
 
   init(persistence: any SessionPersistence, saveInterval: TimeInterval = 30) {
     self.persistence = persistence
@@ -281,7 +285,6 @@ final class SessionStore: @unchecked Sendable {
         shouldClearLegacyAfterNextSave = false
         isRecordUnreadable = true
         isPersisting = true
-        persistingThread = ObjectIdentifier(Thread.current)
       } else {
         isWriteBlockedByFutureRecord = false
       }
@@ -382,15 +385,11 @@ final class SessionStore: @unchecked Sendable {
       if isPersisting {
         if let followUp {
           followUpsAwaitingPersistence.append(followUp)
-          if persistingThread == ObjectIdentifier(Thread.current) {
-            isReentrantFollowUpWaiting = true
-          }
         }
         return .deferred
       }
       guard isPersistenceRequested else { return .idle }
       isPersisting = true
-      persistingThread = ObjectIdentifier(Thread.current)
       return .claimed
     }
     switch claim {
@@ -413,15 +412,14 @@ final class SessionStore: @unchecked Sendable {
         if writes < Self.maxWritesPerClaim, let change = locked_takeRequestedChange() {
           attemptedFollowUps += followUpsAwaitingPersistence
           followUpsAwaitingPersistence = []
-          isReentrantFollowUpWaiting = false
           return (change, nil)
         }
         return (nil, locked_releasePersistenceClaim())
       }
       guard let change = next.change else {
-        let released = next.released ?? Release(followUps: [], timer: nil, shouldContinue: false)
-        if released.shouldContinue {
-          continuationQueue.async { [weak self] in
+        let released = next.released ?? Release(followUps: [], timer: nil, continuationDelay: nil)
+        if let delay = released.continuationDelay {
+          continuationQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.persistRequestedChanges()
           }
         }
@@ -453,25 +451,28 @@ final class SessionStore: @unchecked Sendable {
   private struct Release {
     let followUps: [PersistenceFollowUp]
     let timer: Timer?
-    let shouldContinue: Bool
+    let continuationDelay: TimeInterval?
   }
 
   /// Ends the caller's persistence. A change still requested stays queued with the follow-ups
-  /// waiting for it, and goes to a continuation when only other threads' follow-ups wait, or to
-  /// the retry timer. With nothing requested, no write will include the follow-ups, so they are
-  /// handed back.
+  /// waiting for it, and goes to a backed-off continuation when follow-ups wait, or to the retry
+  /// timer. With nothing requested, no write will include the follow-ups, so they are handed back.
   private func locked_releasePersistenceClaim() -> Release {
     isPersisting = false
-    persistingThread = nil
-    guard !isPersistenceRequested else {
-      if !followUpsAwaitingPersistence.isEmpty, !isReentrantFollowUpWaiting {
-        return Release(followUps: [], timer: nil, shouldContinue: true)
-      }
-      return Release(followUps: [], timer: locked_makeSaveTimerIfNeeded(), shouldContinue: false)
+    guard isPersistenceRequested else {
+      chainedContinuations = 0
+      let followUps = followUpsAwaitingPersistence
+      followUpsAwaitingPersistence = []
+      return Release(followUps: followUps, timer: nil, continuationDelay: nil)
     }
-    let followUps = followUpsAwaitingPersistence
-    followUpsAwaitingPersistence = []
-    return Release(followUps: followUps, timer: nil, shouldContinue: false)
+    guard !followUpsAwaitingPersistence.isEmpty else {
+      return Release(followUps: [], timer: locked_makeSaveTimerIfNeeded(), continuationDelay: nil)
+    }
+    let delay = chainedContinuations == 0
+      ? 0
+      : min(saveInterval, Self.firstContinuationBackoff * pow(2, Double(chainedContinuations - 1)))
+    chainedContinuations += 1
+    return Release(followUps: [], timer: nil, continuationDelay: delay)
   }
 
   private func finish(_ released: (followUps: [PersistenceFollowUp], timer: Timer?),
@@ -479,7 +480,10 @@ final class SessionStore: @unchecked Sendable {
     scheduleTimerOnMainIfNeeded(released.timer)
     let followUps = (followUp.map { [$0] } ?? []) + released.followUps
     followUps.forEach { $0.acknowledge() }
-    followUps.forEach { $0.run() }
+    var ranOwners = Set<ObjectIdentifier>()
+    for followUp in followUps where ranOwners.insert(followUp.owner).inserted {
+      followUp.run()
+    }
   }
 
   private func persist(_ change: PersistenceChange) -> Bool {

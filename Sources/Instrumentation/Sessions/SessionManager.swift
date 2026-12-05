@@ -344,7 +344,8 @@ public class SessionManager: @unchecked Sendable {
   /// The work to run after the persistence attempt for `transitionId`.
   private func publishAfterPersistence(of transitionId: UInt64?) -> SessionStore.PersistenceFollowUp? {
     return transitionId.map { id in
-      SessionStore.PersistenceFollowUp(acknowledge: { [self] in markPersistenceAttempted(of: id) },
+      SessionStore.PersistenceFollowUp(owner: ObjectIdentifier(self),
+                                       acknowledge: { [self] in markPersistenceAttempted(of: id) },
                                        run: { [self] in publishReadyTransitions() })
     }
   }
