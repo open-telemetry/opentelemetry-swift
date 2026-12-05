@@ -699,13 +699,14 @@ final class SessionStoreTests: XCTestCase {
       }
       observed.wait()
     }
-    defer { persistence.onWrite = nil }
 
     store.saveImmediately(session: Session(id: UUID().uuidString, expireTime: Date(timeIntervalSinceNow: 60)))
     Thread.sleep(forTimeInterval: 1)
 
-    XCTAssertLessThan(persistence.writeCount, 100,
-                      "A follow-up requested by every write kept scheduling immediate continuations")
+    withExtendedLifetime(store) {
+      XCTAssertLessThan(persistence.writeCount, 100,
+                        "A follow-up requested by every write kept scheduling immediate continuations")
+    }
   }
 
   private func decodeRecord() throws -> PersistedSessionRecord {
