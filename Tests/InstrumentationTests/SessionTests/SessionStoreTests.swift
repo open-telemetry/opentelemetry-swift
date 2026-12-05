@@ -683,10 +683,37 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(record.session.value, matchingSession)
   }
 
+  func testFollowUpsRequestedByEveryWriteFromAnotherQueueBackOff() {
+    let persistence = InspectingSessionPersistence()
+    let store = SessionStore(persistence: persistence)
+    let observerQueue = DispatchQueue(label: "session-write-observer")
+    persistence.onWrite = { [weak store] in
+      guard let store else { return }
+      let observed = DispatchSemaphore(value: 0)
+      observerQueue.async {
+        store.requestImmediateSave(session: Session(id: UUID().uuidString, expireTime: Date(timeIntervalSinceNow: 60)))
+        store.persistRequestedChanges(then: SessionStore.PersistenceFollowUp(owner: ObjectIdentifier(store),
+                                                                             acknowledge: {},
+                                                                             run: {}))
+        observed.signal()
+      }
+      observed.wait()
+    }
+
+    store.saveImmediately(session: Session(id: UUID().uuidString, expireTime: Date(timeIntervalSinceNow: 60)))
+    Thread.sleep(forTimeInterval: 1)
+
+    withExtendedLifetime(store) {
+      XCTAssertLessThan(persistence.writeCount, 100,
+                        "A follow-up requested by every write kept scheduling immediate continuations")
+    }
+  }
+
   private func decodeRecord() throws -> PersistedSessionRecord {
     let data = try XCTUnwrap(persistence.read())
     return try PropertyListDecoder().decode(PersistedSessionRecord.self, from: data)
   }
+
 }
 
 private struct UnknownDecisionRecord: Codable {
