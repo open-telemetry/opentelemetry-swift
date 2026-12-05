@@ -342,17 +342,25 @@ public class SessionManager: @unchecked Sendable {
   }
 
   /// The work to run after the persistence attempt for `transitionId`.
-  private func publishAfterPersistence(of transitionId: UInt64?) -> (() -> Void)? {
-    return transitionId.map { id in { [self] in publishTransitions(afterPersisting: id) } }
+  private func publishAfterPersistence(of transitionId: UInt64?) -> SessionStore.PersistenceFollowUp? {
+    return transitionId.map { id in
+      SessionStore.PersistenceFollowUp(acknowledge: { [self] in markPersistenceAttempted(of: id) },
+                                       run: { [self] in publishReadyTransitions() })
+    }
   }
 
-  /// Marks a transition's persistence as attempted, then publishes the transitions now ready
-  /// unless another caller is already publishing them.
-  private func publishTransitions(afterPersisting transitionId: UInt64) {
-    let isClaimed = effectsLock.withLock {
+  private func markPersistenceAttempted(of transitionId: UInt64) {
+    effectsLock.withLock {
       if let index = pendingTransitions.firstIndex(where: { $0.id == transitionId }) {
         pendingTransitions[index].isPersistenceAttempted = true
       }
+    }
+  }
+
+  /// Publishes the transitions whose persistence was attempted unless another caller is already
+  /// publishing them.
+  private func publishReadyTransitions() {
+    let isClaimed = effectsLock.withLock {
       guard !isDrainingEffects, pendingTransitions.first?.isPersistenceAttempted == true else { return false }
       isDrainingEffects = true
       return true

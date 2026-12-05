@@ -625,6 +625,96 @@ final class SessionEndTests: XCTestCase {
   /// Queues `transition` while another reset's start-event callback is paused and an activity
   /// refresh is blocked in its write, then resumes only the callback. Returns the records and the
   /// persisted session id each one saw when it was emitted.
+  func testEndRequestedDuringAClaimsLastWritePublishesOnlyAfterItsClear() throws {
+    let persistence = InspectingSessionPersistence()
+    let manager = try SessionManager(persistence: persistence)
+    let endsPublishedWhileStored = ConcurrentCollector<String>()
+    let recordPublished = DispatchSemaphore(value: 0)
+    let recorder = EndSessionLogRecordProcessor { record in
+      if record.eventName == SessionConstants.sessionEndEvent,
+         case let .string(endedId)? = record.attributes[SemanticConventions.Session.id.rawValue],
+         endedId == persistence.persistedSessionId {
+        endsPublishedWhileStored.append(endedId)
+      }
+      recordPublished.signal()
+    }
+    install(recorder, manager: manager)
+    manager.getSession()
+    let writesStarted = ConcurrentCounter()
+    let lastWriteEntered = DispatchSemaphore(value: 0)
+    let releaseLastWrite = DispatchSemaphore(value: 0)
+    persistence.onWrite = {
+      writesStarted.increment()
+      if writesStarted.value < SessionStore.maxWritesPerClaim {
+        manager.resetSession()
+      } else if writesStarted.value == SessionStore.maxWritesPerClaim {
+        lastWriteEntered.signal()
+        XCTAssertEqual(releaseLastWrite.wait(timeout: .now() + 5), .success)
+      }
+    }
+    let resetReturned = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      manager.resetSession()
+      resetReturned.signal()
+    }
+    XCTAssertEqual(lastWriteEntered.wait(timeout: .now() + 2), .success)
+
+    manager.endSession()
+    releaseLastWrite.signal()
+    XCTAssertEqual(resetReturned.wait(timeout: .now() + 3), .success)
+    for _ in 0 ..< 10 {
+      XCTAssertEqual(recordPublished.wait(timeout: .now() + 3), .success)
+    }
+
+    XCTAssertEqual(recorder.records.count, 10)
+    XCTAssertEqual(recorder.records.last?.eventName, SessionConstants.sessionEndEvent)
+    XCTAssertEqual(endsPublishedWhileStored.values, [],
+                   "The end was published before the clear that follows it was attempted")
+    XCTAssertNil(persistence.read())
+  }
+
+  func testTransitionsReleasedByAnotherCallersWritePublishOnlyOneOnThatCaller() throws {
+    let persistence = InspectingSessionPersistence()
+    let manager = try SessionManager(persistence: persistence)
+    let activitySaved = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) let activity = Thread {
+      manager.getSession()
+      activitySaved.signal()
+    }
+    let recordsOnActivityThread = ConcurrentCounter()
+    let recorder = EndSessionLogRecordProcessor { _ in
+      if Thread.current === activity {
+        recordsOnActivityThread.increment()
+      }
+    }
+    install(recorder, manager: manager)
+    manager.getSession()
+    let writesStarted = ConcurrentCounter()
+    let writerEntered = DispatchSemaphore(value: 0)
+    let releaseWriter = DispatchSemaphore(value: 0)
+    persistence.onWrite = {
+      writesStarted.increment()
+      guard writesStarted.value == 1 else { return }
+      writerEntered.signal()
+      XCTAssertEqual(releaseWriter.wait(timeout: .now() + 5), .success)
+    }
+    activity.start()
+    XCTAssertEqual(writerEntered.wait(timeout: .now() + 2), .success)
+    for _ in 0 ..< 3 {
+      manager.resetSession()
+    }
+
+    releaseWriter.signal()
+    XCTAssertEqual(activitySaved.wait(timeout: .now() + 3), .success)
+    let drained = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      recorder.records.count == 7
+    }, object: nil)
+    wait(for: [drained], timeout: 3)
+
+    XCTAssertEqual(recordsOnActivityThread.value, 2,
+                   "The activity refresh should publish one released transition and hand the rest to the drain queue")
+  }
+
   private func publishTransitionQueuedBehindABlockedCallbackAndWriter(
     _ transition: @escaping @Sendable (SessionManager) -> Void,
     expectedRecords: Int

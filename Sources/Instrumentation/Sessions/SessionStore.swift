@@ -137,6 +137,14 @@ final class SessionStore: @unchecked Sendable {
     case clear
   }
 
+  /// Work that must follow a change's persistence attempt, such as publishing lifecycle events.
+  /// A caller acknowledges every follow-up it releases before running any of them, so the work
+  /// for several changes starts as one batch.
+  struct PersistenceFollowUp {
+    let acknowledge: () -> Void
+    let run: () -> Void
+  }
+
   private let persistence: any SessionPersistence
   private let lock = NSLock()
   private var pendingSession: Session?
@@ -147,15 +155,20 @@ final class SessionStore: @unchecked Sendable {
   private var shouldClearLegacyAfterNextSave = false
   private var isPersistenceRequested = false
   private var isPersisting = false
-  /// Work, such as publishing lifecycle events, that waits for the caller now persisting to write
-  /// the change it follows.
-  private var effectsAwaitingPersistence: [() -> Void] = []
+  /// Follow-ups for changes requested while another caller persists. Each waits until a write
+  /// that includes its change has been attempted.
+  private var followUpsAwaitingPersistence: [PersistenceFollowUp] = []
+  private var persistingThread: ObjectIdentifier?
+  /// Set when a storage observer requested a follow-up from inside a write, which a continuation
+  /// would repeat forever.
+  private var isReentrantFollowUpWaiting = false
   private let saveInterval: TimeInterval
+  private let continuationQueue = DispatchQueue(label: "io.opentelemetry.sessions.persistence")
   private var saveTimer: Timer?
 
-  /// Writes one caller makes before leaving the rest to the retry timer. A storage observer that
-  /// starts a session on every write, as one can with a zero session timeout, would otherwise
-  /// keep its caller writing forever.
+  /// Writes one caller makes before handing the rest to `continuationQueue`, when other threads'
+  /// follow-ups wait, or to the retry timer. A storage observer that starts a session on every
+  /// write, as one can with a zero session timeout, would otherwise keep its caller writing forever.
   static let maxWritesPerClaim = 4
 
   init(persistence: any SessionPersistence, saveInterval: TimeInterval = 30) {
@@ -268,6 +281,7 @@ final class SessionStore: @unchecked Sendable {
         shouldClearLegacyAfterNextSave = false
         isRecordUnreadable = true
         isPersisting = true
+        persistingThread = ObjectIdentifier(Thread.current)
       } else {
         isWriteBlockedByFutureRecord = false
       }
@@ -327,7 +341,7 @@ final class SessionStore: @unchecked Sendable {
   }
 
   func teardown() {
-    let timer = lock.withLock {
+    let (timer, followUps) = lock.withLock {
       let timer = saveTimer
       saveTimer = nil
       pendingSession = nil
@@ -336,13 +350,17 @@ final class SessionStore: @unchecked Sendable {
       isWriteBlockedByFutureRecord = false
       shouldClearLegacyAfterNextSave = false
       isPersistenceRequested = false
-      return timer
+      guard !isPersisting else { return (timer, [PersistenceFollowUp]()) }
+      let followUps = followUpsAwaitingPersistence
+      followUpsAwaitingPersistence = []
+      return (timer, followUps)
     }
     timer?.invalidate()
     _ = persistence.clear()
     if let userDefaultsPersistence = persistence as? UserDefaultsSessionPersistence {
       userDefaultsPersistence.clearLegacySession()
     }
+    finish((followUps, nil))
   }
 
   private enum PersistenceClaim {
@@ -356,44 +374,59 @@ final class SessionStore: @unchecked Sendable {
   /// One caller persists at a time. A call made while another caller is persisting, including a
   /// reentrant call from a storage observer, returns at once and leaves its change to that caller.
   ///
-  /// - Parameter effects: Work that must follow this change's persistence attempt, such as
-  ///   publishing lifecycle events. It runs on this thread after the writes, or, when another
-  ///   caller is persisting, on that caller's thread once it has written this change too.
-  func persistRequestedChanges(then effects: (() -> Void)? = nil) {
+  /// - Parameter followUp: Work that must follow this change's persistence attempt. It runs on
+  ///   this thread after the writes, or, when another caller is persisting, on the thread of the
+  ///   caller that attempts a write including this change.
+  func persistRequestedChanges(then followUp: PersistenceFollowUp? = nil) {
     let claim: PersistenceClaim = lock.withLock {
       if isPersisting {
-        if let effects {
-          effectsAwaitingPersistence.append(effects)
+        if let followUp {
+          followUpsAwaitingPersistence.append(followUp)
+          if persistingThread == ObjectIdentifier(Thread.current) {
+            isReentrantFollowUpWaiting = true
+          }
         }
         return .deferred
       }
       guard isPersistenceRequested else { return .idle }
       isPersisting = true
+      persistingThread = ObjectIdentifier(Thread.current)
       return .claimed
     }
     switch claim {
     case .deferred:
       return
     case .idle:
-      effects?()
+      finish(([], nil), leading: followUp)
     case .claimed:
-      let released = persistClaimedChanges()
-      effects?()
-      finish(released)
+      finish(persistClaimedChanges(), leading: followUp)
     }
   }
 
   /// Writes the requested changes, at most `maxWritesPerClaim` of them, then releases the claim.
-  private func persistClaimedChanges() -> (effects: [() -> Void], timer: Timer?) {
+  /// Returns the follow-ups whose changes were attempted.
+  private func persistClaimedChanges() -> (followUps: [PersistenceFollowUp], timer: Timer?) {
     var writes = 0
+    var attemptedFollowUps: [PersistenceFollowUp] = []
     while true {
-      let next: (change: PersistenceChange?, released: (effects: [() -> Void], timer: Timer?)?) = lock.withLock {
+      let next: (change: PersistenceChange?, released: Release?) = lock.withLock {
         if writes < Self.maxWritesPerClaim, let change = locked_takeRequestedChange() {
+          attemptedFollowUps += followUpsAwaitingPersistence
+          followUpsAwaitingPersistence = []
+          isReentrantFollowUpWaiting = false
           return (change, nil)
         }
         return (nil, locked_releasePersistenceClaim())
       }
-      guard let change = next.change else { return next.released ?? ([], nil) }
+      guard let change = next.change else {
+        let released = next.released ?? Release(followUps: [], timer: nil, shouldContinue: false)
+        if released.shouldContinue {
+          continuationQueue.async { [weak self] in
+            self?.persistRequestedChanges()
+          }
+        }
+        return (attemptedFollowUps + released.followUps, released.timer)
+      }
       writes += 1
       let isPersisted = persist(change)
       let (timerToInvalidate, timerToSchedule) = lock.withLock {
@@ -417,18 +450,36 @@ final class SessionStore: @unchecked Sendable {
     return nil
   }
 
-  /// Ends the caller's persistence and hands back the effects that waited for it. A change still
-  /// requested goes to the retry timer.
-  private func locked_releasePersistenceClaim() -> (effects: [() -> Void], timer: Timer?) {
-    isPersisting = false
-    let effects = effectsAwaitingPersistence
-    effectsAwaitingPersistence = []
-    return (effects, isPersistenceRequested ? locked_makeSaveTimerIfNeeded() : nil)
+  private struct Release {
+    let followUps: [PersistenceFollowUp]
+    let timer: Timer?
+    let shouldContinue: Bool
   }
 
-  private func finish(_ released: (effects: [() -> Void], timer: Timer?)) {
+  /// Ends the caller's persistence. A change still requested stays queued with the follow-ups
+  /// waiting for it, and goes to a continuation when only other threads' follow-ups wait, or to
+  /// the retry timer. With nothing requested, no write will include the follow-ups, so they are
+  /// handed back.
+  private func locked_releasePersistenceClaim() -> Release {
+    isPersisting = false
+    persistingThread = nil
+    guard !isPersistenceRequested else {
+      if !followUpsAwaitingPersistence.isEmpty, !isReentrantFollowUpWaiting {
+        return Release(followUps: [], timer: nil, shouldContinue: true)
+      }
+      return Release(followUps: [], timer: locked_makeSaveTimerIfNeeded(), shouldContinue: false)
+    }
+    let followUps = followUpsAwaitingPersistence
+    followUpsAwaitingPersistence = []
+    return Release(followUps: followUps, timer: nil, shouldContinue: false)
+  }
+
+  private func finish(_ released: (followUps: [PersistenceFollowUp], timer: Timer?),
+                      leading followUp: PersistenceFollowUp? = nil) {
     scheduleTimerOnMainIfNeeded(released.timer)
-    released.effects.forEach { $0() }
+    let followUps = (followUp.map { [$0] } ?? []) + released.followUps
+    followUps.forEach { $0.acknowledge() }
+    followUps.forEach { $0.run() }
   }
 
   private func persist(_ change: PersistenceChange) -> Bool {
