@@ -68,6 +68,20 @@ final class RawTimelineForestTests: XCTestCase {
     XCTAssertEqual(nodeCount(forest), 34)
   }
 
+  func testDeepRowsStayWithinTheMaximumIndent() {
+    var chain = [span("s0", start: 0, end: 100)]
+    for depth in 1 ..< 34 {
+      chain.append(span("s\(depth)", parent: chain[depth - 1], start: Double(depth), end: 100))
+    }
+
+    let rows = TreeRow.flatten(RawTimelineNode.forest(chain.map(entry)), children: \.children) { _ in true }
+
+    XCTAssertEqual(rows.count, 34)
+    XCTAssertEqual(rows.map(\.indent).max(), TreeRow<RawTimelineNode>.maximumIndent)
+    XCTAssertEqual(rows.last?.depth, 33)
+    XCTAssertEqual(rows.last?.guideColumns.count, TreeRow<RawTimelineNode>.maximumIndent - 1)
+  }
+
   func testABurstTakesOnlyConsecutiveRecordsOfOneKind() {
     let newestA = entry(span("A", start: 1.0, end: 1.0))
     let b = entry(span("B", start: 0.9, end: 0.9))
@@ -110,6 +124,22 @@ final class TelemetryTimelineTests: XCTestCase {
 
     XCTAssertEqual(timeline.entries.count, 1)
     XCTAssertTrue(timeline.hasScheduledFlush)
+  }
+
+  func testAggregatesTrackAtMostTheirCapacityOfKinds() async {
+    let timeline = TelemetryTimeline(flushInterval: 3600)
+    let letters = Array("abcdefghijklmnopqrstuvwxyz")
+    let kinds = TelemetryTimeline.aggregateCapacity + 100
+    for index in 0 ..< kinds {
+      let name = "kind " + String([letters[index / 676 % 26], letters[index / 26 % 26], letters[index % 26]])
+      timeline.enqueue(span: data(span(name, start: Double(index), end: Double(index))), change: .ended)
+    }
+
+    await timeline.refresh()
+
+    XCTAssertEqual(timeline.aggregates.count, TelemetryTimeline.aggregateCapacity + 1)
+    XCTAssertEqual(timeline.aggregates[TelemetryTimeline.overflowAggregateId]?.count, 100)
+    XCTAssertEqual(timeline.total?.count, kinds)
   }
 
   func testAChildAfterItsParentEndedCountsUnderTheParent() async {

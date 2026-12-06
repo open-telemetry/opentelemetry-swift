@@ -197,6 +197,10 @@ final class TelemetryTimeline: ObservableObject {
   static let shared = TelemetryTimeline()
 
   static let capacity = 500
+  /// The most kinds of record the aggregates track apart. Records of any further kind count
+  /// together under `overflowAggregateId`, and in the totals as usual.
+  static let aggregateCapacity = 500
+  static let overflowAggregateId = "other kinds"
   static let defaultFlushInterval: TimeInterval = 0.2
   private static let barEnabledKey = "HackerNewsDemo.TelemetryBar.enabled"
   private static let processingQueueLabel = "HackerNewsDemo.TelemetryTimeline.processing"
@@ -452,10 +456,20 @@ final class TelemetryTimeline: ObservableObject {
     let parentId = entry.parentSpanId.flatMap {
       aggregateIdBySpanId[$0] ?? aggregateIdByEntryId[TimelineEntry.id(spanId: $0)]
     }
-    let id = entry.spanId.flatMap { aggregateIdBySpanId[$0] }
+    var id = entry.spanId.flatMap { aggregateIdBySpanId[$0] }
       ?? [parentId, entry.groupKey].compactMap { $0 }.joined(separator: " › ")
     if aggregateStore[id] == nil {
-      aggregateStore[id] = TimelineAggregate(id: id, parentId: parentId, entry: entry)
+      let trackedKinds = aggregateStore.count - (aggregateStore[Self.overflowAggregateId] == nil ? 0 : 1)
+      if trackedKinds < Self.aggregateCapacity {
+        aggregateStore[id] = TimelineAggregate(id: id, parentId: parentId, entry: entry)
+      } else {
+        id = Self.overflowAggregateId
+        if aggregateStore[id] == nil {
+          aggregateStore[id] = TimelineAggregate(
+            id: id, parentId: nil, kind: entry.kind, name: "Other kinds", scope: "", at: entry.timestamp
+          )
+        }
+      }
     }
     aggregateIdByEntryId[entry.id] = id
 

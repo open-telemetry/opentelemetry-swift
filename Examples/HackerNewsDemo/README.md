@@ -53,7 +53,7 @@ log   ─▶ Session ─▶ User ─▶ Vitals ─▶ TimelineLogRecordProcessor
 : The window, newest first.
 
 `aggregates`, `total`
-: Count, errors, in-flight spans, durations and records per second for each kind of record, nested under the parent span's kind, and for all records. Numbers and ids in names are masked, so `Generated Span 12 of 500` and `Generated Span 13 of 500` count as one kind. p50 and p95 cover each kind's latest `TimelineAggregate.durationSampleSize` durations; the counts cover every record.
+: Count, errors, in-flight spans, durations and records per second for each kind of record, nested under the parent span's kind, and for all records. Numbers and ids in names are masked, so `Generated Span 12 of 500` and `Generated Span 13 of 500` count as one kind. p50 and p95 cover each kind's latest `TimelineAggregate.durationSampleSize` durations; the counts cover every record. At most `TelemetryTimeline.aggregateCapacity` kinds count apart; records of any further kind count together as `Other kinds`.
 
 `pausedSnapshot`
 : The state the tab froze at when paused. Records keep arriving underneath.
@@ -77,7 +77,7 @@ log   ─▶ Session ─▶ User ─▶ Vitals ─▶ TimelineLogRecordProcessor
 
 ### Views
 
-- `Raw` lists spans, logs and events, newest first by timestamp. Each span nests under its parent and each log record under the span it was emitted in. Consecutive top-level records of one kind, each within a second of the previous one, collapse into one burst row.
+- `Raw` lists spans, logs and events, newest first by timestamp. Each span nests under its parent and each log record under the span it was emitted in. Consecutive top-level records of one kind, each within a second of the previous one, collapse into one burst row. Rows deeper than `TreeRow.maximumIndent` levels stay at that indent and show their depth.
 - `Aggregated` shows totals, records per second over the last `TimelineAggregate.windowSeconds` seconds, and one row per kind.
 - Tap a record for its attributes, span events, trace waterfall and OTLP/JSON.
 - Tap the floating bar for the latest records. `Open timeline` closes any sheet and opens the tab, on `Events` when the latest record is an event and on `All` when the current filter would hide it.

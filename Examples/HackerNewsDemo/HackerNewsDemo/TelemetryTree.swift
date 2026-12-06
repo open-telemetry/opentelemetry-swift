@@ -131,6 +131,25 @@ struct TreeRow<Node: Identifiable>: Identifiable where Node.ID == String {
 
   var id: String { node.id }
 
+  /// The deepest a row is indented, so a long chain still fits a phone's width. Deeper rows sit
+  /// at this indent, under the ancestor one column left, and show their real depth.
+  static var maximumIndent: Int { 8 }
+
+  var indent: Int { min(depth, Self.maximumIndent) }
+
+  /// The ancestor columns drawn at this row's indent.
+  var guideColumns: [Bool] { Array(continuing.prefix(max(indent - 1, 0))) }
+
+  /// Whether the line into this row runs on to the rows below. At the maximum indent it also
+  /// carries this row's children and any deeper ancestors' later siblings.
+  var guideContinues: Bool {
+    if depth < Self.maximumIndent { return !isLast }
+    return !isLast || isExpanded || continuing.dropFirst(Self.maximumIndent - 1).contains(true)
+  }
+
+  /// Whether a stem drops to this row's children, which sit one column right.
+  var hasChildStem: Bool { isExpanded && depth < Self.maximumIndent }
+
   static func flatten(
     _ roots: [Node], children: (Node) -> [Node], isExpanded: (Node) -> Bool
   ) -> [TreeRow] {
@@ -167,13 +186,20 @@ struct TreeRowLayout<Node: Identifiable, Content: View>: View where Node.ID == S
   @ViewBuilder let content: () -> Content
 
   var body: some View {
-    content()
-      .padding(.vertical, 6)
-      .padding(.leading, CGFloat(row.depth) * TreeGuides.indent)
-      .background(alignment: .leading) {
-        TreeGuides(depth: row.depth, continuing: row.continuing, isLast: row.isLast, hasVisibleChildren: row.isExpanded)
-          .stroke(Color.secondary.opacity(0.45), lineWidth: 1)
+    HStack(spacing: 4) {
+      if row.depth > row.indent {
+        Text("\(row.depth)")
+          .font(.system(.caption2, design: .monospaced))
+          .foregroundColor(.secondary)
       }
+      content()
+    }
+    .padding(.vertical, 6)
+    .padding(.leading, CGFloat(row.indent) * TreeGuides.indent)
+    .background(alignment: .leading) {
+      TreeGuides(depth: row.indent, continuing: row.guideColumns, isLast: !row.guideContinues, hasVisibleChildren: row.hasChildStem)
+        .stroke(Color.secondary.opacity(0.45), lineWidth: 1)
+    }
   }
 }
 
