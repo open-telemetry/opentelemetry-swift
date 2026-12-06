@@ -75,10 +75,10 @@
     }
 
     func observe(_ value: Value) {
-      if let navigation = classify(previous, value) {
-        (screenTracker ?? ScreenTrackerProvider.getInstance()).expect(navigation)
-      }
-      previous = value
+      defer { previous = value }
+      let tracker = screenTracker ?? ScreenTrackerProvider.getInstance()
+      guard tracker.recordsNavigation, let navigation = classify(previous, value) else { return }
+      tracker.expect(navigation)
     }
   }
 

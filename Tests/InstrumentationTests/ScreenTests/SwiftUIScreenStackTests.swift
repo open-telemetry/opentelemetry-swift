@@ -406,6 +406,20 @@
       XCTAssertEqual(events().suffix(2), [Event("Session Config", "modal"), Event("Settings", "dismiss")])
     }
 
+    func testTheObserversClassifyNothingWhenNavigationIsOff() {
+      tracker = ScreenTestFixtures.makeTracker(configuration: .init(recordsNavigation: false))
+      var classifications = 0
+      let observer = NavigationChangeObserver(initial: 0, screenTracker: tracker) { _, _ in
+        classifications += 1
+        return .switch
+      }
+
+      observer.observe(1)
+      observer.observe(2)
+
+      XCTAssertEqual(classifications, 0)
+    }
+
     func testPresentationAndSelectionChangesClassify() {
       XCTAssertEqual(SwiftUINavigation.navigation(presenting: false, to: true), .modal)
       XCTAssertEqual(SwiftUINavigation.navigation(presenting: true, to: false), .dismiss)

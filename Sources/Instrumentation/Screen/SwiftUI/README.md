@@ -94,7 +94,7 @@ Each modifier watches the value with `onChange`, which sees every change, whethe
 <dt>Gaps</dt>
 <dd>Without the modifiers: replace, reset, tab switches and split-view selection go undetected, a tab's first visit reports <code>push</code>, and a replace or reset whose destination keeps its view type fires no callbacks at all, so the current screen goes stale. Pushing several screens in one step reports the wrong top. Without UIKit tracking, a sheet reports <code>push</code>, not <code>modal</code>. A list row marked as a screen reports a false screen each time it scrolls into view. A pop is reported about half a second after the revealed screen appears. Unverified: iPad and regular-width split views, <code>NavigationPath</code>, and real devices.</dd>
 <dt>Opting out</dt>
-<dd><code>recordsNavigation: false</code> emits no event; the stack still names the current screen. <code>recordsTimeToFirstDraw: false</code> reads no frame.</dd>
+<dd><code>recordsNavigation: false</code> emits no event, and the navigation modifiers do nothing; the stack still names the current screen. <code>recordsTimeToFirstDraw: false</code> reads no frame.</dd>
 </dl>
 
 ## Instance methods
