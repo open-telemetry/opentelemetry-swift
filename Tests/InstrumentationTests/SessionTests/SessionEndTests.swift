@@ -715,6 +715,30 @@ final class SessionEndTests: XCTestCase {
                    "The activity refresh should publish one released transition and hand the rest to the drain queue")
   }
 
+  func testReleasedManagerDeinitializesWhileEveryWriteQueuesAnotherTransition() throws {
+    let persistence = InspectingSessionPersistence()
+    var manager: SessionManager? = try SessionManager(persistence: persistence)
+    weak var releasedManager = manager
+    let observerQueue = DispatchQueue(label: "session-write-observer")
+    persistence.onWrite = { [weak manager] in
+      guard let manager else { return }
+      let observed = DispatchSemaphore(value: 0)
+      observerQueue.async {
+        manager.resetSession()
+        observed.signal()
+      }
+      XCTAssertEqual(observed.wait(timeout: .now() + 5), .success)
+    }
+    manager?.resetSession()
+
+    manager = nil
+
+    let released = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      releasedManager == nil
+    }, object: nil)
+    wait(for: [released], timeout: 3)
+  }
+
   private func publishTransitionQueuedBehindABlockedCallbackAndWriter(
     _ transition: @escaping @Sendable (SessionManager) -> Void,
     expectedRecords: Int

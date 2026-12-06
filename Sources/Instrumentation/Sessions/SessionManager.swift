@@ -40,6 +40,7 @@ public class SessionManager: @unchecked Sendable {
   private var nextTransitionId: UInt64 = 0
   private var isCreatingSession = false
   private var sessionCreatorThread: ObjectIdentifier?
+  private let persistenceFollowUpOwner = SessionStore.PersistenceFollowUp.Owner()
 
   /// Initializes the session manager and restores any previous session from disk
   /// - Parameter configuration: Session configuration settings
@@ -344,9 +345,9 @@ public class SessionManager: @unchecked Sendable {
   /// The work to run after the persistence attempt for `transitionId`.
   private func publishAfterPersistence(of transitionId: UInt64?) -> SessionStore.PersistenceFollowUp? {
     return transitionId.map { id in
-      SessionStore.PersistenceFollowUp(owner: ObjectIdentifier(self),
-                                       acknowledge: { [self] in markPersistenceAttempted(of: id) },
-                                       run: { [self] in publishReadyTransitions() })
+      SessionStore.PersistenceFollowUp(owner: persistenceFollowUpOwner,
+                                       acknowledge: { [weak self] in self?.markPersistenceAttempted(of: id) },
+                                       run: { [weak self] in self?.publishReadyTransitions() })
     }
   }
 

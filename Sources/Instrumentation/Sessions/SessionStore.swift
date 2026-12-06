@@ -141,8 +141,12 @@ final class SessionStore: @unchecked Sendable {
   /// A caller acknowledges every follow-up it releases before running any of them, so the work
   /// for several changes starts as one batch.
   struct PersistenceFollowUp {
-    /// Follow-ups with the same owner share one `run`, such as one manager's publisher.
-    let owner: ObjectIdentifier
+    /// Identifies the work a follow-up's `run` performs, such as one manager's publisher.
+    final class Owner: Sendable {}
+
+    /// Follow-ups with the same owner share one `run`. Holding the owner keeps its identity
+    /// unique while the follow-up waits, even after the object that issued it is released.
+    let owner: Owner
     let acknowledge: () -> Void
     let run: () -> Void
   }
@@ -481,7 +485,7 @@ final class SessionStore: @unchecked Sendable {
     let followUps = (followUp.map { [$0] } ?? []) + released.followUps
     followUps.forEach { $0.acknowledge() }
     var ranOwners = Set<ObjectIdentifier>()
-    for followUp in followUps where ranOwners.insert(followUp.owner).inserted {
+    for followUp in followUps where ranOwners.insert(ObjectIdentifier(followUp.owner)).inserted {
       followUp.run()
     }
   }

@@ -687,17 +687,19 @@ final class SessionStoreTests: XCTestCase {
     let persistence = InspectingSessionPersistence()
     let store = SessionStore(persistence: persistence)
     let observerQueue = DispatchQueue(label: "session-write-observer")
+    let followUpOwner = SessionStore.PersistenceFollowUp.Owner()
     persistence.onWrite = { [weak store] in
       guard let store else { return }
       let observed = DispatchSemaphore(value: 0)
       observerQueue.async {
         store.requestImmediateSave(session: Session(id: UUID().uuidString, expireTime: Date(timeIntervalSinceNow: 60)))
-        store.persistRequestedChanges(then: SessionStore.PersistenceFollowUp(owner: ObjectIdentifier(store),
+        store.persistRequestedChanges(then: SessionStore.PersistenceFollowUp(owner: followUpOwner,
                                                                              acknowledge: {},
                                                                              run: {}))
         observed.signal()
       }
-      observed.wait()
+      XCTAssertEqual(observed.wait(timeout: .now() + 5), .success,
+                     "The observer's request did not return while a write was in flight")
     }
 
     store.saveImmediately(session: Session(id: UUID().uuidString, expireTime: Date(timeIntervalSinceNow: 60)))
