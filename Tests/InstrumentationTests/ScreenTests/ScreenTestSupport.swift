@@ -120,10 +120,11 @@ final class StubReadableSpan: ReadableSpan, @unchecked Sendable {
 enum ScreenTestFixtures {
   /// A tracker whose sessions and navigation count stay in memory and its own defaults suite, so
   /// no test writes the shared session record that the Sessions tests read.
-  static func makeTracker(configuration: ScreenInstrumentationConfiguration = .init()) -> ScreenTracker {
+  static func makeTracker(configuration: ScreenInstrumentationConfiguration = .init(),
+                          schedule: @escaping ScreenTracker.Schedule = ScreenTracker.scheduleOnMainQueue) -> ScreenTracker {
     let sessionManager = try! SessionManager(persistence: InMemorySessionPersistence())
     let defaults = UserDefaults(suiteName: "ScreenTests.\(UUID().uuidString)")!
-    return ScreenTracker(configuration: configuration, sessionManager: sessionManager, userDefaults: defaults)
+    return ScreenTracker(configuration: configuration, sessionManager: sessionManager, userDefaults: defaults, schedule: schedule)
   }
 
   /// Registers providers that record everything, and returns what they recorded.

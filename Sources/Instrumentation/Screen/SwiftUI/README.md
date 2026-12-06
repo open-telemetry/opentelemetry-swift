@@ -88,7 +88,7 @@ NavigationStack(path: $path) {
 .otelModal(showsSettings)
 ```
 
-Each modifier watches the value with `onChange`, which sees every change, whether the app or SwiftUI made it, before the destination view appears. It labels the screen change the views report next, within two seconds, and changes nothing about the app's state.
+Each modifier watches the value with `onChange`, which sees every change, whether the app or SwiftUI made it, before the destination view appears. It labels the screen change the views report next, within two seconds of the main thread being free, so a hang before the destination appears keeps the label. It changes nothing about the app's state.
 
 <dl>
 <dt>Gaps</dt>

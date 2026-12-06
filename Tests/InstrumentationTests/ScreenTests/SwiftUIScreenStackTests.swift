@@ -16,12 +16,14 @@
     private var tracker: ScreenTracker!
     private var logs: RecordingLogRecordProcessor!
     private var scheduled: [@Sendable () -> Void] = []
+    private var expectationChecks: [@Sendable (Date) -> Void] = []
 
     override func setUp() {
       super.setUp()
       logs = ScreenTestFixtures.registerRecordingProviders().logs
       tracker = ScreenTestFixtures.makeTracker()
       scheduled = []
+      expectationChecks = []
     }
 
     func testTheFirstScreenIsInitialAndANewOneIsAPush() {
@@ -118,13 +120,42 @@
     }
 
     func testAnExpectationExpires() {
+      tracker = trackerWithExpectationChecks()
       let home = ScreenTraceState()
       let detail = ScreenTraceState()
       appear(home, "Home")
-      tracker.expect(.modal, now: Date().addingTimeInterval(-ScreenTracker.expectationLifetime - 1))
+      let expected = Date()
+      tracker.expect(.modal, now: expected)
+      runExpectationChecks(from: expected, count: Int(ScreenTracker.expectationLifetime / ScreenTracker.expectationCheckInterval))
       appear(detail, "Detail")
 
       XCTAssertEqual(events().last, Event("Detail", "push"))
+    }
+
+    func testAHangBeforeTheScreenAppearsKeepsTheExpectation() {
+      let settings = ScreenTraceState()
+      let sheet = ScreenTraceState()
+      appear(settings, "Settings")
+
+      // The sheet's views hold the main thread for 5 s, so no check has run when it appears.
+      tracker.expect(.modal, now: Date().addingTimeInterval(-5))
+      appear(sheet, "Sheet")
+
+      XCTAssertEqual(events().last, Event("Sheet", "modal"))
+    }
+
+    func testAHangThatDelaysTheChecksKeepsTheExpectation() {
+      tracker = trackerWithExpectationChecks()
+      let settings = ScreenTraceState()
+      let sheet = ScreenTraceState()
+      appear(settings, "Settings")
+      let expected = Date()
+      tracker.expect(.modal, now: expected)
+
+      runExpectationChecks(from: expected, count: 1, lateBy: 4.5)
+      appear(sheet, "Sheet")
+
+      XCTAssertEqual(events().last, Event("Sheet", "modal"))
     }
 
     func testATabSwitchBackRemovesNothing() {
@@ -451,6 +482,19 @@
     private func disappear(_ state: ScreenTraceState) {
       state.reportDisappearance(screenTracker: tracker,
                                 schedule: { [unowned self] _, block in scheduled.append(block) })
+    }
+
+    private func trackerWithExpectationChecks() -> ScreenTracker {
+      ScreenTestFixtures.makeTracker(schedule: { [unowned self] _, check in expectationChecks.append(check) })
+    }
+
+    /// Runs the tracker's expectation checks one after another, each `lateness` after it was due.
+    private func runExpectationChecks(from start: Date, count: Int, lateBy lateness: TimeInterval = 0) {
+      var now = start
+      for _ in 0 ..< count where !expectationChecks.isEmpty {
+        now = now.addingTimeInterval(ScreenTracker.expectationCheckInterval + lateness)
+        expectationChecks.removeFirst()(now)
+      }
     }
 
     private func runScheduled() {

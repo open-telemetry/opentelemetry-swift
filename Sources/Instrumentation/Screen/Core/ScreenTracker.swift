@@ -62,8 +62,12 @@ public final class ScreenTracker: @unchecked Sendable {
   /// before the screens report it.
   private struct Expectation {
     let type: NavigationType
-    let deadline: Date
     let labelsNewScreens: Bool
+    /// Tells this expectation's checks from those of the one it replaced.
+    let id: Int
+    /// The checks that ran on time since it was set, each one `expectationCheckInterval` the
+    /// main thread was free to show another screen.
+    var checksOnTime = 0
   }
 
   /// One change to report, taken under `lock` and reported after it.
@@ -83,9 +87,22 @@ public final class ScreenTracker: @unchecked Sendable {
   /// freed, but one kept alive off screen would otherwise stay forever.
   static let maxEntries = 64
 
-  /// How long an expectation waits for the change it labels. A SwiftUI pop or dismissal is
-  /// decided about 0.6 seconds after the navigation state changes.
+  /// How long an expectation waits for the change it labels, counted only while the main thread
+  /// is free. A SwiftUI pop or dismissal is decided about 0.6 seconds after the navigation state
+  /// changes. A hang between the change and the screen it leads to delays that screen, so it
+  /// does not use up the wait.
   static let expectationLifetime: TimeInterval = 2.0
+
+  /// How often a waiting expectation checks that the main thread is free. A check that runs more
+  /// than this late ran after a hang, and does not count toward `expectationLifetime`.
+  static let expectationCheckInterval: TimeInterval = 0.5
+
+  /// Runs a block on the main queue after a delay, passing it the time it runs.
+  typealias Schedule = (TimeInterval, @escaping @Sendable (Date) -> Void) -> Void
+
+  static func scheduleOnMainQueue(_ delay: TimeInterval, _ block: @escaping @Sendable (Date) -> Void) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { block(Date()) }
+  }
 
   /// Guards every field below, so a transition and its number are taken together and numbers
   /// rise in transition order. Never held while calling out: reading the session and saving the
@@ -102,7 +119,9 @@ public final class ScreenTracker: @unchecked Sendable {
   /// that were above it to tell a pop from a pop to an earlier screen.
   private var droppedSinceChange: [Int] = []
   private var expectation: Expectation?
+  private var expectationsSet = 0
   private let manualScreen = ManualScreen()
+  private let schedule: Schedule
 
   private let sessionManager: SessionManager?
   let navigationSequence: NavigationSequence
@@ -119,13 +138,16 @@ public final class ScreenTracker: @unchecked Sendable {
   ///     `SessionManagerProvider.getInstance()`, read at each navigation.
   ///   - userDefaults: Where the navigation count persists across restarts. The tracker writes
   ///     one key there.
+  ///   - schedule: Runs the checks that expire an expectation. Defaults to the main queue.
   init(configuration: ScreenInstrumentationConfiguration = .init(),
        sessionManager: SessionManager? = nil,
-       userDefaults: UserDefaults = .standard) {
+       userDefaults: UserDefaults = .standard,
+       schedule: @escaping Schedule = ScreenTracker.scheduleOnMainQueue) {
     recordsNavigation = configuration.recordsNavigation
     recordsTimeToFirstDraw = configuration.recordsTimeToFirstDraw
     self.sessionManager = sessionManager
     navigationSequence = NavigationSequence(defaults: userDefaults)
+    self.schedule = schedule
   }
 
   /// The screen the user is looking at, or `nil` before the first screen appears.
@@ -241,6 +263,7 @@ public final class ScreenTracker: @unchecked Sendable {
                  settles: Bool = true,
                  timestamp: Date = Date()) {
     let session = recordsNavigation ? readSession() : nil
+    var expectationID: Int?
     let change: Change? = lock.withLock {
       guard let entry = entries.first(where: { $0.owner === owner }) else { return nil }
       // A UIKit screen popped from over a returning SwiftUI screen gets no later callback that
@@ -252,13 +275,14 @@ public final class ScreenTracker: @unchecked Sendable {
         drop(entry)
       }
       if let navigation {
-        expectation = Expectation(type: navigation,
-                                  deadline: timestamp.addingTimeInterval(Self.expectationLifetime),
-                                  labelsNewScreens: false)
+        expectationID = setExpectation(navigation, labelsNewScreens: false)
       }
       return settles || unblocks ? settle(session: session, now: timestamp) : nil
     }
     report(change, timestamp: timestamp)
+    if let expectationID {
+      scheduleExpectationCheck(expectationID, due: timestamp.addingTimeInterval(Self.expectationCheckInterval))
+    }
   }
 
   /// Picks the current screen again, after dropping screens whose owners were freed.
@@ -286,10 +310,33 @@ public final class ScreenTracker: @unchecked Sendable {
   /// - Parameter labelsNewScreens: Whether a new screen may take the label, or only a screen the
   ///   change returns to.
   func expect(_ type: NavigationType, labelsNewScreens: Bool = true, now: Date = Date()) {
-    lock.withLock {
-      expectation = Expectation(type: type,
-                                deadline: now.addingTimeInterval(Self.expectationLifetime),
-                                labelsNewScreens: labelsNewScreens)
+    let id = lock.withLock { setExpectation(type, labelsNewScreens: labelsNewScreens) }
+    scheduleExpectationCheck(id, due: now.addingTimeInterval(Self.expectationCheckInterval))
+  }
+
+  /// Counts a check toward the expectation's lifetime if it ran on time, drops the expectation
+  /// once the lifetime is used up, and schedules the next check otherwise.
+  private func checkExpectation(_ id: Int, due: Date, now: Date) {
+    let isWaiting: Bool = lock.withLock {
+      guard var expectation, expectation.id == id else { return false }
+      if now.timeIntervalSince(due) <= Self.expectationCheckInterval {
+        expectation.checksOnTime += 1
+      }
+      guard Double(expectation.checksOnTime) * Self.expectationCheckInterval < Self.expectationLifetime else {
+        self.expectation = nil
+        return false
+      }
+      self.expectation = expectation
+      return true
+    }
+    if isWaiting {
+      scheduleExpectationCheck(id, due: now.addingTimeInterval(Self.expectationCheckInterval))
+    }
+  }
+
+  private func scheduleExpectationCheck(_ id: Int, due: Date) {
+    schedule(Self.expectationCheckInterval) { [weak self] now in
+      self?.checkExpectation(id, due: due, now: now)
     }
   }
 
@@ -314,13 +361,13 @@ public final class ScreenTracker: @unchecked Sendable {
 
     let navigation: NavigationType?
     if _currentScreen == nil {
-      navigation = consumeExpectation(returning: false, now: now) ?? top.navigation ?? .initial
+      navigation = consumeExpectation(returning: false) ?? top.navigation ?? .initial
     } else if let shownWhenCurrent = top.shownWhenCurrent {
-      navigation = consumeExpectation(returning: true, now: now)
+      navigation = consumeExpectation(returning: true)
         ?? top.navigation
         ?? Self.navigation(removing: droppedSinceChange.filter { $0 > shownWhenCurrent }.count)
     } else {
-      navigation = consumeExpectation(returning: false, now: now) ?? top.navigation
+      navigation = consumeExpectation(returning: false) ?? top.navigation
     }
     return makeCurrent(top, at: now, navigation: navigation, emits: recordsNavigation, session: session)
   }
@@ -374,14 +421,16 @@ public final class ScreenTracker: @unchecked Sendable {
     }
   }
 
-  /// Takes the expectation if it is still fresh and may label this change. Call with `lock`
-  /// held.
-  private func consumeExpectation(returning: Bool, now: Date) -> NavigationType? {
-    guard let expectation, expectation.deadline >= now else {
-      self.expectation = nil
-      return nil
-    }
-    guard returning || expectation.labelsNewScreens else { return nil }
+  /// Replaces the expectation, and returns the id its checks carry. Call with `lock` held.
+  private func setExpectation(_ type: NavigationType, labelsNewScreens: Bool) -> Int {
+    expectationsSet += 1
+    expectation = Expectation(type: type, labelsNewScreens: labelsNewScreens, id: expectationsSet)
+    return expectationsSet
+  }
+
+  /// Takes the expectation if it may label this change. Call with `lock` held.
+  private func consumeExpectation(returning: Bool) -> NavigationType? {
+    guard let expectation, returning || expectation.labelsNewScreens else { return nil }
     self.expectation = nil
     return expectation.type
   }
