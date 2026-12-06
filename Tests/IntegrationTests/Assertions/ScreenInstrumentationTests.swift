@@ -46,8 +46,8 @@ final class ScreenInstrumentationTests: XCTestCase {
     XCTAssertGreaterThan(event.record.timeUnixNano, 0)
   }
 
-  /// `ScreenLogRecordProcessor` stamps the current screen on the event as it is emitted, so the
-  /// destination and the current screen agree.
+  /// The tracker sets the event's own screen name, so the destination and the current screen
+  /// agree whether or not `ScreenLogRecordProcessor` is installed.
   func testNavigationEventCarriesTheScreenName() throws {
     let event = try XCTUnwrap(navigationEvents.first)
     XCTAssertEqual(event.record.attributes.string(SemanticConventions.App.screenName.rawValue),
@@ -85,6 +85,17 @@ final class ScreenInstrumentationTests: XCTestCase {
       $0.scope.name == Scenario.scope && $0.span.name == Scenario.completionSpanName
     })
     XCTAssertEqual(completion.span.attributes.string(SemanticConventions.App.screenName.rawValue),
+                   Self.firstScreen)
+  }
+
+  /// `ScreenLogRecordProcessor` stamps the current screen on every log record emitted after a
+  /// screen appeared. The first session expires after the screen appears, so the second
+  /// session's `session.start`, from code that knows nothing about screens, is one.
+  func testScreenNameIsStampedOnLaterLogs() throws {
+    let secondStart = try XCTUnwrap(OTLPOutput.logs.first {
+      $0.record.eventName == "session.start" && $0.record.attributes["session.previous_id"] != nil
+    })
+    XCTAssertEqual(secondStart.record.attributes.string(SemanticConventions.App.screenName.rawValue),
                    Self.firstScreen)
   }
 }
