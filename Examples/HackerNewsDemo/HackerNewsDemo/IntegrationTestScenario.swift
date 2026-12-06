@@ -499,11 +499,19 @@ enum ScreenNavigationScenario {
       { NotificationCenter.default.post(name: swiftUIStep, object: step) }
     }
 
-    for (index, step) in steps.enumerated() {
-      DispatchQueue.main.asyncAfter(deadline: .now() + stepInterval * Double(index), execute: step)
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + stepInterval * Double(steps.count + 1)) {
-      completion()
+    run(steps[...] + [{}], after: 0, completion: completion)
+  }
+
+  /// Runs each step `stepInterval` after the one before it ran, so a main thread that stalls
+  /// past the interval delays the steps after it instead of running two in one update.
+  private static func run(_ steps: ArraySlice<() -> Void>, after delay: TimeInterval, completion: @escaping () -> Void) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+      guard let step = steps.first else {
+        completion()
+        return
+      }
+      step()
+      run(steps.dropFirst(), after: stepInterval, completion: completion)
     }
   }
 }
