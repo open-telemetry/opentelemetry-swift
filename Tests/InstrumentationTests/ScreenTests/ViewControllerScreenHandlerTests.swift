@@ -498,6 +498,34 @@ import OpenTelemetryApi
     }
 
     @MainActor
+    func testAScreenThatDisappearsBeforeItsFirstDrawRecordsNoSpan() {
+      let handler = makeHandler()
+      let viewController = StoriesViewController()
+
+      handler.onViewDidLoad(viewController)
+      handler.onViewWillAppear(viewController)
+      handler.onViewDidDisappear(viewController)
+      frames.fire(at: Date())
+
+      XCTAssertEqual(frames.cancelledCount, 1)
+      XCTAssertTrue(timeToFirstDrawSpans().isEmpty)
+    }
+
+    @MainActor
+    func testADisappearanceAfterTheFirstDrawCancelsNothing() {
+      let handler = makeHandler()
+      let viewController = StoriesViewController()
+
+      handler.onViewDidLoad(viewController)
+      handler.onViewWillAppear(viewController)
+      frames.fire(at: Date())
+      handler.onViewDidDisappear(viewController)
+
+      XCTAssertEqual(frames.cancelledCount, 0)
+      XCTAssertEqual(timeToFirstDrawSpans().count, 1)
+    }
+
+    @MainActor
     func testAScreenBackgroundedBeforeItsFirstDrawRecordsNoSpan() {
       let handler = makeHandler()
       let loaded = Date(timeIntervalSince1970: 1_700_000_000)

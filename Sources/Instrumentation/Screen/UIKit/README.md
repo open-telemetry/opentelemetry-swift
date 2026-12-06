@@ -86,6 +86,8 @@ Apple documents this order in [Displaying and managing views with a view control
 <dd>Changes made in <code>viewWillAppear(_:)</code> and <code>viewIsAppearing(_:)</code> "become visible to the user at the same time", in one transaction. A <code>CADisplayLink</code> started in <code>viewWillAppear(_:)</code> ignores its first refresh, when that transaction renders, and ends the span at the second, when it is displayed.</dd>
 <dt>Background</dt>
 <dd>A display link pauses in the background. Entering the background before the first frame cancels the read, and the screen records no span: neither <code>viewWillAppear(_:)</code> nor <code>viewDidAppear(_:)</code> runs on return to the foreground, so a read restarted at the next appearance would count the time in between.</dd>
+<dt>Disappearance</dt>
+<dd>A screen that disappears before the first frame, such as one pushed and popped without animation, cancels the read and records no span: that frame would not show it.</dd>
 <dt>Transition animation (future scope)</dt>
 <dd>Not measured. A possible UIKit-only <code>app.screen.transition</code> span would run from <code>viewWillAppear(_:)</code> to <code>viewDidAppear(_:)</code>, for animated, non-interactive transitions only. It cannot be a child of <code>time_to_first_draw</code>, which ends where the transition begins. UIKit fixes most of its length, so dropped frames during it would say more than its duration. SwiftUI has no public transition-end callback to match.</dd>
 <dt>Navigation event timing</dt>

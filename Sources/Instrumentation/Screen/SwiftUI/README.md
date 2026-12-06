@@ -52,7 +52,7 @@ SwiftUI has no public callback between building a view and `onAppear`, so the sp
 <dt>Background</dt>
 <dd>Entering the background before the first frame cancels the read, and the view records no span: <code>onAppear</code> does not run on return to the foreground, so a read restarted at the next appearance would count the time in between.</dd>
 <dt>Disappearance</dt>
-<dd>A view that disappears before the first frame cancels the read and records no span: that frame would not show it.</dd>
+<dd>A view that disappears before the first frame cancels the read and records no span: that frame would not show it. So does a view whose state SwiftUI frees without calling <code>onDisappear</code>.</dd>
 </dl>
 
 [state]: https://developer.apple.com/documentation/swiftui/state

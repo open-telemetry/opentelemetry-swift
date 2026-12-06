@@ -101,7 +101,10 @@
       var isDone = false
       let read = firstFrameReader.readFirstFrame { [weak self] drawTime in
         isDone = true
-        self?.pendingDraw = nil
+        // SwiftUI can free a removed view's state without calling `onDisappear`, and the frame
+        // no longer shows that screen.
+        guard let self else { return }
+        pendingDraw = nil
         tracker.recordTimeToFirstDraw(screen: screen,
                                       type: .swiftui,
                                       loadTime: loadTime,

@@ -154,6 +154,16 @@ import OpenTelemetryApi
       XCTAssertTrue(timeToFirstDrawSpans().isEmpty)
     }
 
+    func testAScreenFreedBeforeItsFirstDrawRecordsNoSpan() {
+      var state: ScreenTraceState? = ScreenTraceState()
+
+      state?.reportAppearance(screen: "Settings", attributes: [:], screenTracker: tracker, firstFrameReader: frames)
+      state = nil
+      frames.fire(at: Date())
+
+      XCTAssertTrue(timeToFirstDrawSpans().isEmpty)
+    }
+
     func testBackgroundingAfterTheFirstDrawReportsNoSecondSpan() {
       let state = ScreenTraceState()
 

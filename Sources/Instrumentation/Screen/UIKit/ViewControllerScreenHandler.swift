@@ -17,6 +17,8 @@
     /// When `viewDidLoad` ran, which starts the time to first draw.
     let loadTime: Date
     var didStartFirstDraw = false
+    /// The read waiting for this instance's first frame, which its disappearance cancels.
+    fileprivate var pendingDraw: PendingDraw?
 
     init(loadTime: Date) {
       self.loadTime = loadTime
@@ -137,9 +139,12 @@
       let loadTime = tracker.firstDrawStart(loadTime: state.loadTime, shownTime: now)
       let pending = PendingDraw()
       let key = ObjectIdentifier(pending)
-      let read = firstFrameReader.readFirstFrame { [weak self] drawTime in
+      let read = firstFrameReader.readFirstFrame { [weak self, weak state] drawTime in
         pending.isDone = true
-        MainActor.assumeIsolated { _ = self?.pendingDraws.removeValue(forKey: key) }
+        MainActor.assumeIsolated {
+          _ = self?.pendingDraws.removeValue(forKey: key)
+          state?.pendingDraw = nil
+        }
         tracker.recordTimeToFirstDraw(screen: screen,
                                       type: .uikit,
                                       loadTime: loadTime,
@@ -148,6 +153,7 @@
       guard !pending.isDone else { return }
       pending.read = read
       pendingDraws[key] = pending
+      state.pendingDraw = pending
     }
 
     /// Reports the screen to the stack, with the kind of navigation that brought it when known.
@@ -186,6 +192,7 @@
     /// A hosting controller this front end does not track holds a SwiftUI screen, which reports
     /// its own disappearance; its dismissal labels the screen that disappearance reveals.
     func onViewDidDisappear(_ viewController: UIViewController, now: Date = Date()) {
+      cancelPendingDraw(of: viewController)
       let dismissed = dismissedAncestor(of: viewController)
       if tracksScreen(viewController) {
         let removed = dismissed != nil || Self.ancestors(of: viewController).contains(where: \.isMovingFromParent)
@@ -349,6 +356,15 @@
     /// background, so a read left running would end at a frame drawn after the user came back,
     /// and a read restarted at the screen's next appearance would count the time in between.
     /// The screen records no span.
+    /// Drops a read still waiting for `viewController`'s first frame, for good: the frame it
+    /// would end at no longer shows that screen, so the screen records no span.
+    private func cancelPendingDraw(of viewController: UIViewController) {
+      guard let state = viewController.screenTrackingState, let pending = state.pendingDraw else { return }
+      state.pendingDraw = nil
+      pendingDraws.removeValue(forKey: ObjectIdentifier(pending))
+      pending.read?.cancel()
+    }
+
     func cancelPendingDraws() {
       let draws = pendingDraws.values
       pendingDraws.removeAll()
