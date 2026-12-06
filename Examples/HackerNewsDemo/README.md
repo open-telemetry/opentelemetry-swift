@@ -47,7 +47,7 @@ log   ─▶ Session ─▶ User ─▶ Vitals ─▶ TimelineLogRecordProcessor
 : The one timeline the processors and views share.
 
 `capacity`
-: How many records the window holds. Older records drop out and count in `droppedCount`. A span that drops out while in flight stays out when it ends. At most `TelemetryTimeline.inFlightTrackingCapacity` spans in flight are tracked; past that the oldest are untracked, counted in the summary, and their ends count nowhere.
+: How many records the window holds. Older records drop out and count in `droppedCount`. A span that drops out while in flight stays out when it ends. At most `TelemetryTimeline.inFlightTrackingCapacity` spans in flight are tracked; past that the oldest are untracked, counted in the summary, and their ends count nowhere, like the end of a span that started before a Clear.
 
 `entries`
 : The window, newest first.

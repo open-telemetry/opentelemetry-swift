@@ -135,7 +135,10 @@ final class TraceWaterfallTests: XCTestCase {
 final class TelemetryTimelineTests: XCTestCase {
   func testRefreshLeavesTheScheduledFlushInCharge() async {
     let timeline = TelemetryTimeline(flushInterval: 3600)
-    timeline.enqueue(span: data(span("a", start: 0, end: 1)), change: .ended)
+    let a = span("a", start: 0)
+    timeline.enqueue(span: data(a), change: .started)
+    a.end(time: origin.addingTimeInterval(1))
+    timeline.enqueue(span: data(a), change: .ended)
 
     await timeline.refresh()
 
@@ -150,7 +153,10 @@ final class TelemetryTimelineTests: XCTestCase {
     for index in 0 ..< kinds {
       let name = "kind " + String([letters[index / 676 % 26], letters[index / 26 % 26], letters[index % 26]])
       if index.isMultiple(of: 2) {
-        timeline.enqueue(span: data(span(name, start: Double(index), end: Double(index))), change: .ended)
+        let kind = span(name, start: Double(index))
+        timeline.enqueue(span: data(kind), change: .started)
+        kind.end(time: origin.addingTimeInterval(Double(index)))
+        timeline.enqueue(span: data(kind), change: .ended)
       } else {
         timeline.enqueue(log: eventRecord(name, at: Double(index)))
       }
@@ -183,7 +189,7 @@ final class TelemetryTimelineTests: XCTestCase {
 
     let work = timeline.aggregates.values.first { $0.name == "work" }
     XCTAssertEqual(work?.inFlightCount, 1)
-    XCTAssertEqual(work?.count, 1)
+    XCTAssertEqual(work?.count, 0)
   }
 
   func testSpansThatNeverEndKeepTheBookkeepingBounded() async {
@@ -197,13 +203,12 @@ final class TelemetryTimelineTests: XCTestCase {
     XCTAssertEqual(open?.inFlightCount, TelemetryTimeline.inFlightTrackingCapacity)
     XCTAssertEqual(timeline.trackedInFlightSpanCount, TelemetryTimeline.inFlightTrackingCapacity)
     XCTAssertEqual(timeline.untrackedSpanCount, started - TelemetryTimeline.inFlightTrackingCapacity)
-    XCTAssertEqual(timeline.untrackedSpanIdCount, TelemetryTimeline.inFlightTrackingCapacity)
-    XCTAssertEqual(timeline.droppedInFlightIds.count, TelemetryTimeline.inFlightTrackingCapacity)
   }
 
   func testTheEndOfAnUntrackedSpanCountsNowhere() async {
     let timeline = TelemetryTimeline(flushInterval: 3600)
-    let spans = (0 ... TelemetryTimeline.inFlightTrackingCapacity).map { span("open", start: Double($0) * 0.001) }
+    let started = 2 * TelemetryTimeline.inFlightTrackingCapacity + 101
+    let spans = (0 ..< started).map { span("open", start: Double($0) * 0.001) }
     for open in spans { timeline.enqueue(span: data(open), change: .started) }
     spans[0].end(time: origin.addingTimeInterval(10))
     timeline.enqueue(span: data(spans[0]), change: .ended)
@@ -213,7 +218,27 @@ final class TelemetryTimelineTests: XCTestCase {
     let open = timeline.aggregates.values.first { $0.name == "open" }
     XCTAssertEqual(open?.count, 0)
     XCTAssertEqual(open?.inFlightCount, TelemetryTimeline.inFlightTrackingCapacity)
-    XCTAssertEqual(timeline.untrackedSpanCount, 1)
+    XCTAssertNil(timeline.total)
+    XCTAssertFalse(timeline.entries.contains { $0.id == entry(spans[0]).id })
+  }
+
+  func testATrackedSpanThatLeftTheWindowEndsOutsideIt() async {
+    let timeline = TelemetryTimeline(flushInterval: 3600)
+    let started = TelemetryTimeline.inFlightTrackingCapacity + TelemetryTimeline.capacity + 1
+    let spans = (0 ..< started).map { span("open", start: Double($0) * 0.001) }
+    for open in spans { timeline.enqueue(span: data(open), change: .started) }
+    await timeline.refresh()
+    let newest = timeline.entries.first?.id
+
+    let leftWindow = spans[TelemetryTimeline.inFlightTrackingCapacity]
+    leftWindow.end(time: origin.addingTimeInterval(10))
+    timeline.enqueue(span: data(leftWindow), change: .ended)
+    await timeline.refresh()
+
+    XCTAssertFalse(timeline.entries.contains { $0.id == entry(leftWindow).id })
+    XCTAssertEqual(timeline.entries.count, TelemetryTimeline.capacity)
+    XCTAssertEqual(timeline.entries.first?.id, newest)
+    XCTAssertEqual(timeline.aggregates.values.first { $0.name == "open" }?.count, 1)
   }
 
   func testIdenticalSpanEventsKeepDistinctIds() {
