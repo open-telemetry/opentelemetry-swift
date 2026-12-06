@@ -22,6 +22,11 @@ public struct ScreenInstrumentationConfiguration: Sendable {
     /// `.otelScreen` modifier names what a hosting controller hosts, and reporting both gives
     /// one view two screens. Turn it on to see SwiftUI screens without touching the views,
     /// accepting the hosting controller's class name as the screen name.
+    ///
+    /// Known limit with it off: a UIKit container call that leads to a hosting controller, such
+    /// as `setViewControllers(_:animated:)`, a new window root, or presenting or dismissing a
+    /// hosting controller inside another container, has no tracked screen to label. The SwiftUI
+    /// screen still becomes current, but its `app.navigation.type` can be missing or wrong.
     public var tracksHostingControllers: Bool
 
     public init(bundle: Bundle = .main, tracksHostingControllers: Bool = false) {

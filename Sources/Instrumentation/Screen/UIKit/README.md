@@ -26,7 +26,7 @@ Pass it as `uiKit` in the [configuration](../README.md#screeninstrumentationconf
 <dt><code>bundle</code></dt>
 <dd>The bundle whose classes are tracked. Defaults to <code>.main</code>, which excludes framework view controllers.</dd>
 <dt><code>tracksHostingControllers</code></dt>
-<dd>Reports <code>UIHostingController</code>s as UIKit screens, whatever bundle their class comes from, so a plain <code>UIHostingController(rootView:)</code> counts too. Defaults to <code>false</code>; <a href="../SwiftUI/README.md"><code>otelScreen</code></a> names them better.</dd>
+<dd>Reports <code>UIHostingController</code>s as UIKit screens, whatever bundle their class comes from, so a plain <code>UIHostingController(rootView:)</code> counts too. Defaults to <code>false</code>; <a href="../SwiftUI/README.md"><code>otelScreen</code></a> names them better. With it off, a UIKit container call that leads to a hosting controller, such as <code>setViewControllers(_:animated:)</code>, a new window root, or presenting or dismissing a hosting controller inside another container, has no tracked screen to label: the SwiftUI screen still becomes current, but its <code>app.navigation.type</code> can be missing or wrong.</dd>
 </dl>
 
 ### `ScreenTrackingCustomization`
