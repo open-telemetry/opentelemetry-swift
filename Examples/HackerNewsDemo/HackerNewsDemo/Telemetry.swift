@@ -111,8 +111,9 @@ enum TelemetryConfig {
 enum Telemetry {
   nonisolated(unsafe) private static var urlSessionInstrumentation: URLSessionInstrumentation?
 
-  /// The scopes of telemetry about an earlier time, which the Vitals processors would stamp with
-  /// readings from now: launch spans start in the past, and a crash is reported on the next launch.
+  /// The scopes of telemetry about an earlier time, which the Vitals and Screen processors would
+  /// stamp with readings and the screen from now: launch spans start in the past, and a crash is
+  /// reported on the next launch.
   /// Spelled out because neither instrumentation exports its scope name.
   private static let scopesAboutThePast: Set<String> = ["io.opentelemetry.lifecycle", "io.opentelemetry.kscrash"]
 
@@ -144,7 +145,8 @@ enum Telemetry {
       .add(spanProcessor: UserSpanProcessor())
       .add(spanProcessor: ScopeSkippingSpanProcessor(VitalsSpanProcessor(), skipping: scopesAboutThePast))
     if screenConfig.stampsSpans {
-      tracerProviderBuilder = tracerProviderBuilder.add(spanProcessor: ScreenSpanProcessor())
+      tracerProviderBuilder = tracerProviderBuilder
+        .add(spanProcessor: ScopeSkippingSpanProcessor(ScreenSpanProcessor(), skipping: scopesAboutThePast))
     }
     OpenTelemetry.registerTracerProvider(tracerProvider:
       tracerProviderBuilder
@@ -165,7 +167,9 @@ enum Telemetry {
         .with(resource: resource)
         .with(processors: [
           SessionLogRecordProcessor(nextProcessor: UserLogRecordProcessor(nextProcessor: screenConfig.stampsLogs
-            ? ScreenLogRecordProcessor(nextProcessor: vitalsLogProcessor)
+            ? ScopeSkippingLogRecordProcessor(ScreenLogRecordProcessor(nextProcessor: vitalsLogProcessor),
+                                              skipping: scopesAboutThePast,
+                                              nextProcessor: vitalsLogProcessor)
             : vitalsLogProcessor)),
           ScreenStackLogRecordProcessor()
         ])

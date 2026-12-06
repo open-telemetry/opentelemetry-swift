@@ -127,6 +127,10 @@ print(tracker.currentScreen ?? "nil") // "Checkout"
 
 Put `ScreenSpanProcessor` before the exporter, and wrap the exporter in `ScreenLogRecordProcessor`, so the attribute is set before batching. Both processors read the shared tracker at each span or log record unless given one, so the tracker `install` registers still reaches them. See [Setup](docs/setup.md).
 
+### Records about the past
+
+The processors stamp the screen visible now, so a record about an earlier time names the wrong screen: a [crash](../Crash/README.md) reported on the next launch, a [MetricKit](../MetricKit/README.md) payload, a span given a start time in the past, such as [`app.start`](../AppLaunch/README.md). Set `app.screen.name` on such a record, which the processors leave alone, or keep it from them. The [HackerNews demo](../../../Examples/HackerNewsDemo/HackerNewsDemo/Telemetry.swift) keeps the launch spans and crash reports from them by instrumentation scope, as it does for [Vitals](../Vitals/README.md#records-about-the-past).
+
 ## Static methods
 
 <dl>

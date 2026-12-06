@@ -11,8 +11,8 @@ import OpenTelemetrySdk
 ///
 /// Wrap the processor that exports, the way `SessionLogRecordProcessor` is wrapped, so the
 /// attribute is attached before batching. A record that already carries `app.screen.name` is
-/// left alone: a crash report replayed from the previous run names the screen that crashed, not
-/// the one visible now.
+/// left alone. A record about an earlier time, such as a crash reported on the next launch, would
+/// get the screen visible now: set the attribute on it, or keep it from this processor.
 public class ScreenLogRecordProcessor: LogRecordProcessor {
   private let injectedTracker: ScreenTracker?
   private let nextProcessor: LogRecordProcessor

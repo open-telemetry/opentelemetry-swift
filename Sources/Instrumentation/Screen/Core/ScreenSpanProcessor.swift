@@ -12,7 +12,8 @@ import OpenTelemetrySdk
 ///
 /// The attribute is set at start, not at end, so a span that outlives a navigation keeps the
 /// screen that produced it. A span that already carries `app.screen.name` is left alone: its
-/// producer knew better.
+/// producer knew better. A span given a start time in the past, such as `app.start`, would get
+/// the screen visible when it is created: set the attribute on it, or keep it from this processor.
 public class ScreenSpanProcessor: SpanProcessor {
   public var isStartRequired = true
   public var isEndRequired = false
