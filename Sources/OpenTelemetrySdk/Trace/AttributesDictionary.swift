@@ -94,6 +94,7 @@ public struct AttributesDictionary {
 
 extension AttributeValue {
   func truncated(toLength maxLength: Int) -> AttributeValue {
+    guard maxLength < Int.max else { return self }
     switch self {
     case let .string(string):
       return string.count > maxLength ? .string(String(string.prefix(maxLength))) : self
