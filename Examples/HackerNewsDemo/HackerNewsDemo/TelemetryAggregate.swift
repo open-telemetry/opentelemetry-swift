@@ -61,11 +61,6 @@ struct TimelineAggregate: Identifiable {
     inFlightCount += 1
   }
 
-  /// A span that started here ended under another kind after it was renamed.
-  mutating func spanMovedOut() {
-    inFlightCount = max(0, inFlightCount - 1)
-  }
-
   mutating func add(_ entry: TimelineEntry, endsFlight: Bool) {
     let time = entry.endTime ?? entry.timestamp
     count += 1

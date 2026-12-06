@@ -53,7 +53,7 @@ log   ─▶ Session ─▶ User ─▶ Vitals ─▶ TimelineLogRecordProcessor
 : The window, newest first.
 
 `aggregates`, `total`
-: Count, errors, in-flight spans, durations and records per second for each kind of record, nested under the parent span's kind, and for all records. Numbers and ids in names are masked, so `Generated Span 12 of 500` and `Generated Span 13 of 500` count as one kind. p50 and p95 cover each kind's latest `TimelineAggregate.durationSampleSize` durations; the counts cover every record. At most `TelemetryTimeline.aggregateCapacity` kinds count apart; records of any further kind count together by record kind, as `Other spans`, `Other logs` or `Other events`.
+: Count, errors, in-flight spans, durations and records per second for each kind of record, nested under the parent span's kind, and for all records. Numbers and ids in names are masked, so `Generated Span 12 of 500` and `Generated Span 13 of 500` count as one kind. p50 and p95 cover each kind's latest `TimelineAggregate.durationSampleSize` durations; the counts cover every record. At most `TelemetryTimeline.aggregateCapacity` kinds count apart; records of any further kind count together by record kind, as `Other spans`, `Other logs` or `Other events`. A span counts under the name it started with; Raw shows a later rename.
 
 `pausedSnapshot`
 : The state the tab froze at when paused. Records keep arriving underneath.

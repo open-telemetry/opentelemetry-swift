@@ -283,7 +283,7 @@ struct TelemetryTimelineView: View {
     } header: {
       Text("By kind, nested under parent span")
     } footer: {
-      Text("Counts every record since the last clear, including those dropped from the \(TelemetryTimeline.capacity)-record window. p50 and p95 cover each kind's latest \(TimelineAggregate.durationSampleSize) durations. Numbers and ids in names are masked, so similar records count together.")
+      Text("Counts every record since the last clear, including those dropped from the \(TelemetryTimeline.capacity)-record window. p50 and p95 cover each kind's latest \(TimelineAggregate.durationSampleSize) durations. Numbers and ids in names are masked, so similar records count together. Spans count under the name they started with; Raw shows later renames.")
         .font(.system(.caption2, design: .monospaced))
     }
   }
