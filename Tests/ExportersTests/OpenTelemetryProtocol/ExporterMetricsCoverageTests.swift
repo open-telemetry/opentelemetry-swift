@@ -162,6 +162,26 @@ final class ExporterMetricsCoverageTests: XCTestCase {
     XCTAssertEqual(total("otlp.exporter.exported"), 2)
   }
 
+  func testTimelySuccessRecordsOneSuccessfulOutcome() throws {
+    let collector = CapturingMetricExporter()
+    let provider = makeProvider(collector)
+    defer { _ = provider.shutdown() }
+    let endpoint = try XCTUnwrap(URL(string: "http://localhost"))
+    let exporter = OtlpHttpTraceExporter(endpoint: endpoint, config: OtlpConfiguration(), meterProvider: provider, httpClient: ImmediateHTTPClient())
+
+    XCTAssertEqual(exporter.export(spans: [TelemetryFixtures.spanData()]), .success)
+
+    XCTAssertEqual(provider.forceFlush(), .success)
+    let seen = try XCTUnwrap(collector.captured.last { $0.name == "otlp.exporter.seen" })
+    XCTAssertEqual(seen.data.points.compactMap { ($0 as? LongPointData)?.value }.reduce(0, +), 1)
+    let exported = try XCTUnwrap(collector.captured.last { $0.name == "otlp.exporter.exported" })
+    let points = exported.data.points.compactMap { $0 as? LongPointData }
+    let failed = points.filter { $0.attributes["success"] == .bool(false) }
+    let succeeded = points.filter { $0.attributes["success"] == .bool(true) }
+    XCTAssertEqual(succeeded.reduce(0) { $0 + $1.value }, 1)
+    XCTAssertEqual(failed.reduce(0) { $0 + $1.value }, 0)
+  }
+
   private final class DeferredHTTPClient: HTTPClient {
     private var completion: ((Result<HTTPURLResponse, Error>) -> Void)?
 
@@ -173,6 +193,16 @@ final class ExporterMetricsCoverageTests: XCTestCase {
       let callback = try XCTUnwrap(completion)
       completion = nil
       callback(result)
+    }
+
+    func send(request: URLRequest) async throws -> HTTPURLResponse {
+      throw URLError(.unsupportedURL)
+    }
+  }
+
+  private final class ImmediateHTTPClient: HTTPClient {
+    func send(request: URLRequest, completion: @escaping (Result<HTTPURLResponse, Error>) -> Void) {
+      completion(.success(HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!))
     }
 
     func send(request: URLRequest) async throws -> HTTPURLResponse {
