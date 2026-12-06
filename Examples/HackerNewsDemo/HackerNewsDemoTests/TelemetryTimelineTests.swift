@@ -1,0 +1,133 @@
+/*
+ * Copyright The OpenTelemetry Authors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+@testable import HackerNewsDemo
+import OpenTelemetryApi
+import OpenTelemetrySdk
+import XCTest
+
+private let origin = Date(timeIntervalSince1970: 1_800_000_000)
+private let tracer = TracerProviderSdk().get(instrumentationName: "test")
+
+private func span(_ name: String, parent: Span? = nil, start: TimeInterval, end: TimeInterval? = nil) -> Span {
+  let builder = tracer.spanBuilder(spanName: name).setStartTime(time: origin.addingTimeInterval(start))
+  if let parent { builder.setParent(parent) } else { builder.setNoParent() }
+  let span = builder.startSpan()
+  if let end { span.end(time: origin.addingTimeInterval(end)) }
+  return span
+}
+
+private func data(_ span: Span) -> SpanData {
+  (span as! ReadableSpan).toSpanData()
+}
+
+private func entry(_ span: Span) -> TimelineEntry {
+  TimelineEntry(span: data(span))
+}
+
+private func event(_ name: String, at time: TimeInterval) -> TimelineEntry {
+  TimelineEntry(log: ReadableLogRecord(
+    resource: Resource(),
+    instrumentationScopeInfo: InstrumentationScopeInfo(name: "test"),
+    timestamp: origin.addingTimeInterval(time),
+    attributes: [:],
+    eventName: name
+  ))
+}
+
+private func nodeCount(_ nodes: [RawTimelineNode]) -> Int {
+  nodes.reduce(0) { $0 + 1 + nodeCount($1.children) }
+}
+
+final class TimelineFilterTests: XCTestCase {
+  func testRevealingKeepsAFilterThatShowsTheEntry() {
+    XCTAssertEqual(TelemetryTimeline.Filter.spans.revealing(entry(span("a", start: 0, end: 1))), .spans)
+  }
+
+  func testRevealingSwitchesToAllWhenTheFilterHidesTheEntry() {
+    XCTAssertEqual(TelemetryTimeline.Filter.logs.revealing(entry(span("a", start: 0, end: 1))), .all)
+  }
+
+  func testRevealingOpensEventsOnAnEvent() {
+    XCTAssertEqual(TelemetryTimeline.Filter.all.revealing(event("e", at: 0)), .events)
+  }
+}
+
+final class RawTimelineForestTests: XCTestCase {
+  func testEveryRecordOfADeepChainIsInTheTree() {
+    var chain = [span("s0", start: 0, end: 100)]
+    for depth in 1 ..< 34 {
+      chain.append(span("s\(depth)", parent: chain[depth - 1], start: Double(depth), end: 100))
+    }
+
+    let forest = RawTimelineNode.forest(chain.map(entry))
+
+    XCTAssertEqual(forest.count, 1)
+    XCTAssertEqual(nodeCount(forest), 34)
+  }
+
+  func testABurstTakesOnlyConsecutiveRecordsOfOneKind() {
+    let newestA = entry(span("A", start: 1.0, end: 1.0))
+    let b = entry(span("B", start: 0.9, end: 0.9))
+    let olderA = entry(span("A", start: 0.8, end: 0.8))
+    let oldestA = entry(span("A", start: 0.7, end: 0.7))
+
+    let forest = RawTimelineNode.forest([oldestA, olderA, b, newestA])
+
+    XCTAssertEqual(forest.map(\.id), [newestA.id, b.id, olderA.id, oldestA.id])
+  }
+
+  func testConsecutiveRecordsOfOneKindCollapseIntoOneBurst() {
+    let a = (0 ..< 3).map { entry(span("A", start: 1 + Double($0) * 0.1, end: 1 + Double($0) * 0.1)) }
+    let b = entry(span("B", start: 0.5, end: 0.5))
+
+    let forest = RawTimelineNode.forest(a + [b])
+
+    XCTAssertEqual(forest.count, 2)
+    guard case let .burst(records) = forest[0].content else { return XCTFail("expected a burst first") }
+    XCTAssertEqual(records.count, 3)
+    XCTAssertEqual(forest[1].id, b.id)
+  }
+}
+
+final class TraceWaterfallTests: XCTestCase {
+  func testAnInFlightSpanEndsAtTheGivenTime() {
+    let pausedAt = origin.addingTimeInterval(5)
+
+    XCTAssertEqual(TraceWaterfall.end(of: entry(span("open", start: 0)), now: pausedAt), pausedAt)
+  }
+}
+
+@MainActor
+final class TelemetryTimelineTests: XCTestCase {
+  func testRefreshLeavesTheScheduledFlushInCharge() async {
+    let timeline = TelemetryTimeline(flushInterval: 3600)
+    timeline.enqueue(span: data(span("a", start: 0, end: 1)), change: .ended)
+
+    await timeline.refresh()
+
+    XCTAssertEqual(timeline.entries.count, 1)
+    XCTAssertTrue(timeline.hasScheduledFlush)
+  }
+
+  func testAChildAfterItsParentEndedCountsUnderTheParent() async {
+    let timeline = TelemetryTimeline(flushInterval: 3600)
+    let parent = span("parent", start: 0)
+    timeline.enqueue(span: data(parent), change: .started)
+    parent.end(time: origin.addingTimeInterval(1))
+    timeline.enqueue(span: data(parent), change: .ended)
+    let child = span("child", parent: parent, start: 2)
+    timeline.enqueue(span: data(child), change: .started)
+    child.end(time: origin.addingTimeInterval(3))
+    timeline.enqueue(span: data(child), change: .ended)
+
+    await timeline.refresh()
+
+    let parentAggregate = timeline.aggregates.values.first { $0.name == "parent" }
+    let childAggregate = timeline.aggregates.values.first { $0.name == "child" }
+    XCTAssertNotNil(parentAggregate)
+    XCTAssertEqual(childAggregate?.parentId, parentAggregate?.id)
+  }
+}
