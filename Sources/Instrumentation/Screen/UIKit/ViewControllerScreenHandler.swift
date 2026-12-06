@@ -352,10 +352,6 @@
       return chain
     }
 
-    /// Drops every read still waiting for a frame, for good. A display link pauses in the
-    /// background, so a read left running would end at a frame drawn after the user came back,
-    /// and a read restarted at the screen's next appearance would count the time in between.
-    /// The screen records no span.
     /// Drops a read still waiting for `viewController`'s first frame, for good: the frame it
     /// would end at no longer shows that screen, so the screen records no span.
     private func cancelPendingDraw(of viewController: UIViewController) {
@@ -365,6 +361,10 @@
       pending.read?.cancel()
     }
 
+    /// Drops every read still waiting for a frame, for good. A display link pauses in the
+    /// background, so a read left running would end at a frame drawn after the user came back,
+    /// and a read restarted at the screen's next appearance would count the time in between.
+    /// The screen records no span.
     func cancelPendingDraws() {
       let draws = pendingDraws.values
       pendingDraws.removeAll()
