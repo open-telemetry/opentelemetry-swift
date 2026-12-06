@@ -23,7 +23,9 @@ struct TimelineEntry: Identifiable, Equatable {
     let value: String
   }
 
-  struct SpanEvent: Hashable {
+  struct SpanEvent: Hashable, Identifiable {
+    /// The event's position in its span, so identical events stay distinct rows.
+    let id: Int
     let timestamp: Date
     let name: String
     let attributes: [Attribute]
@@ -91,8 +93,8 @@ struct TimelineEntry: Identifiable, Equatable {
     body = nil
     summary = Self.summary(span.attributes)
     attributes = Self.sorted(span.attributes)
-    events = span.events.map {
-      SpanEvent(timestamp: $0.timestamp, name: $0.name, attributes: Self.sorted($0.attributes))
+    events = span.events.enumerated().map {
+      SpanEvent(id: $0.offset, timestamp: $0.element.timestamp, name: $0.element.name, attributes: Self.sorted($0.element.attributes))
     }
     groupName = Self.maskedName(span.name)
     encodeOTLP = { Self.otlpJSON(SpanAdapter.toProtoResourceSpans(spanDataList: [span]).first) }
@@ -283,8 +285,25 @@ final class TelemetryTimeline: ObservableObject {
   /// The Telemetry tab's segment. Kept here so the floating bar can open the tab on its latest record.
   @Published var filter = Filter.all
 
+  /// A detail the Telemetry tab pushed.
+  enum Route: Hashable {
+    case entry(String)
+    case aggregate(String)
+  }
+
+  /// The Telemetry tab's pushed details. Kept here so Clear and the floating bar return the tab
+  /// to its list instead of a detail of records that may be gone.
+  @Published var route: [Route] = []
+
   /// Set by the scene so the floating bar can switch to the Telemetry tab.
   var showTimeline: (() -> Void)?
+
+  /// Opens the Telemetry tab on its list, with a filter that shows the latest record.
+  func openTimeline() {
+    route.removeAll()
+    if let latest { filter = filter.revealing(latest.entry) }
+    showTimeline?()
+  }
 
   private let flushInterval: TimeInterval
   private let processingQueue = DispatchQueue(label: TelemetryTimeline.processingQueueLabel, qos: .utility)
@@ -367,6 +386,7 @@ final class TelemetryTimeline: ObservableObject {
     generation += 1
     pendingLock.unlock()
 
+    route.removeAll()
     entries.removeAll()
     latest = nil
     droppedCount = 0

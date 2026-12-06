@@ -135,13 +135,13 @@ struct TelemetryTimelineView: View {
   }
 
   @ObservedObject var timeline = TelemetryTimeline.shared
-  @State private var path = NavigationPath()
   private static let modeKey = "HackerNewsDemo.Telemetry.mode"
 
   @AppStorage(Self.modeKey) private var mode = Mode.raw
   /// Rows the person expanded or collapsed against their default: records with children start
   /// expanded so the hierarchy shows, bursts start collapsed so one load test is one row.
   @State private var toggledIds: Set<String> = []
+  @State private var burstIdentities = RawTimelineNode.BurstIdentities()
   @State private var now = Date()
 
   private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -149,7 +149,7 @@ struct TelemetryTimelineView: View {
   var body: some View {
     let snapshot = timeline.shown
     let rateTime = snapshot.takenAt ?? now
-    NavigationStack(path: $path) {
+    NavigationStack(path: $timeline.route) {
       List {
         Section {
           Picker("View", selection: $mode) {
@@ -179,11 +179,11 @@ struct TelemetryTimelineView: View {
       .environment(\.defaultMinListRowHeight, 0)
       .refreshable { await timeline.refresh() }
       .navigationTitle("Telemetry")
-      .navigationDestination(for: String.self) { id in
-        TimelineEntryDetailView(entryId: id, path: $path)
-      }
-      .navigationDestination(for: AggregateRoute.self) { route in
-        AggregateDetailView(aggregateId: route.id)
+      .navigationDestination(for: TelemetryTimeline.Route.self) { route in
+        switch route {
+        case let .entry(id): TimelineEntryDetailView(entryId: id)
+        case let .aggregate(id): AggregateDetailView(aggregateId: id)
+        }
       }
       .toolbar {
         ToolbarItem(placement: .navigationBarLeading) {
@@ -217,7 +217,7 @@ struct TelemetryTimelineView: View {
           .foregroundColor(.secondary)
       }
       let rows = TreeRow<RawTimelineNode>.flatten(
-        RawTimelineNode.forest(entries),
+        RawTimelineNode.forest(entries, burstIdentities: burstIdentities),
         children: \.children,
         isExpanded: { node in
           if case .burst = node.content { return toggledIds.contains(node.id) }
@@ -236,7 +236,7 @@ struct TelemetryTimelineView: View {
   private func rawRow(_ row: TreeRow<RawTimelineNode>) -> some View {
     switch row.node.content {
     case let .entry(entry):
-      NavigationLink(value: entry.id) {
+      NavigationLink(value: TelemetryTimeline.Route.entry(entry.id)) {
         TreeRowLayout(row: row) {
           TimelineRow(entry: entry, disclosure: disclosure(row))
         }
@@ -272,7 +272,7 @@ struct TelemetryTimelineView: View {
         isExpanded: { !toggledIds.contains($0.id) }
       )
       ForEach(rows) { row in
-        NavigationLink(value: AggregateRoute(id: row.id)) {
+        NavigationLink(value: TelemetryTimeline.Route.aggregate(row.id)) {
           TreeRowLayout(row: row) {
             AggregateRow(aggregate: row.node.aggregate, now: time, disclosure: disclosure(row))
           }
@@ -317,10 +317,6 @@ struct TelemetryTimelineView: View {
     }
     return text + ". Shows what the SDK handed to its exporters, not what reached a collector."
   }
-}
-
-private struct AggregateRoute: Hashable {
-  let id: String
 }
 
 /// The child count beside a row with children; tap it to show or hide them.
@@ -520,7 +516,7 @@ private struct AggregateDetailView: View {
               .foregroundColor(.secondary)
           }
           ForEach(members) { entry in
-            NavigationLink(value: entry.id) {
+            NavigationLink(value: TelemetryTimeline.Route.entry(entry.id)) {
               TimelineRow(entry: entry)
             }
           }
@@ -580,7 +576,6 @@ private struct TimelineRow: View {
 
 private struct TimelineEntryDetailView: View {
   let entryId: String
-  @Binding var path: NavigationPath
   @ObservedObject var timeline = TelemetryTimeline.shared
   private static let rawJSONKey = "HackerNewsDemo.TelemetryDetail.rawJSON"
 
@@ -624,7 +619,7 @@ private struct TimelineEntryDetailView: View {
 
           if !entry.events.isEmpty {
             Section("Span events (\(entry.events.count))") {
-              ForEach(entry.events, id: \.self) { event in
+              ForEach(entry.events) { event in
                 VStack(alignment: .leading, spacing: 2) {
                   Text("\(TimelineStyle.clock.string(from: event.timestamp)) \(event.name)")
                     .font(.system(.caption, design: .monospaced, weight: .semibold))
@@ -645,7 +640,7 @@ private struct TimelineEntryDetailView: View {
                 now: timeline.shown.takenAt ?? Date(),
                 selectedId: entry.id
               ) { id in
-                if id != entry.id { path.append(id) }
+                if id != entry.id { timeline.route.append(.entry(id)) }
               }
             }
           }

@@ -108,6 +108,19 @@ final class RawTimelineForestTests: XCTestCase {
     XCTAssertEqual(records.count, 3)
     XCTAssertEqual(forest[1].id, b.id)
   }
+
+  func testABurstKeepsItsIdAsRecordsJoinAndLeaveTheWindow() {
+    let identities = RawTimelineNode.BurstIdentities()
+    let records = (0 ..< 6).map { entry(span("A", start: Double($0) * 0.1, end: Double($0) * 0.1)) }
+
+    let started = RawTimelineNode.forest(Array(records[0 ..< 3]), burstIdentities: identities)
+    let grown = RawTimelineNode.forest(Array(records[0 ..< 6]), burstIdentities: identities)
+    let rolled = RawTimelineNode.forest(Array(records[3 ..< 6]), burstIdentities: identities)
+
+    XCTAssertEqual(started.count, 1)
+    XCTAssertEqual(grown.map(\.id), started.map(\.id))
+    XCTAssertEqual(rolled.map(\.id), started.map(\.id))
+  }
 }
 
 final class TraceWaterfallTests: XCTestCase {
@@ -171,6 +184,40 @@ final class TelemetryTimelineTests: XCTestCase {
     let work = timeline.aggregates.values.first { $0.name == "work" }
     XCTAssertEqual(work?.inFlightCount, 1)
     XCTAssertEqual(work?.count, 1)
+  }
+
+  func testIdenticalSpanEventsKeepDistinctIds() {
+    let retried = span("fetch", start: 0)
+    retried.addEvent(name: "retry", timestamp: origin.addingTimeInterval(0.5))
+    retried.addEvent(name: "retry", timestamp: origin.addingTimeInterval(0.5))
+    retried.end(time: origin.addingTimeInterval(1))
+
+    let events = entry(retried).events
+
+    XCTAssertEqual(events.count, 2)
+    XCTAssertEqual(Set(events.map(\.id)).count, 2)
+  }
+
+  func testOpeningTheTimelineReturnsToTheListOnTheLatestRecord() async {
+    let timeline = TelemetryTimeline(flushInterval: 3600)
+    timeline.enqueue(log: eventRecord("session.start", at: 0))
+    await timeline.refresh()
+    timeline.filter = .spans
+    timeline.route = [.aggregate("span  work"), .entry("span-gone")]
+
+    timeline.openTimeline()
+
+    XCTAssertEqual(timeline.route, [])
+    XCTAssertEqual(timeline.filter, .events)
+  }
+
+  func testClearReturnsToTheList() {
+    let timeline = TelemetryTimeline(flushInterval: 3600)
+    timeline.route = [.entry("span-gone")]
+
+    timeline.clear()
+
+    XCTAssertEqual(timeline.route, [])
   }
 
   func testASpanRenamedInFlightCountsUnderTheNameItStartedWith() async {

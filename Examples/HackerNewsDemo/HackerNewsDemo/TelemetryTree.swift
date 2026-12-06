@@ -23,11 +23,17 @@ struct RawTimelineNode: Identifiable {
   private static let burstGap: TimeInterval = 1
   private static let burstMinimum = 3
 
+  /// Burst ids carried from one forest to the next, so a burst keeps its row and its expansion
+  /// while records join it and older ones leave the window.
+  final class BurstIdentities {
+    fileprivate var idByEntryId: [String: String] = [:]
+  }
+
   /// Nests each record under the span it belongs to: a span under its parent span, a log record
   /// under the span that was active when it was emitted. Top-level records of one kind that
   /// arrive together collapse into a burst. Roots are newest first by timestamp, whatever order
   /// the records arrived in; children are in the order they started.
-  static func forest(_ entries: [TimelineEntry]) -> [RawTimelineNode] {
+  static func forest(_ entries: [TimelineEntry], burstIdentities: BurstIdentities = BurstIdentities()) -> [RawTimelineNode] {
     let spanIds = Set(entries.compactMap(\.spanId))
     var childrenBySpanId: [String: [TimelineEntry]] = [:]
     var roots: [TimelineEntry] = []
@@ -67,20 +73,27 @@ struct RawTimelineNode: Identifiable {
 
     var forest: [RawTimelineNode] = []
     var emittedBursts: Set<Int> = []
+    var claimedBurstIds: Set<String> = []
+    var burstIdByEntryId: [String: String] = [:]
     for root in roots {
       guard let index = burstByRootId[root.id], bursts[index].count >= burstMinimum else {
         forest.append(node(root, depth: 0))
         continue
       }
       guard emittedBursts.insert(index).inserted else { continue }
-      // Named after its newest record. Once the burst ends that stays put, while its oldest
-      // records drop out of the window as newer ones arrive.
+      let members = bursts[index]
+      let carried = members.lazy.compactMap { burstIdentities.idByEntryId[$0.id] }.first { !claimedBurstIds.contains($0) }
+      let fresh = "burst \(members[members.count - 1].id)"
+      let id = carried ?? (claimedBurstIds.contains(fresh) ? "\(fresh) \(index)" : fresh)
+      claimedBurstIds.insert(id)
+      for member in members { burstIdByEntryId[member.id] = id }
       forest.append(RawTimelineNode(
-        id: "burst \(bursts[index][0].id)",
-        content: .burst(bursts[index]),
-        children: bursts[index].map { node($0, depth: 0) }
+        id: id,
+        content: .burst(members),
+        children: members.map { node($0, depth: 0) }
       ))
     }
+    burstIdentities.idByEntryId = burstIdByEntryId
     return forest
   }
 }
