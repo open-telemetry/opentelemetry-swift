@@ -394,6 +394,25 @@
       XCTAssertNil(SwiftUINavigation.navigation(from: [1, 2], to: [1, 2]))
     }
 
+    func testAnEditBeneathTheSameTopClassifiesNothing() {
+      XCTAssertNil(SwiftUINavigation.navigation(from: [1, 2], to: [9, 2]))
+      XCTAssertNil(SwiftUINavigation.navigation(from: [1, 2, 3], to: [4, 5, 3]))
+      XCTAssertEqual(SwiftUINavigation.navigation(from: [2], to: [2, 2]), .push)
+      XCTAssertEqual(SwiftUINavigation.navigation(from: [2, 2], to: [2]), .pop)
+    }
+
+    func testAPathObserverLeavesNoLabelForAnEditBeneathTheSameTop() {
+      let observer = NavigationChangeObserver(initial: [1, 2], screenTracker: tracker, classify: SwiftUINavigation.navigation(from:to:))
+      let home = ScreenTraceState()
+      let detail = ScreenTraceState()
+      appear(home, "Home")
+
+      observer.observe([9, 2])
+      appear(detail, "Detail")
+
+      XCTAssertEqual(events().last, Event("Detail", "push"))
+    }
+
     func testAPathObserverLabelsTheNextScreen() {
       let observer = NavigationChangeObserver(initial: [1, 2], screenTracker: tracker, classify: SwiftUINavigation.navigation(from:to:))
       let home = ScreenTraceState()
