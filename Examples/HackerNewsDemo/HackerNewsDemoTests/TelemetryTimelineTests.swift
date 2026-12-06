@@ -27,14 +27,18 @@ private func entry(_ span: Span) -> TimelineEntry {
   TimelineEntry(span: data(span))
 }
 
-private func event(_ name: String, at time: TimeInterval) -> TimelineEntry {
-  TimelineEntry(log: ReadableLogRecord(
+private func eventRecord(_ name: String, at time: TimeInterval) -> ReadableLogRecord {
+  ReadableLogRecord(
     resource: Resource(),
     instrumentationScopeInfo: InstrumentationScopeInfo(name: "test"),
     timestamp: origin.addingTimeInterval(time),
     attributes: [:],
     eventName: name
-  ))
+  )
+}
+
+private func event(_ name: String, at time: TimeInterval) -> TimelineEntry {
+  TimelineEntry(log: eventRecord(name, at: time))
 }
 
 private func nodeCount(_ nodes: [RawTimelineNode]) -> Int {
@@ -132,13 +136,22 @@ final class TelemetryTimelineTests: XCTestCase {
     let kinds = TelemetryTimeline.aggregateCapacity + 100
     for index in 0 ..< kinds {
       let name = "kind " + String([letters[index / 676 % 26], letters[index / 26 % 26], letters[index % 26]])
-      timeline.enqueue(span: data(span(name, start: Double(index), end: Double(index))), change: .ended)
+      if index.isMultiple(of: 2) {
+        timeline.enqueue(span: data(span(name, start: Double(index), end: Double(index))), change: .ended)
+      } else {
+        timeline.enqueue(log: eventRecord(name, at: Double(index)))
+      }
     }
 
     await timeline.refresh()
 
-    XCTAssertEqual(timeline.aggregates.count, TelemetryTimeline.aggregateCapacity + 1)
-    XCTAssertEqual(timeline.aggregates[TelemetryTimeline.overflowAggregateId]?.count, 100)
+    let spanOverflow = timeline.aggregates[TelemetryTimeline.overflowAggregateId(for: .span)]
+    let eventOverflow = timeline.aggregates[TelemetryTimeline.overflowAggregateId(for: .event)]
+    XCTAssertEqual(timeline.aggregates.count, TelemetryTimeline.aggregateCapacity + 2)
+    XCTAssertEqual(spanOverflow?.kind, .span)
+    XCTAssertEqual(spanOverflow?.count, 50)
+    XCTAssertEqual(eventOverflow?.kind, .event)
+    XCTAssertEqual(eventOverflow?.count, 50)
     XCTAssertEqual(timeline.total?.count, kinds)
   }
 

@@ -12,7 +12,7 @@ import SwiftProtobuf
 
 /// One span or log record as the SDK handed it to the processors, kept for the in-app timeline.
 struct TimelineEntry: Identifiable, Equatable {
-  enum Kind: String, Equatable {
+  enum Kind: String, CaseIterable, Equatable {
     case span
     case log
     case event
@@ -198,9 +198,11 @@ final class TelemetryTimeline: ObservableObject {
 
   static let capacity = 500
   /// The most kinds of record the aggregates track apart. Records of any further kind count
-  /// together under `overflowAggregateId`, and in the totals as usual.
+  /// together under `overflowAggregateId(for:)` their record kind, and in the totals as usual.
   static let aggregateCapacity = 500
-  static let overflowAggregateId = "other kinds"
+  static func overflowAggregateId(for kind: TimelineEntry.Kind) -> String {
+    "other kinds " + kind.rawValue
+  }
   static let defaultFlushInterval: TimeInterval = 0.2
   private static let barEnabledKey = "HackerNewsDemo.TelemetryBar.enabled"
   private static let processingQueueLabel = "HackerNewsDemo.TelemetryTimeline.processing"
@@ -459,14 +461,15 @@ final class TelemetryTimeline: ObservableObject {
     var id = entry.spanId.flatMap { aggregateIdBySpanId[$0] }
       ?? [parentId, entry.groupKey].compactMap { $0 }.joined(separator: " › ")
     if aggregateStore[id] == nil {
-      let trackedKinds = aggregateStore.count - (aggregateStore[Self.overflowAggregateId] == nil ? 0 : 1)
+      let overflowIds = TimelineEntry.Kind.allCases.map(Self.overflowAggregateId(for:))
+      let trackedKinds = aggregateStore.keys.filter { !overflowIds.contains($0) }.count
       if trackedKinds < Self.aggregateCapacity {
         aggregateStore[id] = TimelineAggregate(id: id, parentId: parentId, entry: entry)
       } else {
-        id = Self.overflowAggregateId
+        id = Self.overflowAggregateId(for: entry.kind)
         if aggregateStore[id] == nil {
           aggregateStore[id] = TimelineAggregate(
-            id: id, parentId: nil, kind: entry.kind, name: "Other kinds", scope: "", at: entry.timestamp
+            id: id, parentId: nil, kind: entry.kind, name: "Other \(entry.kind.rawValue)s", scope: "", at: entry.timestamp
           )
         }
       }
