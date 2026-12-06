@@ -711,6 +711,37 @@ final class SessionStoreTests: XCTestCase {
     }
   }
 
+  func testFollowUpsRequestedByEveryWriteWithARunningSaveTimerKeepOneContinuation() {
+    let persistence = InspectingSessionPersistence()
+    let store = SessionStore(persistence: persistence, saveInterval: 0.01)
+    let observerQueue = DispatchQueue(label: "session-write-observer")
+    let followUpOwner = SessionStore.PersistenceFollowUp.Owner()
+    persistence.onWrite = { [weak store] in
+      guard let store else { return }
+      let observed = DispatchSemaphore(value: 0)
+      observerQueue.async {
+        store.requestImmediateSave(session: Session(id: UUID().uuidString, expireTime: Date(timeIntervalSinceNow: 60)))
+        store.persistRequestedChanges(then: SessionStore.PersistenceFollowUp(owner: followUpOwner,
+                                                                             acknowledge: {},
+                                                                             run: {}))
+        observed.signal()
+      }
+      XCTAssertEqual(observed.wait(timeout: .now() + 5), .success,
+                     "The observer's request did not return while a write was in flight")
+    }
+    store.requestScheduledSave(session: Session(id: UUID().uuidString, expireTime: Date(timeIntervalSinceNow: 60)))
+
+    store.saveImmediately(session: Session(id: UUID().uuidString, expireTime: Date(timeIntervalSinceNow: 60)))
+    let timerTicks = expectation(description: "Save timer ticks")
+    timerTicks.isInverted = true
+    wait(for: [timerTicks], timeout: 1)
+
+    withExtendedLifetime(store) {
+      XCTAssertLessThan(persistence.writeCount, 2500,
+                        "Timer-driven claims started continuation chains alongside the one already waiting")
+    }
+  }
+
   private func decodeRecord() throws -> PersistedSessionRecord {
     let data = try XCTUnwrap(persistence.read())
     return try PropertyListDecoder().decode(PersistedSessionRecord.self, from: data)

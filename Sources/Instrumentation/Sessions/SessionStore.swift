@@ -166,6 +166,11 @@ final class SessionStore: @unchecked Sendable {
   private var followUpsAwaitingPersistence: [PersistenceFollowUp] = []
   /// Continuations scheduled since a claim last ended with nothing requested.
   private var chainedContinuations = 0
+  /// The one continuation that may run. Claims that end while it waits, such as the save timer's,
+  /// leave their follow-ups to it instead of starting more chains. A claim that ends with nothing
+  /// requested retires it, so a backed-off continuation cannot delay later follow-ups.
+  private var scheduledContinuation: UInt64?
+  private var lastContinuation: UInt64 = 0
   private let saveInterval: TimeInterval
   private let continuationQueue = DispatchQueue(label: "io.opentelemetry.sessions.persistence")
   private var saveTimer: Timer?
@@ -357,6 +362,8 @@ final class SessionStore: @unchecked Sendable {
       isWriteBlockedByFutureRecord = false
       shouldClearLegacyAfterNextSave = false
       isPersistenceRequested = false
+      chainedContinuations = 0
+      scheduledContinuation = nil
       guard !isPersisting else { return (timer, [PersistenceFollowUp]()) }
       let followUps = followUpsAwaitingPersistence
       followUpsAwaitingPersistence = []
@@ -421,10 +428,10 @@ final class SessionStore: @unchecked Sendable {
         return (nil, locked_releasePersistenceClaim())
       }
       guard let change = next.change else {
-        let released = next.released ?? Release(followUps: [], timer: nil, continuationDelay: nil)
-        if let delay = released.continuationDelay {
-          continuationQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.persistRequestedChanges()
+        let released = next.released ?? Release(followUps: [], timer: nil, continuation: nil)
+        if let continuation = released.continuation {
+          continuationQueue.asyncAfter(deadline: .now() + continuation.delay) { [weak self] in
+            self?.runContinuation(continuation.id)
           }
         }
         return (attemptedFollowUps + released.followUps, released.timer)
@@ -436,6 +443,17 @@ final class SessionStore: @unchecked Sendable {
       }
       timerToInvalidate?.invalidate()
       scheduleTimerOnMainIfNeeded(timerToSchedule)
+    }
+  }
+
+  private func runContinuation(_ id: UInt64) {
+    let isCurrent = lock.withLock {
+      guard scheduledContinuation == id else { return false }
+      scheduledContinuation = nil
+      return true
+    }
+    if isCurrent {
+      persistRequestedChanges()
     }
   }
 
@@ -455,28 +473,34 @@ final class SessionStore: @unchecked Sendable {
   private struct Release {
     let followUps: [PersistenceFollowUp]
     let timer: Timer?
-    let continuationDelay: TimeInterval?
+    let continuation: (id: UInt64, delay: TimeInterval)?
   }
 
   /// Ends the caller's persistence. A change still requested stays queued with the follow-ups
-  /// waiting for it, and goes to a backed-off continuation when follow-ups wait, or to the retry
+  /// waiting for it, and goes to the backed-off continuation when follow-ups wait, or to the retry
   /// timer. With nothing requested, no write will include the follow-ups, so they are handed back.
   private func locked_releasePersistenceClaim() -> Release {
     isPersisting = false
     guard isPersistenceRequested else {
       chainedContinuations = 0
+      scheduledContinuation = nil
       let followUps = followUpsAwaitingPersistence
       followUpsAwaitingPersistence = []
-      return Release(followUps: followUps, timer: nil, continuationDelay: nil)
+      return Release(followUps: followUps, timer: nil, continuation: nil)
     }
     guard !followUpsAwaitingPersistence.isEmpty else {
-      return Release(followUps: [], timer: locked_makeSaveTimerIfNeeded(), continuationDelay: nil)
+      return Release(followUps: [], timer: locked_makeSaveTimerIfNeeded(), continuation: nil)
     }
+    guard scheduledContinuation == nil else {
+      return Release(followUps: [], timer: nil, continuation: nil)
+    }
+    lastContinuation += 1
+    scheduledContinuation = lastContinuation
     let delay = chainedContinuations == 0
       ? 0
       : min(saveInterval, Self.firstContinuationBackoff * pow(2, Double(chainedContinuations - 1)))
     chainedContinuations += 1
-    return Release(followUps: [], timer: nil, continuationDelay: delay)
+    return Release(followUps: [], timer: nil, continuation: (lastContinuation, delay))
   }
 
   private func finish(_ released: (followUps: [PersistenceFollowUp], timer: Timer?),
