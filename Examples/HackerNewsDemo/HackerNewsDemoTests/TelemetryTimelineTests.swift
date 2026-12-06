@@ -186,6 +186,36 @@ final class TelemetryTimelineTests: XCTestCase {
     XCTAssertEqual(work?.count, 1)
   }
 
+  func testSpansThatNeverEndKeepTheBookkeepingBounded() async {
+    let timeline = TelemetryTimeline(flushInterval: 3600)
+    let started = 2 * TelemetryTimeline.inFlightTrackingCapacity + 100
+    let spans = (0 ..< started).map { span("open", start: Double($0) * 0.001) }
+    for open in spans { timeline.enqueue(span: data(open), change: .started) }
+    await timeline.refresh()
+
+    let open = timeline.aggregates.values.first { $0.name == "open" }
+    XCTAssertEqual(open?.inFlightCount, TelemetryTimeline.inFlightTrackingCapacity)
+    XCTAssertEqual(timeline.trackedInFlightSpanCount, TelemetryTimeline.inFlightTrackingCapacity)
+    XCTAssertEqual(timeline.untrackedSpanCount, started - TelemetryTimeline.inFlightTrackingCapacity)
+    XCTAssertEqual(timeline.untrackedSpanIdCount, TelemetryTimeline.inFlightTrackingCapacity)
+    XCTAssertEqual(timeline.droppedInFlightIds.count, TelemetryTimeline.inFlightTrackingCapacity)
+  }
+
+  func testTheEndOfAnUntrackedSpanCountsNowhere() async {
+    let timeline = TelemetryTimeline(flushInterval: 3600)
+    let spans = (0 ... TelemetryTimeline.inFlightTrackingCapacity).map { span("open", start: Double($0) * 0.001) }
+    for open in spans { timeline.enqueue(span: data(open), change: .started) }
+    spans[0].end(time: origin.addingTimeInterval(10))
+    timeline.enqueue(span: data(spans[0]), change: .ended)
+
+    await timeline.refresh()
+
+    let open = timeline.aggregates.values.first { $0.name == "open" }
+    XCTAssertEqual(open?.count, 0)
+    XCTAssertEqual(open?.inFlightCount, TelemetryTimeline.inFlightTrackingCapacity)
+    XCTAssertEqual(timeline.untrackedSpanCount, 1)
+  }
+
   func testIdenticalSpanEventsKeepDistinctIds() {
     let retried = span("fetch", start: 0)
     retried.addEvent(name: "retry", timestamp: origin.addingTimeInterval(0.5))

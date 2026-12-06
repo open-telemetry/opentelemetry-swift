@@ -199,6 +199,9 @@ final class TelemetryTimeline: ObservableObject {
   static let shared = TelemetryTimeline()
 
   static let capacity = 500
+  /// The most in-flight spans the timeline keeps bookkeeping for, so spans that never end cannot
+  /// grow it without bound. Past it the oldest stop being tracked, and their ends count nowhere.
+  static let inFlightTrackingCapacity = 2 * capacity
   /// The most kinds of record the aggregates track apart. Records of any further kind count
   /// together under `overflowAggregateId(for:)` their record kind, and in the totals as usual.
   static let aggregateCapacity = 500
@@ -227,6 +230,7 @@ final class TelemetryTimeline: ObservableObject {
     let total: TimelineAggregate?
     let aggregateIdByEntryId: [String: String]
     let droppedCount: Int
+    let untrackedSpanCount: Int
     let takenAt: Date?
   }
 
@@ -246,6 +250,8 @@ final class TelemetryTimeline: ObservableObject {
   @Published private(set) var entries: [TimelineEntry] = []
   @Published private(set) var latest: Latest?
   @Published private(set) var droppedCount = 0
+  /// In-flight spans the timeline stopped tracking at `inFlightTrackingCapacity`.
+  @Published private(set) var untrackedSpanCount = 0
   /// Statistics per kind of record since the last clear, keyed by `TimelineAggregate.id`.
   @Published private(set) var aggregates: [String: TimelineAggregate] = [:]
   /// Statistics over every record since the last clear.
@@ -321,10 +327,21 @@ final class TelemetryTimeline: ObservableObject {
   /// end count in the right place. Once a span ends, `aggregateIdByEntryId` keeps its children
   /// in place while the span stays in the window.
   private var aggregateIdBySpanId: [String: String] = [:]
+  /// Span ids in the order they started, oldest first, to untrack the oldest. Ids of spans that
+  /// already ended are skipped and compacted away.
+  private var trackedSpanIds: [String] = []
+  /// Spans untracked while in flight, the newest `inFlightTrackingCapacity` of them, so their
+  /// ends count nowhere.
+  private var untrackedSpanIds: Set<String> = []
+  private var untrackedSpanOrder: [String] = []
   private var aggregateIdByEntryId: [String: String] = [:]
-  /// Spans that left the window while in flight. Their ends still count in the aggregates, but
-  /// do not come back into the window.
-  private var droppedInFlightIds: Set<String> = []
+  /// Spans that left the window while in flight, the newest `inFlightTrackingCapacity` of them.
+  /// Their ends still count in the aggregates, but do not come back into the window.
+  private(set) var droppedInFlightIds: Set<String> = []
+  private var droppedInFlightOrder: [String] = []
+
+  var trackedInFlightSpanCount: Int { aggregateIdBySpanId.count }
+  var untrackedSpanIdCount: Int { untrackedSpanIds.count }
 
   init(flushInterval: TimeInterval = TelemetryTimeline.defaultFlushInterval) {
     self.flushInterval = flushInterval
@@ -393,8 +410,13 @@ final class TelemetryTimeline: ObservableObject {
     aggregateStore.removeAll()
     totalStore = nil
     aggregateIdBySpanId.removeAll()
+    trackedSpanIds.removeAll()
+    untrackedSpanIds.removeAll()
+    untrackedSpanOrder.removeAll()
     aggregateIdByEntryId.removeAll()
     droppedInFlightIds.removeAll()
+    droppedInFlightOrder.removeAll()
+    untrackedSpanCount = 0
     aggregates = [:]
     total = nil
     if isPaused { pausedSnapshot = snapshot(takenAt: Date()) }
@@ -403,7 +425,8 @@ final class TelemetryTimeline: ObservableObject {
   private func snapshot(takenAt: Date?) -> Snapshot {
     Snapshot(
       entries: entries, aggregates: aggregates, total: total,
-      aggregateIdByEntryId: aggregateIdByEntryId, droppedCount: droppedCount, takenAt: takenAt
+      aggregateIdByEntryId: aggregateIdByEntryId, droppedCount: droppedCount,
+      untrackedSpanCount: untrackedSpanCount, takenAt: takenAt
     )
   }
 
@@ -460,8 +483,16 @@ final class TelemetryTimeline: ObservableObject {
     if next.count > Self.capacity {
       let dropped = next[Self.capacity...]
       droppedCount += dropped.count
-      droppedInFlightIds.formUnion(dropped.lazy.filter(\.isInFlight).map(\.id))
+      for id in dropped.lazy.filter(\.isInFlight).map(\.id) where droppedInFlightIds.insert(id).inserted {
+        droppedInFlightOrder.append(id)
+      }
       next.removeLast(dropped.count)
+    }
+    while droppedInFlightIds.count > Self.inFlightTrackingCapacity, !droppedInFlightOrder.isEmpty {
+      droppedInFlightIds.remove(droppedInFlightOrder.removeFirst())
+    }
+    if droppedInFlightOrder.count > 2 * Self.inFlightTrackingCapacity {
+      droppedInFlightOrder.removeAll { !droppedInFlightIds.contains($0) }
     }
     let keptIds = Set(next.lazy.map(\.id))
     aggregateIdByEntryId = aggregateIdByEntryId.filter { keptIds.contains($0.key) }
@@ -477,6 +508,7 @@ final class TelemetryTimeline: ObservableObject {
   /// A span keeps the parent and name it started with, even if it is renamed before it ends,
   /// so its start, end and children count in one place. Raw and OTLP show the final name.
   private func aggregate(_ entry: TimelineEntry, change: Change) {
+    if change == .ended, let spanId = entry.spanId, untrackedSpanIds.remove(spanId) != nil { return }
     let parentId = entry.parentSpanId.flatMap {
       aggregateIdBySpanId[$0] ?? aggregateIdByEntryId[TimelineEntry.id(spanId: $0)]
     }
@@ -500,8 +532,8 @@ final class TelemetryTimeline: ObservableObject {
 
     switch change {
     case .started:
-      if let spanId = entry.spanId { aggregateIdBySpanId[spanId] = id }
       aggregateStore[id]?.spanStarted()
+      if let spanId = entry.spanId { track(spanId: spanId, in: id) }
     case .ended, .emitted:
       let endsCountedFlight = change == .ended
         && entry.spanId.flatMap { aggregateIdBySpanId.removeValue(forKey: $0) } != nil
@@ -510,6 +542,29 @@ final class TelemetryTimeline: ObservableObject {
         totalStore = TimelineAggregate(id: "all", parentId: nil, kind: entry.kind, name: "All records", scope: "", at: entry.timestamp)
       }
       totalStore?.add(entry, endsFlight: false)
+    }
+  }
+
+  /// Tracks a started span, and stops tracking the oldest past `inFlightTrackingCapacity`.
+  private func track(spanId: String, in aggregateId: String) {
+    aggregateIdBySpanId[spanId] = aggregateId
+    trackedSpanIds.append(spanId)
+    while aggregateIdBySpanId.count > Self.inFlightTrackingCapacity, !trackedSpanIds.isEmpty {
+      let oldest = trackedSpanIds.removeFirst()
+      guard let oldestAggregateId = aggregateIdBySpanId.removeValue(forKey: oldest) else { continue }
+      aggregateStore[oldestAggregateId]?.spanUntracked()
+      untrackedSpanCount += 1
+      untrackedSpanIds.insert(oldest)
+      untrackedSpanOrder.append(oldest)
+    }
+    if trackedSpanIds.count > 2 * Self.inFlightTrackingCapacity {
+      trackedSpanIds.removeAll { aggregateIdBySpanId[$0] == nil }
+    }
+    while untrackedSpanIds.count > Self.inFlightTrackingCapacity, !untrackedSpanOrder.isEmpty {
+      untrackedSpanIds.remove(untrackedSpanOrder.removeFirst())
+    }
+    if untrackedSpanOrder.count > 2 * Self.inFlightTrackingCapacity {
+      untrackedSpanOrder.removeAll { !untrackedSpanIds.contains($0) }
     }
   }
 }

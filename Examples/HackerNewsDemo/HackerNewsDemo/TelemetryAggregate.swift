@@ -61,6 +61,11 @@ struct TimelineAggregate: Identifiable {
     inFlightCount += 1
   }
 
+  /// A span that started here and is no longer tracked, so its end will not count.
+  mutating func spanUntracked() {
+    inFlightCount = max(0, inFlightCount - 1)
+  }
+
   mutating func add(_ entry: TimelineEntry, endsFlight: Bool) {
     let time = entry.endTime ?? entry.timestamp
     count += 1
