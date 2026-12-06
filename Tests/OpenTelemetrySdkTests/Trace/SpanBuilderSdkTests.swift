@@ -124,6 +124,21 @@ class SpanBuilderSdkTest: SpanBuilderSdkTestInfo {
     tracerSdkFactory.updateActiveSpanLimits(SpanLimits())
   }
 
+  func testDroppingAttributes_countsAttributesDroppedByTheBuilder() {
+    tracerSdkFactory.updateActiveSpanLimits(SpanLimits().settingAttributeCountLimit(2))
+    let spanBuilder = tracerSdk.spanBuilder(spanName: spanName)
+    for key in ["a", "b", "c"] {
+      spanBuilder.setAttribute(key: key, value: key)
+    }
+    let span = spanBuilder.startSpan() as! SpanSdk
+    span.end()
+    tracerSdkFactory.updateActiveSpanLimits(SpanLimits())
+
+    let spanData = span.toSpanData()
+    XCTAssertEqual(spanData.attributes.count, 2)
+    XCTAssertEqual(spanData.totalAttributeCount, 3)
+  }
+
   func testRecordEvents_default() {
     let span = tracerSdk.spanBuilder(spanName: spanName).startSpan() as! SpanSdk
     XCTAssertTrue(span.isRecording)

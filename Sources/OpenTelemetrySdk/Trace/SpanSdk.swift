@@ -133,7 +133,7 @@ public class SpanSdk: ReadableSpan, @unchecked Sendable {
     self.resource = resource
     self.startTime = startTime ?? clock.now
     self.attributes = attributes
-    totalAttributeCount = attributes.count
+    totalAttributeCount = attributes.count + attributes.numberOfDroppedAttributes
     events = ArrayWithCapacity<SpanData.Event>(capacity: spanLimits.eventCountLimit)
     maxNumberOfAttributes = spanLimits.attributeCountLimit
     maxNumberOfAttributesPerEvent = spanLimits.attributePerEventCountLimit
@@ -236,17 +236,19 @@ public class SpanSdk: ReadableSpan, @unchecked Sendable {
         return
       }
 
-      if value == nil {
+      guard let value else {
         if attributes.removeValueForKey(key: key) != nil {
           totalAttributeCount -= 1
         }
         return
       }
-      totalAttributeCount += 1
-      if attributes[key] == nil, attributes.count >= maxNumberOfAttributes {
-        return
+      if attributes[key] == nil {
+        totalAttributeCount += 1
+        if attributes.count >= maxNumberOfAttributes {
+          return
+        }
       }
-      attributes[key] = value?.truncated(toLength: maxValueLengthPerSpanAttribute)
+      attributes.updateValue(truncatedValue: value.truncated(toLength: maxValueLengthPerSpanAttribute), forKey: key)
     }
   }
 

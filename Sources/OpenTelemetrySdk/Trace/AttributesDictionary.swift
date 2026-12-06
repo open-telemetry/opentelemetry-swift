@@ -36,6 +36,10 @@ public struct AttributesDictionary {
   }
 
   @discardableResult public mutating func updateValue(value: AttributeValue, forKey key: String) -> AttributeValue? {
+    updateValue(truncatedValue: value.truncated(toLength: valueLengthLimit), forKey: key)
+  }
+
+  @discardableResult mutating func updateValue(truncatedValue value: AttributeValue, forKey key: String) -> AttributeValue? {
     if attributes[key] == nil {
       recordedAttributes += 1
       guard attributes.count < capacity else { return nil }
@@ -44,7 +48,7 @@ public struct AttributesDictionary {
       keys.remove(at: keys.firstIndex(of: key)!)
       keys.append(key)
     }
-    return attributes.updateValue(value.truncated(toLength: valueLengthLimit), forKey: key)
+    return attributes.updateValue(value, forKey: key)
   }
 
   public mutating func updateValues(attributes: [String: AttributeValue]) {
@@ -60,10 +64,10 @@ public struct AttributesDictionary {
   }
 
   public mutating func removeValueForKey(key: String) -> AttributeValue? {
-    keys = keys.filter {
-      $0 != key
-    }
-    return attributes.removeValue(forKey: key)
+    guard let removed = attributes.removeValue(forKey: key) else { return nil }
+    keys.removeAll { $0 == key }
+    recordedAttributes -= 1
+    return removed
   }
 
   public mutating func removeAll(keepCapacity: Int) {
