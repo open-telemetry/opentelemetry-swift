@@ -155,6 +155,24 @@ final class TelemetryTimelineTests: XCTestCase {
     XCTAssertEqual(timeline.total?.count, kinds)
   }
 
+  func testASpanStartedBeforeAClearEndsNoFlightCountedAfterIt() async {
+    let timeline = TelemetryTimeline(flushInterval: 3600)
+    let before = span("work", start: 0)
+    timeline.enqueue(span: data(before), change: .started)
+    await timeline.refresh()
+    timeline.clear()
+    let after = span("work", start: 1)
+    timeline.enqueue(span: data(after), change: .started)
+    before.end(time: origin.addingTimeInterval(2))
+    timeline.enqueue(span: data(before), change: .ended)
+
+    await timeline.refresh()
+
+    let work = timeline.aggregates.values.first { $0.name == "work" }
+    XCTAssertEqual(work?.inFlightCount, 1)
+    XCTAssertEqual(work?.count, 1)
+  }
+
   func testAChildAfterItsParentEndedCountsUnderTheParent() async {
     let timeline = TelemetryTimeline(flushInterval: 3600)
     let parent = span("parent", start: 0)

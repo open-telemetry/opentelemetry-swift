@@ -481,8 +481,9 @@ final class TelemetryTimeline: ObservableObject {
       if let spanId = entry.spanId { aggregateIdBySpanId[spanId] = id }
       aggregateStore[id]?.spanStarted()
     case .ended, .emitted:
-      if change == .ended, let spanId = entry.spanId { aggregateIdBySpanId[spanId] = nil }
-      aggregateStore[id]?.add(entry, endsFlight: change == .ended)
+      let endsCountedFlight = change == .ended
+        && entry.spanId.flatMap { aggregateIdBySpanId.removeValue(forKey: $0) } != nil
+      aggregateStore[id]?.add(entry, endsFlight: endsCountedFlight)
       if totalStore == nil {
         totalStore = TimelineAggregate(id: "all", parentId: nil, kind: entry.kind, name: "All records", scope: "", at: entry.timestamp)
       }

@@ -698,7 +698,7 @@ struct TraceWaterfall: View {
           Text(entry.name)
             .font(.system(.caption2, design: .monospaced, weight: entry.id == selectedId ? .bold : .regular))
             .lineLimit(1)
-            .padding(.leading, CGFloat(depth) * 8)
+            .padding(.leading, CGFloat(min(depth, TreeRow<RawTimelineNode>.maximumIndent)) * 8)
           GeometryReader { proxy in
             let offset = CGFloat(entry.timestamp.timeIntervalSince(start) / total) * proxy.size.width
             if entry.kind == .span {
