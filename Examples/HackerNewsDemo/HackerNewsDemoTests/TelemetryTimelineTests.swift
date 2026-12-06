@@ -173,6 +173,30 @@ final class TelemetryTimelineTests: XCTestCase {
     XCTAssertEqual(work?.count, 1)
   }
 
+  func testASpanRenamedInFlightCountsUnderItsFinalName() async {
+    let timeline = TelemetryTimeline(flushInterval: 3600)
+    let renamed = span("draft", start: 0)
+    timeline.enqueue(span: data(renamed), change: .started)
+    await timeline.refresh()
+    let draftInFlight = timeline.aggregates.values.first { $0.name == "draft" }?.inFlightCount
+    let rowInFlight = timeline.entries.first?.isInFlight
+
+    renamed.name = "final"
+    renamed.end(time: origin.addingTimeInterval(2))
+    timeline.enqueue(span: data(renamed), change: .ended)
+    await timeline.refresh()
+
+    let final = timeline.aggregates.values.first { $0.name == "final" }
+    XCTAssertEqual(draftInFlight, 1)
+    XCTAssertEqual(rowInFlight, true)
+    XCTAssertNil(timeline.aggregates.values.first { $0.name == "draft" })
+    XCTAssertEqual(final?.count, 1)
+    XCTAssertEqual(final?.inFlightCount, 0)
+    XCTAssertEqual(final?.averageDuration, 2)
+    XCTAssertEqual(timeline.entries.map(\.name), ["final"])
+    XCTAssertEqual(timeline.entries.first?.isInFlight, false)
+  }
+
   func testAChildAfterItsParentEndedCountsUnderTheParent() async {
     let timeline = TelemetryTimeline(flushInterval: 3600)
     let parent = span("parent", start: 0)

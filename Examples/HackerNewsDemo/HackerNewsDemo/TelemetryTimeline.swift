@@ -298,8 +298,8 @@ final class TelemetryTimeline: ObservableObject {
 
   private var aggregateStore: [String: TimelineAggregate] = [:]
   private var totalStore: TimelineAggregate?
-  /// The aggregate of each span that started and has not ended, so its children and its own
-  /// end count in the right place. Once a span ends, `aggregateIdByEntryId` keeps its children
+  /// The aggregate of each span that started and has not ended, so its children count in the
+  /// right place and its end, under its final name, ends the flight it started. Once a span ends, `aggregateIdByEntryId` keeps its children
   /// in place while the span stays in the window.
   private var aggregateIdBySpanId: [String: String] = [:]
   private var aggregateIdByEntryId: [String: String] = [:]
@@ -455,11 +455,11 @@ final class TelemetryTimeline: ObservableObject {
   /// Counts the record under its kind and its parent's kind, so the aggregated view can show
   /// the hierarchy: a span inside `app.start` counts apart from one with no parent.
   private func aggregate(_ entry: TimelineEntry, change: Change) {
-    let parentId = entry.parentSpanId.flatMap {
+    let startedId = entry.spanId.flatMap { aggregateIdBySpanId[$0] }
+    let parentId = startedId.flatMap { aggregateStore[$0] }.map(\.parentId) ?? entry.parentSpanId.flatMap {
       aggregateIdBySpanId[$0] ?? aggregateIdByEntryId[TimelineEntry.id(spanId: $0)]
     }
-    var id = entry.spanId.flatMap { aggregateIdBySpanId[$0] }
-      ?? [parentId, entry.groupKey].compactMap { $0 }.joined(separator: " › ")
+    var id = [parentId, entry.groupKey].compactMap { $0 }.joined(separator: " › ")
     if aggregateStore[id] == nil {
       let overflowIds = TimelineEntry.Kind.allCases.map(Self.overflowAggregateId(for:))
       let trackedKinds = aggregateStore.keys.filter { !overflowIds.contains($0) }.count
@@ -481,14 +481,23 @@ final class TelemetryTimeline: ObservableObject {
       if let spanId = entry.spanId { aggregateIdBySpanId[spanId] = id }
       aggregateStore[id]?.spanStarted()
     case .ended, .emitted:
-      let endsCountedFlight = change == .ended
-        && entry.spanId.flatMap { aggregateIdBySpanId.removeValue(forKey: $0) } != nil
-      aggregateStore[id]?.add(entry, endsFlight: endsCountedFlight)
+      if change == .ended, let spanId = entry.spanId { aggregateIdBySpanId[spanId] = nil }
+      if change == .ended, let startedId, startedId != id { moveFlight(outOf: startedId) }
+      aggregateStore[id]?.add(entry, endsFlight: change == .ended && startedId == id)
       if totalStore == nil {
         totalStore = TimelineAggregate(id: "all", parentId: nil, kind: entry.kind, name: "All records", scope: "", at: entry.timestamp)
       }
       totalStore?.add(entry, endsFlight: false)
     }
+  }
+
+  /// Ends the flight a renamed span started under its old kind, and drops that kind once nothing
+  /// counts there or nests under it.
+  private func moveFlight(outOf id: String) {
+    aggregateStore[id]?.spanMovedOut()
+    guard let aggregate = aggregateStore[id], aggregate.count == 0, aggregate.inFlightCount == 0,
+          !aggregateStore.values.contains(where: { $0.parentId == id }) else { return }
+    aggregateStore[id] = nil
   }
 }
 
