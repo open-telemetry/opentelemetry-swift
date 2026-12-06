@@ -207,6 +207,37 @@ class SpanBuilderSdkTest: SpanBuilderSdkTestInfo {
     span.end()
   }
 
+  func testStartSpan_reusedBuilderDoesNotKeepSamplerAttributes() {
+    class AddingSampler: Sampler {
+      struct AddingDecision: Decision {
+        let isSampled = true
+        let attributes: [String: AttributeValue] = ["sampler": .string("b")]
+      }
+
+      func shouldSample(parentContext: SpanContext?, traceId: TraceId, name: String, kind: SpanKind,
+                        attributes: [String: AttributeValue], parentLinks: [SpanData.Link]) -> Decision {
+        AddingDecision()
+      }
+
+      var description: String { "AddingSampler" }
+    }
+
+    tracerSdkFactory.updateActiveSpanLimits(SpanLimits().settingAttributeCountLimit(1))
+    let spanBuilder = TestUtils.createSpanWithSampler(tracerSdkFactory: tracerSdkFactory, tracer: tracerSdk,
+                                                      spanName: spanName, sampler: AddingSampler(),
+                                                      attributes: ["builder": .string("a")])
+    let first = spanBuilder.startSpan() as! SpanSdk
+    let second = spanBuilder.startSpan() as! SpanSdk
+    first.end()
+    second.end()
+    tracerSdkFactory.updateActiveSpanLimits(SpanLimits())
+
+    for span in [first, second] {
+      XCTAssertEqual(span.toSpanData().attributes, ["builder": .string("a")])
+      XCTAssertEqual(span.toSpanData().totalAttributeCount, 2)
+    }
+  }
+
   func testSampledViaParentLinks() {
     let span = TestUtils.createSpanWithSampler(tracerSdkFactory: tracerSdkFactory,
                                                tracer: tracerSdk, spanName: spanName,
