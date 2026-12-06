@@ -622,9 +622,6 @@ final class SessionEndTests: XCTestCase {
     XCTAssertEqual(records[2].attributes[SemanticConventions.Session.id.rawValue], records[3].attributes[SemanticConventions.Session.id.rawValue])
   }
 
-  /// Queues `transition` while another reset's start-event callback is paused and an activity
-  /// refresh is blocked in its write, then resumes only the callback. Returns the records and the
-  /// persisted session id each one saw when it was emitted.
   func testEndRequestedDuringAClaimsLastWritePublishesOnlyAfterItsClear() throws {
     let persistence = InspectingSessionPersistence()
     let manager = try SessionManager(persistence: persistence)
@@ -739,6 +736,9 @@ final class SessionEndTests: XCTestCase {
     wait(for: [released], timeout: 3)
   }
 
+  /// Queues `transition` while another reset's start-event callback is paused and an activity
+  /// refresh is blocked in its write, then resumes only the callback. Returns the records and the
+  /// persisted session id each one saw when it was emitted.
   private func publishTransitionQueuedBehindABlockedCallbackAndWriter(
     _ transition: @escaping @Sendable (SessionManager) -> Void,
     expectedRecords: Int
