@@ -36,7 +36,11 @@ public struct AttributesDictionary {
   }
 
   @discardableResult public mutating func updateValue(value: AttributeValue, forKey key: String) -> AttributeValue? {
-    updateValue(truncatedValue: value.truncated(toLength: valueLengthLimit), forKey: key)
+    if attributes[key] == nil, attributes.count >= capacity {
+      recordedAttributes += 1
+      return nil
+    }
+    return updateValue(truncatedValue: value.truncated(toLength: valueLengthLimit), forKey: key)
   }
 
   @discardableResult mutating func updateValue(truncatedValue value: AttributeValue, forKey key: String) -> AttributeValue? {
