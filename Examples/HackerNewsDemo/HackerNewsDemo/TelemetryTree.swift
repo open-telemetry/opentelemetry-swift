@@ -22,7 +22,6 @@ struct RawTimelineNode: Identifiable {
   /// long the burst runs, so a load test spread over several seconds stays one row.
   private static let burstGap: TimeInterval = 1
   private static let burstMinimum = 3
-  private static let maximumDepth = 32
 
   /// Nests each record under the span it belongs to: a span under its parent span, a log record
   /// under the span that was active when it was emitted. Top-level records of one kind that
@@ -42,6 +41,8 @@ struct RawTimelineNode: Identifiable {
     // Arrival order is not time order: a custom span can be backdated by its duration.
     roots.sort { $0.timestamp > $1.timestamp }
 
+    // No chain of distinct spans is longer than the window, so this bound only stops a cycle.
+    let maximumDepth = entries.count
     func node(_ entry: TimelineEntry, depth: Int) -> RawTimelineNode {
       let children = depth < maximumDepth ? entry.spanId.flatMap { childrenBySpanId[$0] } ?? [] : []
       return RawTimelineNode(
@@ -53,18 +54,15 @@ struct RawTimelineNode: Identifiable {
 
     var burstByRootId: [String: Int] = [:]
     var bursts: [[TimelineEntry]] = []
-    var openBurstByKey: [String: Int] = [:]
     for root in roots {
-      if let index = openBurstByKey[root.groupKey],
-         let previous = bursts[index].last,
+      if let previous = bursts.last?.last,
+         previous.groupKey == root.groupKey,
          previous.timestamp.timeIntervalSince(root.timestamp) <= burstGap {
-        bursts[index].append(root)
-        burstByRootId[root.id] = index
+        bursts[bursts.count - 1].append(root)
       } else {
-        openBurstByKey[root.groupKey] = bursts.count
-        burstByRootId[root.id] = bursts.count
         bursts.append([root])
       }
+      burstByRootId[root.id] = bursts.count - 1
     }
 
     var forest: [RawTimelineNode] = []

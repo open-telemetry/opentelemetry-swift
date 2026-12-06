@@ -56,6 +56,8 @@ struct TimelineEntry: Identifiable, Equatable {
   /// The record as OTLP/JSON, the shape a collector receives, with its resource and scope.
   var rawJSON: String { encodeOTLP() }
 
+  static func id(spanId: String) -> String { "span-\(spanId)" }
+
   /// Records of the same kind, scope and masked name.
   var groupKey: String { "\(kind.rawValue) \(scope) \(groupName)" }
 
@@ -74,7 +76,7 @@ struct TimelineEntry: Identifiable, Equatable {
   }
 
   init(span: SpanData) {
-    id = "span-\(span.spanId.hexString)"
+    id = Self.id(spanId: span.spanId.hexString)
     kind = .span
     name = span.name
     scope = span.instrumentationScope.name
@@ -195,7 +197,7 @@ final class TelemetryTimeline: ObservableObject {
   static let shared = TelemetryTimeline()
 
   static let capacity = 500
-  private static let flushInterval: TimeInterval = 0.2
+  static let defaultFlushInterval: TimeInterval = 0.2
   private static let barEnabledKey = "HackerNewsDemo.TelemetryBar.enabled"
   private static let processingQueueLabel = "HackerNewsDemo.TelemetryTimeline.processing"
 
@@ -263,17 +265,27 @@ final class TelemetryTimeline: ObservableObject {
     }
 
     func includes(_ entry: TimelineEntry) -> Bool { includes(entry.kind) }
+
+    /// The filter that shows `entry`: Events for an event, this filter if it already includes
+    /// the entry, otherwise All.
+    func revealing(_ entry: TimelineEntry) -> Filter {
+      if entry.kind == .event { return .events }
+      return includes(entry) ? self : .all
+    }
   }
 
-  /// The Telemetry tab's segment. Kept here so the floating bar can open the tab on events.
+  /// The Telemetry tab's segment. Kept here so the floating bar can open the tab on its latest record.
   @Published var filter = Filter.all
 
   /// Set by the scene so the floating bar can switch to the Telemetry tab.
   var showTimeline: (() -> Void)?
 
+  private let flushInterval: TimeInterval
   private let processingQueue = DispatchQueue(label: TelemetryTimeline.processingQueueLabel, qos: .utility)
   private let pendingLock = NSLock()
   private var pending: [Captured] = []
+  /// Set by the enqueue that schedules a flush and cleared only by that flush, so a refresh in
+  /// between cannot start a second stream of flushes.
   private var isFlushScheduled = false
   /// Bumped by `clear()`, so a batch read before the clear is not applied after it.
   private var generation = 0
@@ -281,18 +293,26 @@ final class TelemetryTimeline: ObservableObject {
   private var aggregateStore: [String: TimelineAggregate] = [:]
   private var totalStore: TimelineAggregate?
   /// The aggregate of each span that started and has not ended, so its children and its own
-  /// end count in the right place.
+  /// end count in the right place. Once a span ends, `aggregateIdByEntryId` keeps its children
+  /// in place while the span stays in the window.
   private var aggregateIdBySpanId: [String: String] = [:]
   private var aggregateIdByEntryId: [String: String] = [:]
   /// Spans that left the window while in flight. Their ends still count in the aggregates, but
   /// do not come back into the window.
   private var droppedInFlightIds: Set<String> = []
 
-  private init() {
+  init(flushInterval: TimeInterval = TelemetryTimeline.defaultFlushInterval) {
+    self.flushInterval = flushInterval
     isBarEnabled = UserDefaults.standard.bool(forKey: Self.barEnabledKey)
   }
 
   var isPaused: Bool { pausedSnapshot != nil }
+
+  var hasScheduledFlush: Bool {
+    pendingLock.lock()
+    defer { pendingLock.unlock() }
+    return isFlushScheduled
+  }
 
   var shown: Snapshot { pausedSnapshot ?? snapshot(takenAt: nil) }
 
@@ -321,7 +341,7 @@ final class TelemetryTimeline: ObservableObject {
   }
 
   private func flushNow(then completion: @escaping () -> Void) {
-    processingQueue.async { [self] in process(then: completion) }
+    processingQueue.async { [self] in process(ownsSchedule: false, then: completion) }
   }
 
   /// Hands a span to the timeline. Safe to call from any thread.
@@ -369,17 +389,17 @@ final class TelemetryTimeline: ObservableObject {
     pendingLock.unlock()
 
     if needsFlush {
-      processingQueue.asyncAfter(deadline: .now() + Self.flushInterval) { [self] in process() }
+      processingQueue.asyncAfter(deadline: .now() + flushInterval) { [self] in process(ownsSchedule: true) }
     }
   }
 
   /// Builds the entries off the main queue, where masking names and sorting attributes for
   /// thousands of records would stall the UI, then applies them on the main queue.
-  private func process(then completion: (() -> Void)? = nil) {
+  private func process(ownsSchedule: Bool, then completion: (() -> Void)? = nil) {
     pendingLock.lock()
     let batch = pending
     pending = []
-    isFlushScheduled = false
+    if ownsSchedule { isFlushScheduled = false }
     let batchGeneration = generation
     pendingLock.unlock()
 
@@ -429,7 +449,9 @@ final class TelemetryTimeline: ObservableObject {
   /// Counts the record under its kind and its parent's kind, so the aggregated view can show
   /// the hierarchy: a span inside `app.start` counts apart from one with no parent.
   private func aggregate(_ entry: TimelineEntry, change: Change) {
-    let parentId = entry.parentSpanId.flatMap { aggregateIdBySpanId[$0] }
+    let parentId = entry.parentSpanId.flatMap {
+      aggregateIdBySpanId[$0] ?? aggregateIdByEntryId[TimelineEntry.id(spanId: $0)]
+    }
     let id = entry.spanId.flatMap { aggregateIdBySpanId[$0] }
       ?? [parentId, entry.groupKey].compactMap { $0 }.joined(separator: " › ")
     if aggregateStore[id] == nil {

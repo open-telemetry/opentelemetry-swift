@@ -54,7 +54,7 @@ struct TelemetryBar: View {
           }
         }
         Button {
-          if let latest = timeline.latest, latest.entry.kind == .event { timeline.filter = .events }
+          if let latest = timeline.latest { timeline.filter = timeline.filter.revealing(latest.entry) }
           timeline.showTimeline?()
           withAnimation(TimelineStyle.toggleAnimation) { isExpanded = false }
         } label: {

@@ -640,7 +640,11 @@ private struct TimelineEntryDetailView: View {
 
           if let traceId = entry.traceId {
             Section("Trace") {
-              TraceWaterfall(entries: timeline.entries(inTrace: traceId), selectedId: entry.id) { id in
+              TraceWaterfall(
+                entries: timeline.entries(inTrace: traceId),
+                now: timeline.shown.takenAt ?? Date(),
+                selectedId: entry.id
+              ) { id in
                 if id != entry.id { path.append(id) }
               }
             }
@@ -664,14 +668,21 @@ private struct TimelineEntryDetailView: View {
 }
 
 /// The spans and logs of one trace on a shared time axis, indented by parent.
-private struct TraceWaterfall: View {
+struct TraceWaterfall: View {
   let entries: [TimelineEntry]
+  /// Where an in-flight span ends on the axis: the pause time on a paused tab, so the frozen
+  /// trace does not grow.
+  let now: Date
   let selectedId: String
   let onSelect: (String) -> Void
 
+  static func end(of entry: TimelineEntry, now: Date) -> Date {
+    entry.endTime ?? (entry.isInFlight ? now : entry.timestamp)
+  }
+
   var body: some View {
-    let start = entries.map(\.timestamp).min() ?? Date()
-    let end = entries.map { $0.endTime ?? ($0.isInFlight ? Date() : $0.timestamp) }.max() ?? start
+    let start = entries.map(\.timestamp).min() ?? now
+    let end = entries.map { Self.end(of: $0, now: now) }.max() ?? start
     let total = max(end.timeIntervalSince(start), 0.001)
     let depths = depthsBySpanId()
 
@@ -691,7 +702,7 @@ private struct TraceWaterfall: View {
           GeometryReader { proxy in
             let offset = CGFloat(entry.timestamp.timeIntervalSince(start) / total) * proxy.size.width
             if entry.kind == .span {
-              let length = (entry.endTime ?? Date()).timeIntervalSince(entry.timestamp)
+              let length = Self.end(of: entry, now: now).timeIntervalSince(entry.timestamp)
               RoundedRectangle(cornerRadius: 2)
                 .fill(TimelineStyle.color(for: entry).opacity(entry.id == selectedId ? 1 : 0.6))
                 .frame(width: max(3, CGFloat(length / total) * proxy.size.width), height: 8)

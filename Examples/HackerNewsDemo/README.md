@@ -77,10 +77,10 @@ log   ─▶ Session ─▶ User ─▶ Vitals ─▶ TimelineLogRecordProcessor
 
 ### Views
 
-- `Raw` lists spans, logs and events, newest first by timestamp. Each span nests under its parent and each log record under the span it was emitted in. Top-level records of one kind, each within a second of the previous one, collapse into one burst row.
+- `Raw` lists spans, logs and events, newest first by timestamp. Each span nests under its parent and each log record under the span it was emitted in. Consecutive top-level records of one kind, each within a second of the previous one, collapse into one burst row.
 - `Aggregated` shows totals, records per second over the last `TimelineAggregate.windowSeconds` seconds, and one row per kind.
 - Tap a record for its attributes, span events, trace waterfall and OTLP/JSON.
-- Tap the floating bar for the latest records. `Open timeline` closes any sheet and opens the tab, on `Events` when the latest record is an event.
+- Tap the floating bar for the latest records. `Open timeline` closes any sheet and opens the tab, on `Events` when the latest record is an event and on `All` when the current filter would hide it.
 
 ### Specifications
 
