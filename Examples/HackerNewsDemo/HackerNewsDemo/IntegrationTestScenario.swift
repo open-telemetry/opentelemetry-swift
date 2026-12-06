@@ -502,8 +502,10 @@ enum ScreenNavigationScenario {
     run(steps[...] + [{}], after: 0, completion: completion)
   }
 
-  /// Runs each step `stepInterval` after the one before it ran, so a main thread that stalls
-  /// past the interval delays the steps after it instead of running two in one update.
+  /// Runs each step `stepInterval` after the main thread finished the one before it, so a main
+  /// thread that stalls past the interval delays the steps after it instead of running two in
+  /// one update. A step's navigation runs in the update after it, and a stall there would make
+  /// the next step overdue, so the interval starts on the main queue's next turn.
   private static func run(_ steps: ArraySlice<() -> Void>, after delay: TimeInterval, completion: @escaping () -> Void) {
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
       guard let step = steps.first else {
@@ -511,7 +513,9 @@ enum ScreenNavigationScenario {
         return
       }
       step()
-      run(steps.dropFirst(), after: stepInterval, completion: completion)
+      DispatchQueue.main.async {
+        run(steps.dropFirst(), after: stepInterval, completion: completion)
+      }
     }
   }
 }
