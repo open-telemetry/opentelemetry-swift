@@ -720,6 +720,33 @@ import OpenTelemetryApi
     }
 
     @MainActor
+    func testAScreenKeptAliveInADismissedUntrackedContainerIsNotDismissedAgain() {
+      // A navigation controller presented with a SwiftUI screen; neither is a tracked screen.
+      // UIKit calls viewDidDisappear on the container before its child.
+      let handler = makeHandler()
+      let home = StoriesViewController()
+      let hosting = DemoHostingController()
+      let flow = UINavigationController(rootViewController: hosting)
+      flow.modalPresentationStyle = .overFullScreen
+      handler.onViewDidAppear(home)
+      handler.recordPresentation(of: flow, by: home)
+      handler.onViewDidAppear(hosting)
+      handler.onViewDidDisappear(flow)
+      handler.onViewDidDisappear(hosting)
+
+      // The same container is shown again without a new presentation, a screen is pushed onto
+      // it, then covered.
+      let comments = CommentsViewController()
+      flow.setViewControllers([hosting, comments], animated: false)
+      handler.recordNavigation(.push, target: comments, in: nil)
+      handler.onViewDidAppear(comments)
+      handler.onViewDidDisappear(comments)
+
+      XCTAssertEqual(navigationTypes(), ["initial", "push"])
+      XCTAssertEqual(tracker.currentScreen, "CommentsViewController")
+    }
+
+    @MainActor
     func testAPushOverAPresentedScreenReportsOnlyThePushedScreen() {
       // UIKit calls viewDidDisappear on the covered screen before viewDidAppear on the pushed one,
       // while the SwiftUI presenter underneath stays visible.
@@ -794,6 +821,77 @@ import OpenTelemetryApi
       XCTAssertEqual(tracker.currentScreenType, .swiftui)
       XCTAssertEqual(ScreenTestFixtures.string(navigationEvents().last?.attributes[FederatedSemanticConventions.App.screenType.rawValue]),
                      "swiftui")
+    }
+
+    @MainActor
+    func testADismissedPresentationWhoseContainerDisappearsFirstReturnsToTheScreenBeforeIt() {
+      // The same unanimated dismissal, with UIKit's order: the container's viewDidDisappear runs
+      // before its child's, and neither still shows the dismissal.
+      let handler = makeHandler()
+      tracker.setCurrent(screen: "Settings", type: .swiftui)
+      let login = CommentsViewController()
+      let flow = UINavigationController(rootViewController: login)
+      flow.modalPresentationStyle = .overFullScreen
+
+      handler.recordPresentation(of: flow, by: UIViewController())
+      handler.recordNavigation(.modal, target: flow, in: nil)
+      handler.onViewDidAppear(login)
+      handler.onViewDidDisappear(flow)
+      handler.onViewDidDisappear(login)
+
+      XCTAssertEqual(navigationTypes(), ["initial", "modal", "dismiss"])
+      XCTAssertEqual(tracker.currentScreen, "Settings")
+    }
+
+    @MainActor
+    func testADismissedPresentationShowingTwoScreensRemovesBoth() {
+      // An unanimated dismissal of a container with two screens on the stack, such as a split
+      // view's columns.
+      let handler = makeHandler()
+      tracker.setCurrent(screen: "Settings", type: .swiftui)
+      let list = StoriesViewController()
+      let detail = CommentsViewController()
+      let container = UITabBarController()
+      container.viewControllers = [list, detail]
+      container.modalPresentationStyle = .overFullScreen
+
+      handler.recordPresentation(of: container, by: UIViewController())
+      handler.recordNavigation(.modal, target: container, in: nil)
+      handler.onViewDidAppear(list)
+      handler.onViewDidAppear(detail)
+      handler.onViewDidDisappear(container)
+      handler.onViewDidDisappear(list)
+      handler.onViewDidDisappear(detail)
+
+      XCTAssertEqual(navigationTypes().filter { $0 == "dismiss" }.count, 1)
+      XCTAssertEqual(navigationTypes().last, "dismiss")
+      XCTAssertEqual(tracker.currentScreen, "Settings")
+    }
+
+    @MainActor
+    func testAScreenInADismissedContainerAddedToAnotherIsNotDismissed() {
+      let handler = makeHandler()
+      let home = StoriesViewController()
+      let hosting = DemoHostingController()
+      let flow = UINavigationController(rootViewController: hosting)
+      flow.modalPresentationStyle = .overFullScreen
+      handler.onViewDidAppear(home)
+      handler.recordPresentation(of: flow, by: home)
+      handler.onViewDidAppear(hosting)
+      handler.onViewDidDisappear(flow)
+      handler.onViewDidDisappear(hosting)
+
+      // The kept-alive container becomes a child of another, and a screen moves into it, with
+      // no appearance callbacks for either.
+      let root = RootViewController()
+      let login = NamedViewController()
+      handler.onViewDidAppear(login)
+      root.addChild(flow)
+      flow.setViewControllers([login], animated: false)
+      handler.onViewDidDisappear(login)
+
+      XCTAssertFalse(navigationTypes().contains("dismiss"))
+      XCTAssertEqual(tracker.currentScreen, "Login")
     }
 
     @MainActor

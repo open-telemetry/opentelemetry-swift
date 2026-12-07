@@ -53,6 +53,9 @@
   /// A view controller this front end saw presented, held weakly so it keeps nothing alive.
   private final class Presentation {
     weak var viewController: UIViewController?
+    /// Whether a disappearance saw it dismissed. Kept until it is shown again, since the screens
+    /// it holds may disappear after it does.
+    var isDismissed = false
 
     init(_ viewController: UIViewController) {
       self.viewController = viewController
@@ -162,6 +165,8 @@
     /// interactive pop or swipe-down: UIKit calls `viewDidAppear(_:)` again on the screen the user
     /// never left.
     func onViewDidAppear(_ viewController: UIViewController, now: Date = Date()) {
+      let shown = Self.ancestors(of: viewController)
+      presentations.removeAll { entry in entry.isDismissed && shown.contains { $0 === entry.viewController } }
       guard tracksScreen(viewController) else { return }
       // With nothing current yet, leave the type to the tracker, which labels the first screen of
       // the process `initial`.
@@ -194,6 +199,11 @@
     func onViewDidDisappear(_ viewController: UIViewController, now: Date = Date()) {
       cancelPendingDraw(of: viewController)
       let dismissed = dismissedAncestor(of: viewController)
+      if let dismissed {
+        for entry in presentations where entry.viewController === dismissed {
+          entry.isDismissed = true
+        }
+      }
       if tracksScreen(viewController) {
         let removed = dismissed != nil || Self.ancestors(of: viewController).contains(where: \.isMovingFromParent)
         screenTracker.disappear(viewController,
@@ -201,12 +211,8 @@
                                 revealing: dismissed == nil ? nil : .dismiss,
                                 settles: dismissed.map(Self.keptItsPresenterOnScreen) ?? false,
                                 timestamp: now)
-        if let dismissed {
-          presentations.removeAll { $0.viewController === dismissed }
-        }
       } else if recordsNavigation, dismissed === viewController, Self.isHostingController(type(of: viewController)) {
         screenTracker.expect(.dismiss, labelsNewScreens: false, now: now)
-        presentations.removeAll { $0.viewController === viewController }
       }
     }
 
@@ -226,7 +232,8 @@
         return dismissing
       }
       return chain.last { candidate in
-        candidate.presentingViewController == nil && presentations.contains { $0.viewController === candidate }
+        candidate.presentingViewController == nil && candidate.parent == nil
+          && presentations.contains { $0.viewController === candidate }
       }
     }
 
@@ -235,7 +242,7 @@
     /// A hosting controller this front end does not track holds a SwiftUI screen, which reports
     /// itself, so the label waits for the next new screen instead.
     func recordPresentation(of presented: UIViewController, by presenter: UIViewController) {
-      presentations.removeAll { $0.viewController == nil }
+      presentations.removeAll { $0.viewController == nil || $0.viewController === presented }
       presentations.append(Presentation(presented))
       guard recordsNavigation else { return }
       if !tracksScreen(presented), Self.isHostingController(type(of: presented)) {
