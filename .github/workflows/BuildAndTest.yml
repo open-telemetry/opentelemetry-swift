@@ -237,6 +237,7 @@ jobs:
       env:
         # Enables the concurrency stress tests (skipped in the other jobs).
         OTEL_CONCURRENCY_TESTS: "1"
+        TSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/tsan-suppressions.txt
   Traits-macOS:
     needs: should-run
     if: ${{ needs.should-run.outputs.should-run == 'true' }}
