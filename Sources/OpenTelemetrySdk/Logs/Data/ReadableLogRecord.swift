@@ -7,7 +7,7 @@ import Foundation
 import OpenTelemetryApi
 
 public struct ReadableLogRecord: Codable, Sendable {
-  public init(resource: Resource, instrumentationScopeInfo: InstrumentationScopeInfo, timestamp: Date, observedTimestamp: Date? = nil, spanContext: SpanContext? = nil, severity: Severity? = nil, body: AttributeValue? = nil, attributes: [String: AttributeValue], eventName: String? = nil) {
+  public init(resource: Resource, instrumentationScopeInfo: InstrumentationScopeInfo, timestamp: Date, observedTimestamp: Date? = nil, spanContext: SpanContext? = nil, severity: Severity? = nil, body: AttributeValue? = nil, attributes: [String: AttributeValue], eventName: String? = nil, logLimits: LogLimits = LogLimits()) {
     self.resource = resource
     self.instrumentationScopeInfo = instrumentationScopeInfo
     self.timestamp = timestamp
@@ -17,6 +17,7 @@ public struct ReadableLogRecord: Codable, Sendable {
     self.body = body
     self.attributes = attributes
     self.eventName = eventName
+    self.logLimits = logLimits
   }
 
   public private(set) var resource: Resource
@@ -28,17 +29,19 @@ public struct ReadableLogRecord: Codable, Sendable {
   public private(set) var body: AttributeValue?
   public private(set) var attributes: [String: AttributeValue]
   public private(set) var eventName: String?
+  public private(set) var logLimits = LogLimits()
 
-  /// Puts a new attribute to the log record.
+  private enum CodingKeys: String, CodingKey {
+    case resource, instrumentationScopeInfo, timestamp, observedTimestamp, spanContext, severity, body, attributes, eventName
+  }
+
+  /// Puts a new attribute to the log record, applying its `logLimits`.
+  /// A new key past `maxAttributeCount` is discarded, and string values are truncated to `maxAttributeLength`.
   /// - Parameters:
   ///   - key: Key of the attribute.
   ///   - value: Attribute value.
   public mutating func setAttribute(key: String, value: AttributeValue?) {
-    if let value = value {
-      attributes[key] = value
-    } else {
-      attributes.removeValue(forKey: key)
-    }
+    attributes.setAttribute(key: key, value: value, logLimits: logLimits)
   }
 }
 

@@ -81,6 +81,34 @@ final class OtlpHttpExporterBase<Signal: Sendable>: @unchecked Sendable {
     }
   }
 
+  func send(_ request: URLRequest, timeout: TimeInterval, metrics: ExporterMetrics?, count: Int,
+            onSuccess: @escaping () -> Void = {}, onFailure: @escaping () -> Void = {}) -> Bool {
+    metrics?.addSeen(value: count)
+    var request = request
+    request.timeoutInterval = timeout
+    let semaphore = DispatchSemaphore(value: 0)
+    var succeeded = false
+    httpClient.send(request: request) { result in
+      switch result {
+      case .success:
+        onSuccess()
+        succeeded = true
+      case let .failure(error):
+        onFailure()
+        OpenTelemetry.instance.feedbackHandler?("\(error)")
+      }
+      semaphore.signal()
+    }
+
+    // Record exactly one outcome per export. A late response may still update the queue, never the metrics.
+    if semaphore.wait(timeout: .now() + timeout) == .success, succeeded {
+      metrics?.addSuccess(value: count)
+      return true
+    }
+    metrics?.addFailed(value: count)
+    return false
+  }
+
   func createRequest(body: Message, endpoint: URL) -> URLRequest {
     var request = URLRequest(url: endpoint)
 

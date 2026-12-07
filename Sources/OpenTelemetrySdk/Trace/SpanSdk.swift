@@ -133,7 +133,7 @@ public class SpanSdk: ReadableSpan, @unchecked Sendable {
     self.resource = resource
     self.startTime = startTime ?? clock.now
     self.attributes = attributes
-    totalAttributeCount = attributes.count
+    totalAttributeCount = attributes.count + attributes.numberOfDroppedAttributes
     events = ArrayWithCapacity<SpanData.Event>(capacity: spanLimits.eventCountLimit)
     maxNumberOfAttributes = spanLimits.attributeCountLimit
     maxNumberOfAttributesPerEvent = spanLimits.attributePerEventCountLimit
@@ -236,23 +236,19 @@ public class SpanSdk: ReadableSpan, @unchecked Sendable {
         return
       }
 
-      if value == nil {
+      guard let value else {
         if attributes.removeValueForKey(key: key) != nil {
           totalAttributeCount -= 1
         }
         return
       }
-      totalAttributeCount += 1
-      if attributes[key] == nil, totalAttributeCount > maxNumberOfAttributes {
-        return
+      if attributes[key] == nil {
+        totalAttributeCount += 1
+        if attributes.count >= maxNumberOfAttributes {
+          return
+        }
       }
-      /// Process only `string` type value
-      if case let .string(value) = value {
-        let formattedValue = value.count > maxValueLengthPerSpanAttribute ? String(value.prefix(maxValueLengthPerSpanAttribute)) : value
-        attributes[key] = AttributeValue(formattedValue)
-      } else {
-        attributes[key] = value
-      }
+      attributes.updateValue(truncatedValue: value.truncated(toLength: maxValueLengthPerSpanAttribute), forKey: key)
     }
   }
 
@@ -370,9 +366,10 @@ public class SpanSdk: ReadableSpan, @unchecked Sendable {
   }
 
   public func recordException(_ exception: any SpanException, attributes: [String: AttributeValue], timestamp: Date) {
+    let exceptionAttributes = exception.eventAttributes
     var limitedAttributes = AttributesDictionary(capacity: maxNumberOfAttributesPerEvent)
-    limitedAttributes.updateValues(attributes: attributes)
-    limitedAttributes.updateValues(attributes: exception.eventAttributes)
+    limitedAttributes.updateValues(attributes: exceptionAttributes)
+    limitedAttributes.updateValues(attributes: attributes.filter { exceptionAttributes[$0.key] == nil })
     addEvent(
       event: SpanData
         .Event(

@@ -85,6 +85,24 @@ class SpanBuilderSdkTest: SpanBuilderSdkTestInfo {
     XCTAssertEqual(span.toSpanData().attributes.count, 4)
   }
 
+  func testSetAttribute_truncatesValuesToLengthLimit() {
+    tracerSdkFactory.updateActiveSpanLimits(tracerSdkFactory.getActiveSpanLimits().settingAttributeValueLengthLimit(3))
+    let span = tracerSdk.spanBuilder(spanName: spanName)
+      .setAttribute(key: "string", value: "abcdef")
+      .setAttribute(key: "set", value: .set(AttributeSet(labels: [
+        "array": .array(AttributeArray(values: [.string("abcdef")]))
+      ])))
+      .startSpan() as! SpanSdk
+
+    let attributes = span.toSpanData().attributes
+    XCTAssertEqual(attributes["string"], .string("abc"))
+    XCTAssertEqual(attributes["set"], .set(AttributeSet(labels: [
+      "array": .array(AttributeArray(values: [.string("abc")]))
+    ])))
+    span.end()
+    tracerSdkFactory.updateActiveSpanLimits(SpanLimits())
+  }
+
   func testDroppingAttributes() {
     let maxNumberOfAttrs = 8
     let spanLimits = tracerSdkFactory.getActiveSpanLimits().settingAttributeCountLimit(UInt(maxNumberOfAttrs))
@@ -96,11 +114,29 @@ class SpanBuilderSdkTest: SpanBuilderSdkTestInfo {
     let span = spanBuilder.startSpan() as! SpanSdk
     let attrs = span.toSpanData().attributes
     XCTAssertEqual(attrs.count, maxNumberOfAttrs)
+    // Spec: "if adding an attribute to an attribute collection would result in exceeding the limit
+    // (counting each attribute in the collection as 1), the SDK MUST discard that attribute"
+    // https://github.com/open-telemetry/opentelemetry-specification/blob/4e6e200fe911984d81c8fa15b12b06a83d631e93/specification/common/README.md#L334-L338
     for i in 0 ..< maxNumberOfAttrs {
-      XCTAssertEqual(attrs["key\(i + maxNumberOfAttrs)"], AttributeValue.int(i + maxNumberOfAttrs))
+      XCTAssertEqual(attrs["key\(i)"], AttributeValue.int(i))
     }
     span.end()
     tracerSdkFactory.updateActiveSpanLimits(SpanLimits())
+  }
+
+  func testDroppingAttributes_countsAttributesDroppedByTheBuilder() {
+    tracerSdkFactory.updateActiveSpanLimits(SpanLimits().settingAttributeCountLimit(2))
+    let spanBuilder = tracerSdk.spanBuilder(spanName: spanName)
+    for key in ["a", "b", "c"] {
+      spanBuilder.setAttribute(key: key, value: key)
+    }
+    let span = spanBuilder.startSpan() as! SpanSdk
+    span.end()
+    tracerSdkFactory.updateActiveSpanLimits(SpanLimits())
+
+    let spanData = span.toSpanData()
+    XCTAssertEqual(spanData.attributes.count, 2)
+    XCTAssertEqual(spanData.totalAttributeCount, 3)
   }
 
   func testRecordEvents_default() {
@@ -169,6 +205,37 @@ class SpanBuilderSdkTest: SpanBuilderSdkTestInfo {
     XCTAssertTrue(span.context.traceFlags.sampled)
     XCTAssertTrue(span.toSpanData().attributes.keys.contains(SpanBuilderSdkTest.samplerAttributeName))
     span.end()
+  }
+
+  func testStartSpan_reusedBuilderDoesNotKeepSamplerAttributes() {
+    class AddingSampler: Sampler {
+      struct AddingDecision: Decision {
+        let isSampled = true
+        let attributes: [String: AttributeValue] = ["sampler": .string("b")]
+      }
+
+      func shouldSample(parentContext: SpanContext?, traceId: TraceId, name: String, kind: SpanKind,
+                        attributes: [String: AttributeValue], parentLinks: [SpanData.Link]) -> Decision {
+        AddingDecision()
+      }
+
+      var description: String { "AddingSampler" }
+    }
+
+    tracerSdkFactory.updateActiveSpanLimits(SpanLimits().settingAttributeCountLimit(1))
+    let spanBuilder = TestUtils.createSpanWithSampler(tracerSdkFactory: tracerSdkFactory, tracer: tracerSdk,
+                                                      spanName: spanName, sampler: AddingSampler(),
+                                                      attributes: ["builder": .string("a")])
+    let first = spanBuilder.startSpan() as! SpanSdk
+    let second = spanBuilder.startSpan() as! SpanSdk
+    first.end()
+    second.end()
+    tracerSdkFactory.updateActiveSpanLimits(SpanLimits())
+
+    for span in [first, second] {
+      XCTAssertEqual(span.toSpanData().attributes, ["builder": .string("a")])
+      XCTAssertEqual(span.toSpanData().totalAttributeCount, 2)
+    }
   }
 
   func testSampledViaParentLinks() {

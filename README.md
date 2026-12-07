@@ -160,6 +160,8 @@ Official documentation for the library can be found in the official opentelemetr
 
 ## Current status
 
+For status across OpenTelemetry languages, see [Language APIs & SDKs](https://opentelemetry.io/status/#language-apis--sdks).
+
 ### API and SDK
 
 Tracing and Baggage are considered stable

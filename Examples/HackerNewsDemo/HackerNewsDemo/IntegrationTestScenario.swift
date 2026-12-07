@@ -428,8 +428,8 @@ enum IntegrationTestScenario {
     for decision in [SessionSamplingDecision.sampled.rawValue, SessionSamplingDecision.notSampled.rawValue, "invalid"] {
       limitedLogger.logRecordBuilder()
         .setBody(.string(decision))
-        .setAttributes([SemanticConventions.Session.id.rawValue: .string(original.id)])
         .setAttributes([SessionConstants.sessionSamplingDecision: .string(decision)])
+        .setAttributes([SemanticConventions.Session.id.rawValue: .string(original.id)])
         .emit()
     }
 

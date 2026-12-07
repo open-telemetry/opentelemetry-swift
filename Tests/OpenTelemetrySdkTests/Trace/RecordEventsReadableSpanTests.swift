@@ -523,6 +523,61 @@ class SpanSdkTest: XCTestCase {
     }
   }
 
+  func testAttributesValueLength_truncatesNestedValues() {
+    let span = createTestSpan(config: SpanLimits().settingAttributeValueLengthLimit(3))
+    span.setAttribute(key: "nestedArray", value: .array(AttributeArray(values: [
+      .array(AttributeArray(values: [.string("abcdef")]))
+    ])))
+    span.setAttribute(key: "set", value: .set(AttributeSet(labels: [
+      "string": .string("abcdef"),
+      "nestedSet": .set(AttributeSet(labels: ["string": .string("abcdef")]))
+    ])))
+    span.end()
+
+    let attributes = span.toSpanData().attributes
+    XCTAssertEqual(attributes["nestedArray"], .array(AttributeArray(values: [
+      .array(AttributeArray(values: [.string("abc")]))
+    ])))
+    XCTAssertEqual(attributes["set"], .set(AttributeSet(labels: [
+      "string": .string("abc"),
+      "nestedSet": .set(AttributeSet(labels: ["string": .string("abc")]))
+    ])))
+  }
+
+  @available(*, deprecated)
+  func testAttributesValueLength_truncatesDeprecatedStringArray() {
+    let span = createTestSpan(config: SpanLimits().settingAttributeValueLengthLimit(3))
+    span.setAttribute(key: "stringArray", value: .stringArray(["abcdef", "ab"]))
+    span.end()
+
+    XCTAssertEqual(span.toSpanData().attributes["stringArray"], .stringArray(["abc", "ab"]))
+  }
+
+  func testSetAttribute_doesNotCountUpdatesAsDropped() {
+    let span = createTestSpan(config: SpanLimits().settingAttributeCountLimit(2))
+    for i in 0 ..< 3 {
+      span.setAttribute(key: "updated", value: .int(i))
+    }
+    span.setAttribute(key: "new", value: .int(0))
+    span.setAttribute(key: "dropped", value: .int(0))
+    span.end()
+
+    let spanData = span.toSpanData()
+    XCTAssertEqual(spanData.attributes.count, 2)
+    XCTAssertEqual(spanData.totalAttributeCount, 3)
+  }
+
+  func testSetAttribute_acceptsNewKeyBelowCountLimitAfterUpdates() {
+    let span = createTestSpan(config: SpanLimits().settingAttributeCountLimit(2))
+    for i in 0 ..< 3 {
+      span.setAttribute(key: "updated", value: .int(i))
+    }
+    span.setAttribute(key: "new", value: .int(0))
+    span.end()
+
+    XCTAssertEqual(span.toSpanData().attributes, ["updated": .int(2), "new": .int(0)])
+  }
+
   func testDroppingAndAddingAttributes() {
     let maxNumberOfAttributes = 8
     let spanLimits = SpanLimits().settingAttributeCountLimit(UInt(maxNumberOfAttributes))
