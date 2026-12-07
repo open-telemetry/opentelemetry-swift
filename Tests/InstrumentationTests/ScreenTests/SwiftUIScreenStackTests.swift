@@ -413,6 +413,30 @@
       XCTAssertEqual(events().last, Event("Detail", "push"))
     }
 
+    func testADepthChangeBeneathTheSameTopClassifiesNothing() {
+      let cases: [(old: [Int], new: [Int], expected: NavigationType?)] = [
+        ([1, 2], [1, 9, 2], nil),
+        ([1, 2, 3], [1, 3], nil),
+        ([2], [2, 2], .push),
+        ([2, 2], [2], .pop),
+      ]
+      for (old, new, expected) in cases {
+        XCTAssertEqual(SwiftUINavigation.navigation(from: old, to: new), expected, "\(old) → \(new)")
+      }
+    }
+
+    func testAPathObserverLeavesNoLabelForADepthChangeBeneathTheSameTop() {
+      let observer = NavigationChangeObserver(initial: [1, 2], screenTracker: tracker, classify: SwiftUINavigation.navigation(from:to:))
+      let home = ScreenTraceState()
+      let detail = ScreenTraceState()
+      appear(home, "Home")
+
+      observer.observe([1, 9, 2])
+      appear(detail, "Detail")
+
+      XCTAssertEqual(events().last, Event("Detail", "push"))
+    }
+
     func testAPathObserverLabelsTheNextScreen() {
       let observer = NavigationChangeObserver(initial: [1, 2], screenTracker: tracker, classify: SwiftUINavigation.navigation(from:to:))
       let home = ScreenTraceState()
