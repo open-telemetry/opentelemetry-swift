@@ -231,8 +231,8 @@ final class SessionSamplingIntegrationTests: XCTestCase {
       let provider = LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeCount: 1))
         .with(processors: [input, SessionSamplingLogRecordProcessor(nextProcessor: sink, sessionManager: sessions)]).build()
       provider.get(instrumentationScopeName: "test").logRecordBuilder()
-        .setAttributes([SemanticConventions.Session.id.rawValue: .string("historical-session")])
         .setAttributes([SessionConstants.sessionSamplingDecision: .string(decision.rawValue)])
+        .setAttributes([SemanticConventions.Session.id.rawValue: .string("historical-session")])
         .setBody(.string("delayed log"))
         .emit()
 
@@ -260,8 +260,8 @@ final class SessionSamplingIntegrationTests: XCTestCase {
       let provider = LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeCount: 1))
         .with(processors: [input, SessionSamplingLogRecordProcessor(nextProcessor: sink, sessionManager: sessions)]).build()
       provider.get(instrumentationScopeName: "test").logRecordBuilder()
-        .setAttributes([SemanticConventions.Session.id.rawValue: .string("historical-session")])
-        .setAttributes(attributes).emit()
+        .setAttributes(attributes)
+        .setAttributes([SemanticConventions.Session.id.rawValue: .string("historical-session")]).emit()
 
       XCTAssertEqual(input.receivedLogRecords.first?.attributes, attributes)
       XCTAssertEqual(sink.receivedLogRecords.count, 1)
@@ -276,8 +276,8 @@ final class SessionSamplingIntegrationTests: XCTestCase {
     let provider = LoggerProviderBuilder().with(logLimits: LogLimits(maxAttributeCount: 1, maxAttributeLength: 3))
       .with(processors: [SessionSamplingLogRecordProcessor(nextProcessor: sink, sessionManager: sessions)]).build()
     provider.get(instrumentationScopeName: "test").logRecordBuilder()
-      .setAttributes([SemanticConventions.Session.id.rawValue: .string("historical-session")])
       .setAttributes([SessionConstants.sessionSamplingDecision: .string(SessionSamplingDecision.notSampled.rawValue)])
+      .setAttributes([SemanticConventions.Session.id.rawValue: .string("historical-session")])
       .emit()
 
     XCTAssertEqual(sink.receivedLogRecords.count, 1)

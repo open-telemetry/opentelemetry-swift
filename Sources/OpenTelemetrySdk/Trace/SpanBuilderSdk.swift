@@ -43,7 +43,8 @@ class SpanBuilderSdk: SpanBuilder {
     self.instrumentationScopeInfo = instrumentationScopeInfo
     self.tracerSharedState = tracerSharedState
     self.spanLimits = spanLimits
-    attributes = AttributesDictionary(capacity: spanLimits.attributeCountLimit)
+    attributes = AttributesDictionary(capacity: spanLimits.attributeCountLimit,
+                                      valueLengthLimit: spanLimits.attributeValueLengthLimit)
   }
 
   @discardableResult func setParent(_ parent: Span) -> Self {
@@ -139,7 +140,8 @@ class SpanBuilderSdk: SpanBuilder {
       return DefaultTracer.instance.spanBuilder(spanName: spanName).setParent(spanContext).startSpan()
     }
 
-    attributes.updateValues(attributes: samplingDecision.attributes)
+    var spanAttributes = attributes
+    spanAttributes.updateValues(attributes: samplingDecision.attributes)
 
     return SpanSdk.startSpan(context: spanContext,
                                               name: spanName,
@@ -151,7 +153,7 @@ class SpanBuilderSdk: SpanBuilder {
                                               spanProcessor: tracerSharedState.activeSpanProcessor,
                                               clock: SpanBuilderSdk.getClock(parent: SpanBuilderSdk.getParentSpan(parentType: parentType, explicitParent: parent), clock: tracerSharedState.clock),
                                               resource: tracerSharedState.resource,
-                                              attributes: attributes,
+                                              attributes: spanAttributes,
                                               links: links,
                                               totalRecordedLinks: totalNumberOfLinksAdded,
                                               startTime: startTime)
