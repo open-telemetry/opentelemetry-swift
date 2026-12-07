@@ -187,6 +187,7 @@ public class KSCrashInstrumentation: Instrumentation {
       // Delete processed report
       reportStore.deleteReport(with: id)
     }
+    reportStore.cleanupOrphanedRunSidecars()
   }
 
   // Report a KSCrash report in Apple format
