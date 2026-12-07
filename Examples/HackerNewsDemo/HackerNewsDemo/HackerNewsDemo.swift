@@ -28,6 +28,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
   var logger: Logger?
 
   func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    if URLSessionInstrumentationHangTest.isEnabled {
+      URLSessionInstrumentationHangTest.run()
+      return true
+    }
+
     Telemetry.start()
 
     if IntegrationTestScenario.isEnabled {
@@ -45,6 +50,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     guard let windowScene = scene as? UIWindowScene else { return }
 
     window = UIWindow(windowScene: windowScene)
+
+    if URLSessionInstrumentationHangTest.isEnabled {
+      let viewController = UIViewController()
+      viewController.view.backgroundColor = .systemBackground
+      window?.rootViewController = viewController
+      window?.makeKeyAndVisible()
+      return
+    }
 
     // Integration test mode must run offline, so the live Hacker News feed is
     // never loaded and its tab is disabled.
