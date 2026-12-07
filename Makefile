@@ -110,7 +110,7 @@ test-without-building-visionos:
 # tests enabled (they are skipped in a normal `swift test`).
 .PHONY: test-tsan
 test-tsan:
-	OTEL_CONCURRENCY_TESTS=1 swift test --enable-all-traits --sanitize=thread
+	OTEL_CONCURRENCY_TESTS=1 TSAN_OPTIONS=suppressions=$(CURDIR)/.github/tsan-suppressions.txt swift test --enable-all-traits --sanitize=thread
 
 # Integration tests: runs Examples/HackerNewsDemo in the iOS simulator against a
 # local mock collector and asserts on the exported OTLP payloads.
