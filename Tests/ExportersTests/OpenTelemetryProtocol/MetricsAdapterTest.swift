@@ -219,6 +219,13 @@ final class MetricsAdapterTest: XCTestCase {
     XCTAssertNil(MetricsAdapter.toProtoMetric(metricData: metricData))
   }
 
+  func testToProtoMetricSkipsHistogramPointWhenBucketTotalOverflows() {
+    let point = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1, attributes: [:], exemplars: [], sum: 15, count: 0, min: 1, max: 10, boundaries: [1, 2], counts: [Int.max, Int.max, 2], hasMin: true, hasMax: true, hasSum: true)
+    let metricData = MetricData.createHistogram(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: testCaseDescription, unit: unit, data: HistogramData(aggregationTemporality: .delta, points: [point]))
+
+    XCTAssertNil(MetricsAdapter.toProtoMetric(metricData: metricData))
+  }
+
   func testToProtoMetricKeepsValidHistogramPointsWhenOthersAreSkipped() throws {
     let valid = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1, attributes: [:], exemplars: [], sum: 15, count: 3, min: 1, max: 10, boundaries: [5], counts: [2, 1], hasMin: true, hasMax: true, hasSum: true)
     let invalid = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1, attributes: [:], exemplars: [], sum: 15, count: 5, min: 1, max: 10, boundaries: [5], counts: [2, 1], hasMin: true, hasMax: true, hasSum: true)

@@ -197,7 +197,17 @@ public enum PrometheusExporterExtensions {
     return histogram.counts.count == histogram.boundaries.count + 1
       && histogram.counts.allSatisfy { $0 >= 0 }
       && zip(histogram.boundaries, histogram.boundaries.dropFirst()).allSatisfy { $0 < $1 }
-      && histogram.counts.reduce(UInt64(0)) { $0 &+ UInt64($1) } == histogram.count
+      && bucketTotal(histogram.counts) == histogram.count
+  }
+
+  private static func bucketTotal(_ counts: [Int]) -> UInt64? {
+    var total: UInt64 = 0
+    for count in counts {
+      let (sum, overflow) = total.addingReportingOverflow(UInt64(count))
+      if overflow { return nil }
+      total = sum
+    }
+    return total
   }
 
   private static func writeHistogram(prometheusMetric: PrometheusMetric, timeStamp: String, labels: [String: String], metricName: String, sum: Double?, count: UInt64, bucketsBoundaries: [Double], bucketsCounts: [Int]) -> String {
