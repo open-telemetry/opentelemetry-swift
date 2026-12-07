@@ -698,9 +698,12 @@ import OpenTelemetryApi
 
     @MainActor
     func testAScreenKeptAliveAfterItsDismissalIsNotDismissedAgain() {
+      // A presentation that keeps its presenter on screen, so the dismissal settles at once. The
+      // default style is a sheet on iOS and full screen on tvOS.
       let handler = makeHandler()
       let home = StoriesViewController()
       let sheet = CommentsViewController()
+      sheet.modalPresentationStyle = .overFullScreen
       handler.onViewDidAppear(home)
       handler.recordPresentation(of: sheet, by: home)
       handler.recordNavigation(.modal, target: sheet, in: nil)
