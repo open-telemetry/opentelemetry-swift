@@ -153,6 +153,7 @@ public enum MetricsAdapter {
         protoMetric.exponentialHistogram.dataPoints.append(protoDataPoint)
       }
     }
+    if metricData.type == .Histogram, protoMetric.histogram.dataPoints.isEmpty { return nil }
     return protoMetric
   }
 

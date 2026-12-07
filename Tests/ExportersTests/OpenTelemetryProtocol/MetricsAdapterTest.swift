@@ -198,31 +198,36 @@ final class MetricsAdapterTest: XCTestCase {
     XCTAssertEqual(protoPoint.sum, 15)
   }
 
-  func testToProtoMetricSkipsHistogramPointWhenBucketCountsDoNotMatchBoundaries() throws {
+  func testToProtoMetricSkipsHistogramPointWhenBucketCountsDoNotMatchBoundaries() {
     let point = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1, attributes: [:], exemplars: [], sum: 15, count: 3, min: 1, max: 10, boundaries: [5, 10], counts: [2, 1], hasMin: true, hasMax: true, hasSum: true)
     let metricData = MetricData.createHistogram(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: testCaseDescription, unit: unit, data: HistogramData(aggregationTemporality: .delta, points: [point]))
 
-    let protoMetric = try XCTUnwrap(MetricsAdapter.toProtoMetric(metricData: metricData))
-
-    XCTAssertTrue(protoMetric.histogram.dataPoints.isEmpty)
+    XCTAssertNil(MetricsAdapter.toProtoMetric(metricData: metricData))
   }
 
-  func testToProtoMetricSkipsHistogramPointWhenCountDoesNotMatchBucketTotal() throws {
+  func testToProtoMetricSkipsHistogramPointWhenCountDoesNotMatchBucketTotal() {
     let point = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1, attributes: [:], exemplars: [], sum: 15, count: 5, min: 1, max: 10, boundaries: [5], counts: [2, 1], hasMin: true, hasMax: true, hasSum: true)
     let metricData = MetricData.createHistogram(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: testCaseDescription, unit: unit, data: HistogramData(aggregationTemporality: .delta, points: [point]))
 
-    let protoMetric = try XCTUnwrap(MetricsAdapter.toProtoMetric(metricData: metricData))
-
-    XCTAssertTrue(protoMetric.histogram.dataPoints.isEmpty)
+    XCTAssertNil(MetricsAdapter.toProtoMetric(metricData: metricData))
   }
 
-  func testToProtoMetricSkipsHistogramPointWhenBoundariesAreNotIncreasing() throws {
+  func testToProtoMetricSkipsHistogramPointWhenBoundariesAreNotIncreasing() {
     let point = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1, attributes: [:], exemplars: [], sum: 15, count: 3, min: 1, max: 10, boundaries: [10, 5], counts: [1, 1, 1], hasMin: true, hasMax: true, hasSum: true)
     let metricData = MetricData.createHistogram(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: testCaseDescription, unit: unit, data: HistogramData(aggregationTemporality: .delta, points: [point]))
 
+    XCTAssertNil(MetricsAdapter.toProtoMetric(metricData: metricData))
+  }
+
+  func testToProtoMetricKeepsValidHistogramPointsWhenOthersAreSkipped() throws {
+    let valid = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1, attributes: [:], exemplars: [], sum: 15, count: 3, min: 1, max: 10, boundaries: [5], counts: [2, 1], hasMin: true, hasMax: true, hasSum: true)
+    let invalid = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1, attributes: [:], exemplars: [], sum: 15, count: 5, min: 1, max: 10, boundaries: [5], counts: [2, 1], hasMin: true, hasMax: true, hasSum: true)
+    let metricData = MetricData.createHistogram(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: testCaseDescription, unit: unit, data: HistogramData(aggregationTemporality: .delta, points: [valid, invalid]))
+
     let protoMetric = try XCTUnwrap(MetricsAdapter.toProtoMetric(metricData: metricData))
 
-    XCTAssertTrue(protoMetric.histogram.dataPoints.isEmpty)
+    XCTAssertEqual(protoMetric.histogram.dataPoints.count, 1)
+    XCTAssertEqual(protoMetric.histogram.dataPoints.first?.count, 3)
   }
 
   func testToProtoMetricReportsSkippedHistogramPointToFeedbackHandler() {
@@ -253,23 +258,19 @@ final class MetricsAdapterTest: XCTestCase {
     XCTAssertTrue(protoPoint.explicitBounds.isEmpty)
   }
 
-  func testToProtoMetricSkipsHistogramPointWithBoundariesButNoBucketCounts() throws {
+  func testToProtoMetricSkipsHistogramPointWithBoundariesButNoBucketCounts() {
     let point = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1, attributes: [:], exemplars: [], sum: 15, count: 3, min: 1, max: 10, boundaries: [5, 10], counts: [], hasMin: true, hasMax: true, hasSum: true)
     let metricData = MetricData.createHistogram(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: testCaseDescription, unit: unit, data: HistogramData(aggregationTemporality: .delta, points: [point]))
 
-    let protoMetric = try XCTUnwrap(MetricsAdapter.toProtoMetric(metricData: metricData))
-
-    XCTAssertTrue(protoMetric.histogram.dataPoints.isEmpty)
+    XCTAssertNil(MetricsAdapter.toProtoMetric(metricData: metricData))
   }
 
-  func testToProtoMetricSkipsHistogramPointWithNegativeBucketCount() throws {
+  func testToProtoMetricSkipsHistogramPointWithNegativeBucketCount() {
     let point = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1, attributes: [:], exemplars: [], sum: 15, count: 3, min: 1, max: 10, boundaries: [5], counts: [2, 1], hasMin: true, hasMax: true, hasSum: true)
     point.counts = [2, -1]
     let metricData = MetricData.createHistogram(resource: resource, instrumentationScopeInfo: instrumentationScopeInfo, name: name, description: testCaseDescription, unit: unit, data: HistogramData(aggregationTemporality: .delta, points: [point]))
 
-    let protoMetric = try XCTUnwrap(MetricsAdapter.toProtoMetric(metricData: metricData))
-
-    XCTAssertTrue(protoMetric.histogram.dataPoints.isEmpty)
+    XCTAssertNil(MetricsAdapter.toProtoMetric(metricData: metricData))
   }
 
   func testToProtoResourceMetricsWithExponentialHistogram() throws {
