@@ -113,7 +113,7 @@
       if new.count < old.count, old.starts(with: new) {
         return old.count - new.count == 1 ? .pop : .popTo
       }
-      if new.count == old.count, new.last == old.last {
+      if new.last == old.last {
         return nil
       }
       if new.count == old.count, old.dropLast() == new.dropLast() {
