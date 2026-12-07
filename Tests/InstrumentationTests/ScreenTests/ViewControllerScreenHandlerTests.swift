@@ -697,6 +697,26 @@ import OpenTelemetryApi
     }
 
     @MainActor
+    func testAScreenKeptAliveAfterItsDismissalIsNotDismissedAgain() {
+      let handler = makeHandler()
+      let home = StoriesViewController()
+      let sheet = CommentsViewController()
+      handler.onViewDidAppear(home)
+      handler.recordPresentation(of: sheet, by: home)
+      handler.recordNavigation(.modal, target: sheet, in: nil)
+      handler.onViewDidAppear(sheet)
+      handler.onViewDidDisappear(sheet)
+
+      // The same instance is shown again without a new presentation, then covered.
+      handler.recordNavigation(.push, target: sheet, in: nil)
+      handler.onViewDidAppear(sheet)
+      handler.onViewDidDisappear(sheet)
+
+      XCTAssertEqual(navigationTypes(), ["initial", "modal", "dismiss", "push"])
+      XCTAssertEqual(tracker.currentScreen, "CommentsViewController")
+    }
+
+    @MainActor
     func testAPushOverAPresentedScreenReportsOnlyThePushedScreen() {
       // UIKit calls viewDidDisappear on the covered screen before viewDidAppear on the pushed one,
       // while the SwiftUI presenter underneath stays visible.

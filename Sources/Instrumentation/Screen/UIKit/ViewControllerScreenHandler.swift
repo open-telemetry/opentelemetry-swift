@@ -201,8 +201,12 @@
                                 revealing: dismissed == nil ? nil : .dismiss,
                                 settles: dismissed.map(Self.keptItsPresenterOnScreen) ?? false,
                                 timestamp: now)
+        if let dismissed {
+          presentations.removeAll { $0.viewController === dismissed }
+        }
       } else if recordsNavigation, dismissed === viewController, Self.isHostingController(type(of: viewController)) {
         screenTracker.expect(.dismiss, labelsNewScreens: false, now: now)
+        presentations.removeAll { $0.viewController === viewController }
       }
     }
 
