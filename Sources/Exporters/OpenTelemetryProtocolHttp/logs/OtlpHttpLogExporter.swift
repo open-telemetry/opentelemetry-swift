@@ -72,7 +72,6 @@ public final class OtlpHttpLogExporter: LogRecordExporter, @unchecked Sendable {
 
   public func export(logRecords: [OpenTelemetrySdk.ReadableLogRecord],
                      explicitTimeout: TimeInterval? = nil) -> OpenTelemetrySdk.ExportResult {
-    var resultValue: ExportResult = .success
     let sendingLogRecords = base.drainPending(adding: logRecords)
 
     let body =
@@ -80,31 +79,11 @@ public final class OtlpHttpLogExporter: LogRecordExporter, @unchecked Sendable {
         request.resourceLogs = LogRecordAdapter.toProtoResourceRecordLog(
           logRecordList: sendingLogRecords)
       }
-
-    var request = base.createRequest(body: body, endpoint: base.endpoint)
-    exporterMetrics?.addSeen(value: sendingLogRecords.count)
+    let request = base.createRequest(body: body, endpoint: base.endpoint)
     let timeout = min(explicitTimeout ?? TimeInterval.greatestFiniteMagnitude, base.config.timeout)
-    let semaphore = DispatchSemaphore(value: 0)
-    request.timeoutInterval = timeout
-    base.httpClient.send(request: request) { [weak self] result in
-      switch result {
-      case .success:
-        self?.exporterMetrics?.addSuccess(value: sendingLogRecords.count)
-      case let .failure(error):
-        self?.exporterMetrics?.addFailed(value: sendingLogRecords.count)
-        self?.base.requeue(sendingLogRecords)
-        OpenTelemetry.instance.feedbackHandler?("\(error)")
-        resultValue = .failure
-      }
-      semaphore.signal()
-    }
-
-    let waitResult = semaphore.wait(timeout: .now() + timeout)
-    if waitResult == .timedOut {
-      exporterMetrics?.addFailed(value: sendingLogRecords.count)
-      return .failure
-    }
-    return resultValue
+    let succeeded = base.send(request, timeout: timeout, metrics: exporterMetrics, count: sendingLogRecords.count,
+                              onFailure: { [weak self] in self?.base.requeue(sendingLogRecords) })
+    return succeeded ? .success : .failure
   }
 
   public func forceFlush(explicitTimeout: TimeInterval? = nil) -> ExportResult {
@@ -112,42 +91,20 @@ public final class OtlpHttpLogExporter: LogRecordExporter, @unchecked Sendable {
   }
 
   public func flush(explicitTimeout: TimeInterval? = nil) -> ExportResult {
-    var exporterResult: ExportResult = .success
     let pendingLogRecords = base.snapshotPending()
 
-    if !pendingLogRecords.isEmpty {
-      let sentCount = pendingLogRecords.count
-      let body =
-        Opentelemetry_Proto_Collector_Logs_V1_ExportLogsServiceRequest.with { request in
-          request.resourceLogs = LogRecordAdapter.toProtoResourceRecordLog(
-            logRecordList: pendingLogRecords)
-        }
-      let semaphore = DispatchSemaphore(value: 0)
-      var request = base.createRequest(body: body, endpoint: base.endpoint)
-      let timeout = min(explicitTimeout ?? TimeInterval.greatestFiniteMagnitude, base.config.timeout)
-      request.timeoutInterval = timeout
-      base.httpClient.send(request: request) { [weak self] result in
-        switch result {
-        case .success:
-          self?.exporterMetrics?.addSuccess(value: sentCount)
-          self?.base.dropFlushed(count: sentCount)
-          exporterResult = ExportResult.success
-        case let .failure(error):
-          self?.exporterMetrics?.addFailed(value: sentCount)
-          OpenTelemetry.instance.feedbackHandler?("\(error)")
-          exporterResult = ExportResult.failure
-        }
-        semaphore.signal()
+    guard !pendingLogRecords.isEmpty else { return .success }
+    let sentCount = pendingLogRecords.count
+    let body =
+      Opentelemetry_Proto_Collector_Logs_V1_ExportLogsServiceRequest.with { request in
+        request.resourceLogs = LogRecordAdapter.toProtoResourceRecordLog(
+          logRecordList: pendingLogRecords)
       }
-
-      let waitResult = semaphore.wait(timeout: .now() + timeout)
-      if waitResult == .timedOut {
-        exporterMetrics?.addFailed(value: sentCount)
-        return .failure
-      }
-    }
-
-    return exporterResult
+    let request = base.createRequest(body: body, endpoint: base.endpoint)
+    let timeout = min(explicitTimeout ?? TimeInterval.greatestFiniteMagnitude, base.config.timeout)
+    let succeeded = base.send(request, timeout: timeout, metrics: exporterMetrics, count: sentCount,
+                              onSuccess: { [weak self] in self?.base.dropFlushed(count: sentCount) })
+    return succeeded ? .success : .failure
   }
 
   public func shutdown(explicitTimeout: TimeInterval? = nil) {}
