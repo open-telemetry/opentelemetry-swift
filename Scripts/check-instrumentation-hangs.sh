@@ -18,9 +18,12 @@ TRACE_PATH="$OUTPUT_DIR/url-session-instrumentation.trace"
 TOC_PATH="$OUTPUT_DIR/trace-toc.xml"
 HANGS_PATH="$OUTPUT_DIR/potential-hangs.xml"
 RECORDING_DURATION="${XCTRACE_RECORDING_DURATION:-5s}"
+XCTRACE_TIMEOUT_SECONDS="${XCTRACE_TIMEOUT_SECONDS:-120}"
+COMPLETION_MARKER_NAME="url-session-instrumentation-setup-complete"
 
 SIMULATOR_UDID=""
 SKIP_BUILD=false
+XCTRACE_PID=""
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -43,8 +46,15 @@ if [[ "$SKIP_BUILD" == false ]]; then
     --simulator "$SIMULATOR_UDID" --build-only
 fi
 [[ -d "$APP_PATH" ]] || { echo "App not found at $APP_PATH" >&2; exit 1; }
+[[ "$XCTRACE_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] || {
+  echo "XCTRACE_TIMEOUT_SECONDS must be a positive integer" >&2
+  exit 1
+}
 
 cleanup() {
+  if [[ -n "$XCTRACE_PID" ]]; then
+    kill "$XCTRACE_PID" >/dev/null 2>&1 || true
+  fi
   xcrun simctl terminate "$SIMULATOR_UDID" "$APP_BUNDLE_ID" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -69,7 +79,29 @@ xcrun xctrace record \
   --time-limit "$RECORDING_DURATION" \
   --output "$TRACE_PATH" \
   --no-prompt \
-  --launch -- "$APP_BUNDLE_ID" "$LAUNCH_ARGUMENT"
+  --launch -- "$APP_BUNDLE_ID" "$LAUNCH_ARGUMENT" &
+XCTRACE_PID=$!
+XCTRACE_STARTED_AT=$SECONDS
+
+while kill -0 "$XCTRACE_PID" >/dev/null 2>&1; do
+  if (( SECONDS - XCTRACE_STARTED_AT >= XCTRACE_TIMEOUT_SECONDS )); then
+    echo "xctrace exceeded the ${XCTRACE_TIMEOUT_SECONDS}-second timeout" >&2
+    kill "$XCTRACE_PID" >/dev/null 2>&1 || true
+    for _ in {1..5}; do
+      kill -0 "$XCTRACE_PID" >/dev/null 2>&1 || break
+      sleep 1
+    done
+    kill -KILL "$XCTRACE_PID" >/dev/null 2>&1 || true
+    wait "$XCTRACE_PID" >/dev/null 2>&1 || true
+    exit 1
+  fi
+  sleep 1
+done
+
+if ! wait "$XCTRACE_PID"; then
+  echo "xctrace failed while recording URLSession instrumentation setup" >&2
+  exit 1
+fi
 
 xcrun xctrace export --input "$TRACE_PATH" --toc --output "$TOC_PATH"
 
@@ -95,6 +127,14 @@ xcrun xctrace export \
 HANG_COUNT="$(/usr/bin/xmllint --xpath 'count(//row)' "$HANGS_PATH")"
 if [[ "$HANG_COUNT" != "0" ]]; then
   echo "xctrace detected $HANG_COUNT potential hang(s) during URLSession instrumentation setup" >&2
+  exit 1
+fi
+
+APP_DATA_CONTAINER="$(xcrun simctl get_app_container \
+  "$SIMULATOR_UDID" "$APP_BUNDLE_ID" data)"
+COMPLETION_MARKER="$APP_DATA_CONTAINER/Documents/$COMPLETION_MARKER_NAME"
+if [[ ! -f "$COMPLETION_MARKER" ]]; then
+  echo "URLSession instrumentation setup did not report completion" >&2
   exit 1
 fi
 

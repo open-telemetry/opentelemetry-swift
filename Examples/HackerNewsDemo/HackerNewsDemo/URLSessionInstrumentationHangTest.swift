@@ -9,6 +9,7 @@ import URLSessionInstrumentation
 @MainActor
 enum URLSessionInstrumentationHangTest {
   static let launchArgument = "--urlSessionInstrumentationHangTest"
+  private static let completionMarkerName = "url-session-instrumentation-setup-complete"
 
   static var isEnabled: Bool {
     ProcessInfo.processInfo.arguments.contains(launchArgument)
@@ -21,6 +22,19 @@ enum URLSessionInstrumentationHangTest {
       instrumentation = URLSessionInstrumentation(
         configuration: URLSessionInstrumentationConfiguration()
       )
+      writeCompletionMarker()
     }
+  }
+
+  private static func writeCompletionMarker() {
+    guard let documentsDirectory = FileManager.default.urls(
+      for: .documentDirectory,
+      in: .userDomainMask
+    ).first else {
+      return
+    }
+
+    let markerURL = documentsDirectory.appendingPathComponent(completionMarkerName)
+    try? Data().write(to: markerURL, options: .atomic)
   }
 }
