@@ -147,6 +147,20 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
     XCTAssertTrue(out.contains("le=\"+Inf\""))
   }
 
+  func testWriteHistogramWritesCumulativeBucketCounts() {
+    let metric = makeHistogramMetric()
+    let point = metric.data.points.first as! HistogramPointData
+    point.boundaries = [5]
+    point.counts = [2, 1]
+    point.count = 3
+    let exporter = exporterWith([[metric]])
+    let out = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
+    let bucketLines = out.split(separator: "\n").filter { $0.contains("le=\"") }
+    XCTAssertEqual(bucketLines.count, 2)
+    XCTAssertTrue(bucketLines.contains { $0.contains("le=\"5.000000\"") && $0.contains(" 2.0") })
+    XCTAssertTrue(bucketLines.contains { $0.contains("le=\"+Inf\"") && $0.contains(" 3.0") })
+  }
+
   func testWriteHistogramSkipsPointWhenBucketCountsDoNotMatchBoundaries() {
     let metric = makeHistogramMetric()
     let point = metric.data.points.first as! HistogramPointData

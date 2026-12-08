@@ -218,16 +218,18 @@ public enum PrometheusExporterExtensions {
         prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramSumPostFix, labels: [$0.key: $0.value], value: sum))
       }
       prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramCountPostFix, labels: [$0.key: $0.value], value: Double(count)))
+      var cumulativeCount: UInt64 = 0
       for i in 0 ..< bucketsBoundaries.count {
+        cumulativeCount += UInt64(bucketsCounts[i])
         prometheusMetric.values.append(PrometheusValue(name: metricName,
                                                        labels: [$0.key: $0.value,
                                                                 prometheusHistogramLeLabelName: String(format: "%f", bucketsBoundaries[i])],
-                                                       value: Double(bucketsCounts[i])))
+                                                       value: Double(cumulativeCount)))
       }
       prometheusMetric.values.append(PrometheusValue(name: metricName,
                                                      labels: [$0.key: $0.value,
                                                               prometheusHistogramLeLabelName: "+Inf"],
-                                                     value: bucketsCounts.isEmpty ? Double(count) : Double(bucketsCounts[bucketsBoundaries.count])))
+                                                     value: Double(count)))
     }
     return prometheusMetric.write(timeStamp: timeStamp)
   }

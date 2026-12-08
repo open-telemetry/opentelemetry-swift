@@ -157,8 +157,8 @@ class PrometheusExporterTests: XCTestCase {
     // validate le
     XCTAssert(responseText.contains("testHistogram{dim1=\"value1\",le=\"5.000000\"} 0") || responseText.contains("testHistogram{le=\"5.000000\",dim1=\"value1\"} 0"))
     XCTAssert(responseText.contains("testHistogram{dim1=\"value1\",le=\"10.000000\"} 1") || responseText.contains("testHistogram{le=\"10.000000\",dim1=\"value1\"} 1"))
-    XCTAssert(responseText.contains("testHistogram{dim1=\"value1\",le=\"25.000000\"} 1") || responseText.contains("testHistogram{le=\"25.000000\",dim1=\"value1\"} 1"))
-    XCTAssert(responseText.contains("testHistogram{dim1=\"value1\",le=\"+Inf\"} 1") || responseText.contains("testHistogram{le=\"+Inf\",dim1=\"value1\"} 1"))
+    XCTAssert(responseText.contains("testHistogram{dim1=\"value1\",le=\"25.000000\"} 2") || responseText.contains("testHistogram{le=\"25.000000\",dim1=\"value1\"} 2"))
+    XCTAssert(responseText.contains("testHistogram{dim1=\"value1\",le=\"+Inf\"} 3") || responseText.contains("testHistogram{le=\"+Inf\",dim1=\"value1\"} 3"))
   }
 }
 
