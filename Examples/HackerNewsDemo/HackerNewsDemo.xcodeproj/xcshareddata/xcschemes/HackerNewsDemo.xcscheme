@@ -40,6 +40,17 @@
                ReferencedContainer = "container:HackerNewsDemo.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "4F1A00062F00000000A0B0C1"
+               BuildableName = "HackerNewsDemoUITests.xctest"
+               BlueprintName = "HackerNewsDemoUITests"
+               ReferencedContainer = "container:HackerNewsDemo.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

@@ -195,7 +195,8 @@ struct TimelineEntry: Identifiable, Equatable {
 /// once per record. It holds a bounded window of records so a long session cannot grow memory,
 /// keeps running statistics for every record since the last clear, and never emits telemetry
 /// itself.
-final class TelemetryTimeline: ObservableObject {
+// Unchecked: processors call `enqueue` from any thread, and the queues above keep it safe.
+final class TelemetryTimeline: ObservableObject, @unchecked Sendable {
   static let shared = TelemetryTimeline()
 
   static let capacity = 500
@@ -381,7 +382,7 @@ final class TelemetryTimeline: ObservableObject {
     if isPaused { pausedSnapshot = snapshot(takenAt: Date()) }
   }
 
-  private func flushNow(then completion: @escaping () -> Void) {
+  private func flushNow(then completion: @escaping @Sendable () -> Void) {
     processingQueue.async { [self] in process(ownsSchedule: false, then: completion) }
   }
 
@@ -439,7 +440,7 @@ final class TelemetryTimeline: ObservableObject {
 
   /// Builds the entries off the main queue, where masking names and sorting attributes for
   /// thousands of records would stall the UI, then applies them on the main queue.
-  private func process(ownsSchedule: Bool, then completion: (() -> Void)? = nil) {
+  private func process(ownsSchedule: Bool, then completion: (@Sendable () -> Void)? = nil) {
     pendingLock.lock()
     let batch = pending
     pending = []

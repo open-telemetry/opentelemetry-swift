@@ -905,14 +905,7 @@ struct HangPickerView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
           let start = Date()
 
-          switch type {
-          case .threadSleep:
-            Thread.sleep(forTimeInterval: duration)
-          case .syncNetworkCall:
-            performSyncNetworkCall(duration: duration)
-          case .cpuIntensiveTask:
-            performCpuIntensiveTask(duration: duration)
-          }
+          type.perform(for: duration)
 
           let end = Date()
           let span = OpenTelemetry.instance.tracerProvider.get(instrumentationName: debugScope)
@@ -927,28 +920,6 @@ struct HangPickerView: View {
             toast.removeFromSuperview()
           }
         }
-      }
-    }
-  }
-
-  private func performSyncNetworkCall(duration: TimeInterval) {
-    let semaphore = DispatchSemaphore(value: 0)
-    let url = URL(string: "https://httpbin.org/delay/\(Int(duration))")!
-
-    let task = URLSession.shared.dataTask(with: url) { _, _, _ in
-      semaphore.signal()
-    }
-    task.resume()
-    semaphore.wait()
-  }
-
-  private func performCpuIntensiveTask(duration: TimeInterval) {
-    let endTime = Date().addingTimeInterval(duration)
-    var counter = 0
-
-    while Date() < endTime {
-      for i in 0 ..< 100000 {
-        counter += i * i
       }
     }
   }

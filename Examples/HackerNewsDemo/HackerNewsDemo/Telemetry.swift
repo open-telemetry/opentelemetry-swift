@@ -110,6 +110,8 @@ enum TelemetryConfig {
 
 enum Telemetry {
   nonisolated(unsafe) private static var urlSessionInstrumentation: URLSessionInstrumentation?
+  // Kept to flush it: the logger provider has no flush of its own.
+  nonisolated(unsafe) private static var logRecordProcessor: LogRecordProcessor?
 
   /// The scopes of telemetry about an earlier time, which the Vitals and Screen processors would
   /// stamp with readings and the screen from now: launch spans start in the past, and a crash is
@@ -165,17 +167,16 @@ enum Telemetry {
       skipping: scopesAboutThePast,
       nextProcessor: exportLogProcessor
     )
+    let logRecordProcessor = SessionLogRecordProcessor(nextProcessor: UserLogRecordProcessor(nextProcessor: screenConfig.stampsLogs
+      ? ScopeSkippingLogRecordProcessor(ScreenLogRecordProcessor(nextProcessor: vitalsLogProcessor),
+                                        skipping: scopesAboutThePast,
+                                        nextProcessor: vitalsLogProcessor)
+      : vitalsLogProcessor))
+    self.logRecordProcessor = logRecordProcessor
     OpenTelemetry.registerLoggerProvider(loggerProvider:
       LoggerProviderBuilder()
         .with(resource: resource)
-        .with(processors: [
-          SessionLogRecordProcessor(nextProcessor: UserLogRecordProcessor(nextProcessor: screenConfig.stampsLogs
-            ? ScopeSkippingLogRecordProcessor(ScreenLogRecordProcessor(nextProcessor: vitalsLogProcessor),
-                                              skipping: scopesAboutThePast,
-                                              nextProcessor: vitalsLogProcessor)
-            : vitalsLogProcessor)),
-          ScreenStackLogRecordProcessor()
-        ])
+        .with(processors: [logRecordProcessor, ScreenStackLogRecordProcessor()])
         .build()
     )
 
@@ -209,6 +210,13 @@ enum Telemetry {
 
     // TODO: no app hang instrumentation
     // TODO: no UIKit/SwiftUI view instrumentation
+  }
+
+  /// Exports the spans and logs still waiting in the batch processors, as an app does before it
+  /// goes to the background, where it may be suspended or killed at any time.
+  static func flush() {
+    (OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)?.forceFlush()
+    _ = logRecordProcessor?.forceFlush(explicitTimeout: nil)
   }
 }
 
