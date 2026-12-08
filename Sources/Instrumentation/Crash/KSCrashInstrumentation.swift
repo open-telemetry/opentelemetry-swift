@@ -157,8 +157,12 @@ public class KSCrashInstrumentation: Instrumentation {
 
   /// Must run on `queue`. Sole writer of the crash context in `reporter`'s user info.
   /// A nil value removes the key, so a session without a predecessor doesn't keep the last one's.
+  /// KSCrash stores each key on its own, so `session.previous_id` is cleared before `session.id`
+  /// changes: a crash between the writes then loses the predecessor instead of pairing the new
+  /// session with the old one's.
   static func cacheCrashContext(session: Session? = nil) {
     let session = session ?? SessionManagerProvider.getInstance().peekSession()
+    reporter.setUserInfo(nil, forKey: SemanticConventions.Session.previousId.rawValue)
     reporter.setUserInfo(session?.id, forKey: SemanticConventions.Session.id.rawValue)
     reporter.setUserInfo(session?.previousId, forKey: SemanticConventions.Session.previousId.rawValue)
   }
@@ -258,8 +262,8 @@ public class KSCrashInstrumentation: Instrumentation {
 
   /// Restores the crashed run's time and session from a KSCrash report.
   /// The two are read separately: the report keeps the time KSCrash wrote whenever it can be read,
-  /// even when the session can't be. `crash.context.recovered` says whether the session was
-  /// recovered. When it wasn't, the session processors attach the current session, and users can
+  /// even when the session can't be. `crash.context.recovered` says whether both were recovered.
+  /// When the session wasn't, the session processors attach the current session, and users can
   /// look at its `session.previous_id` to see whether the previous session crashed.
   static func recoverCrashContext(from rawCrash: [String: Any],
                                   log: LogRecordBuilder,
@@ -271,7 +275,7 @@ public class KSCrashInstrumentation: Instrumentation {
 
     _ = log.setTimestamp(crashTime ?? Date())
     var mutatedAttributes = attributes
-    mutatedAttributes[contextRecoveredKey] = AttributeValue.bool(sessionId != nil)
+    mutatedAttributes[contextRecoveredKey] = AttributeValue.bool(sessionId != nil && crashTime != nil)
     guard let sessionId else {
       return mutatedAttributes
     }

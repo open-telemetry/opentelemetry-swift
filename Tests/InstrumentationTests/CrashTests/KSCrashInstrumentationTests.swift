@@ -209,6 +209,18 @@ final class KSCrashInstrumentationTests: XCTestCase {
     XCTAssertEqual(builder.timestamp?.timeIntervalSince1970 ?? 0, 1761687535.554842, accuracy: 0.001)
   }
 
+  func testSessionIsKeptButContextNotRecoveredWhenOnlyTheTimestampIsMissing() {
+    let builder = MockLogRecordBuilder()
+    let rawCrash: [String: Any] = ["user": [SemanticConventions.Session.id.rawValue: "test-session-id"]]
+    let before = Date()
+
+    let result = KSCrashInstrumentation.recoverCrashContext(from: rawCrash, log: builder, attributes: [:])
+
+    XCTAssertEqual(result[KSCrashInstrumentation.contextRecoveredKey], .bool(false))
+    XCTAssertEqual(result[SemanticConventions.Session.id.rawValue], .string("test-session-id"))
+    XCTAssertGreaterThanOrEqual(builder.timestamp ?? .distantPast, before)
+  }
+
   func testRecoverCrashContextNoSessionId() {
     let mockLogBuilder = MockLogRecordBuilder()
     let initialAttributes: [String: AttributeValue] = [:]
