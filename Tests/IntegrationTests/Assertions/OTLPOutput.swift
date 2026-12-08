@@ -20,6 +20,14 @@ struct ExportedSpan {
   let span: ProtoSpan
 }
 
+// One line of the status server's request log.
+struct ServerRequest: Decodable {
+  let method: String
+  // The path and query.
+  let target: String
+  let traceparent: String?
+}
+
 struct ExportedLog {
   let resource: ProtoAttributes
   let scope: ProtoScope
@@ -119,6 +127,15 @@ struct OTLPOutput {
           }
         }
       }
+  }
+
+  /// What the status server received during this launch, in order.
+  var requests: [ServerRequest] {
+    guard let data = try? Data(contentsOf: directory.appendingPathComponent("requests.jsonl")) else {
+      print("[IntegrationTests] missing requests.jsonl in \(directory.path)")
+      return []
+    }
+    return data.split(separator: UInt8(ascii: "\n")).compactMap { try? JSONDecoder().decode(ServerRequest.self, from: $0) }
   }
 
   private static func decodeMessages<M: SwiftProtobuf.Message>(file url: URL, as type: M.Type) -> [M] {

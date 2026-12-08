@@ -16,6 +16,7 @@ import UIKit
 /// The tracker keeps only the current and previous screen, so this rebuilds the stack from each
 /// `app.navigation.complete` event and its `app.navigation.type`. Each tab keeps its own stack;
 /// a `switch` stashes the one being left and restores the one whose top is the destination.
+@MainActor
 final class ScreenStackModel: ObservableObject {
   static let shared = ScreenStackModel()
 

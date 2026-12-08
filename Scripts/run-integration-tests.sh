@@ -7,12 +7,13 @@ set -euo pipefail
 #    distribution, ~30 MB) into Tests/IntegrationTests/.collector, verifying
 #    its sha256, and builds the small status server from Tests/IntegrationTests.
 # 2. Builds Examples/HackerNewsDemo for the iOS simulator and installs it.
-# 3. Launches the app once per session-config case with --integrationTestMode
-#    (see IntegrationTestScenario.Launch). For each launch the collector is
+# 3. Launches the app once per launch with --integrationTestMode (see
+#    Tests/IntegrationTests/Shared/IntegrationLaunch.swift). For each launch the collector is
 #    started with Tests/IntegrationTests/collector.yaml, receiving OTLP/HTTP on
 #    $PORT and writing length-prefixed OTLP protobuf to Tests/IntegrationTests/out/<launch>/.
-#    The status server on $STATUS_PORT answers the app's GET /status/<code>
-#    requests so the URLSession spans have predictable status codes.
+#    The status server on $STATUS_PORT answers the app's requests, including
+#    the Hacker News screens' in the hn-browse launch, so the URLSession spans
+#    have predictable responses, and logs them to <launch>/requests.jsonl.
 # 4. Runs the assertions in Tests/IntegrationTests against the dumped files.
 #
 # Usage: Scripts/run-integration-tests.sh [--simulator <udid>] [--port <port>]
@@ -34,8 +35,13 @@ OUTPUT_DIR="$INTEGRATION_DIR/out"
 DERIVED_DATA="${DERIVED_DATA:-$INTEGRATION_DIR/.derivedData}"
 APP_PROJECT="$PROJECT_ROOT/Examples/HackerNewsDemo/HackerNewsDemo.xcodeproj"
 APP_SCHEME="HackerNewsDemo"
+# Drives the gestures launch; see Examples/HackerNewsDemo/HackerNewsDemoUITests.
+UI_TEST_TARGET="HackerNewsDemoUITests"
 APP_BUNDLE_ID="io.opentelemetry.HackerNewsDemo"
 COMPLETION_MARKER="integration.test.complete"
+# Where the status server logs the requests it receives. Moved into each
+# launch's output directory when the launch ends.
+REQUEST_LOG="$OUTPUT_DIR/requests.jsonl"
 # Followed by `-<activations>`; see IntegrationTestScenario.readySpanName.
 READY_MARKER="integration.test.ready"
 # The variables a launch the system starts in the background reads from the
@@ -56,6 +62,9 @@ STATUS_PORT=4319
 TIMEOUT=120
 # Keep in sync with interruptionEndNotification in IntegrationTestScenario.
 INTERRUPTION_END_NOTIFICATION="io.opentelemetry.HackerNewsDemo.interruption-end"
+# Keep in sync with collectorUpNotification and exportFailedTarget in IntegrationTestScenario.
+COLLECTOR_UP_NOTIFICATION="io.opentelemetry.HackerNewsDemo.collector-up"
+EXPORT_FAILED_TARGET="/status/200?step=export-failed"
 SKIP_BUILD=false
 BUILD_ONLY=false
 CRASH_EXAMPLES=false
@@ -72,7 +81,7 @@ while [[ $# -gt 0 ]]; do
     --build-only) BUILD_ONLY=true; shift ;;
     --crash-examples) CRASH_EXAMPLES=true; shift ;;
     -h|--help)
-      sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) echo "Unknown option $1" >&2; exit 1 ;;
@@ -94,11 +103,12 @@ clear_background_launch_environment() {
 
 COLLECTOR_PID=""
 STATUS_PID=""
+UI_TEST_PID=""
 cleanup() {
   log "Cleaning up"
   xcrun simctl terminate "$SIMULATOR_UDID" "$APP_BUNDLE_ID" >/dev/null 2>&1 || true
   clear_background_launch_environment
-  for pid in "$COLLECTOR_PID" "$STATUS_PID"; do
+  for pid in "$COLLECTOR_PID" "$STATUS_PID" "$UI_TEST_PID"; do
     if [[ -n "$pid" ]]; then
       kill "$pid" >/dev/null 2>&1 || true
     fi
@@ -121,7 +131,7 @@ if [[ "$SKIP_BUILD" == false ]]; then
     -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
     -derivedDataPath "$DERIVED_DATA" \
     CODE_SIGNING_ALLOWED=NO \
-    build | pipe_output
+    build-for-testing | pipe_output
 fi
 APP_PATH="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/$APP_SCHEME.app"
 [[ -d "$APP_PATH" ]] || { echo "App not found at $APP_PATH" >&2; exit 1; }
@@ -177,7 +187,7 @@ log "Building IntegrationStatusServer"
 # Originally contributed by Cody Mitchell (@SproutSeeds)
 swift build --package-path "$INTEGRATION_DIR" --product IntegrationStatusServer 2>&1 | sed '/warning:/d'
 STATUS_BIN="$(swift build --package-path "$INTEGRATION_DIR" --product IntegrationStatusServer --show-bin-path)/IntegrationStatusServer"
-"$STATUS_BIN" --port "$STATUS_PORT" &
+"$STATUS_BIN" --port "$STATUS_PORT" --request-log "$REQUEST_LOG" &
 STATUS_PID=$!
 wait_for_http "http://localhost:$STATUS_PORT/health" 200
 
@@ -230,6 +240,9 @@ run_launch_into() {
   local dir="$OUTPUT_DIR/$1"; shift
   local tag="$1"; shift
   start_collector "$dir"
+  rm -f "$REQUEST_LOG"
+  # Logs are batched on a fixed 5s schedule; give the last batch time to land.
+  local settle=6
   log "Launch '$tag' ($*)"
   case "$tag" in
     app-start-resume)
@@ -251,6 +264,34 @@ run_launch_into() {
       sleep 6
       launch_app "$tag" "$@"
       ;;
+    background-flush)
+      launch_app "$tag" "$@"
+      wait_for_marker "$dir" "$READY_MARKER-0"
+      log "Moving '$tag' to the background"
+      xcrun simctl launch "$SIMULATOR_UDID" com.apple.Preferences >/dev/null
+      # Killed as soon as it completes, so only what it flushed reaches the collector.
+      settle=0
+      ;;
+    gestures)
+      # Code can't make these gestures, so a UI test drives the app, then sends it to the
+      # background, where it flushes and completes. The test waits until the app is ended here,
+      # since ending the test would end the app before its flush.
+      run_ui_test GestureTests &
+      UI_TEST_PID=$!
+      wait_for_marker "$dir" "$COMPLETION_MARKER"
+      xcrun simctl terminate "$SIMULATOR_UDID" "$APP_BUNDLE_ID" >/dev/null 2>&1 || true
+      wait "$UI_TEST_PID"
+      UI_TEST_PID=""
+      settle=0
+      ;;
+    collector-down)
+      stop_collector
+      launch_app "$tag" "$@"
+      wait_for_request "$EXPORT_FAILED_TARGET"
+      log "Starting the collector for '$tag'"
+      start_collector "$dir"
+      xcrun simctl spawn "$SIMULATOR_UDID" notifyutil -p "$COLLECTOR_UP_NOTIFICATION"
+      ;;
     app-start-background)
       launch_app_in_background "$tag"
       wait_for_marker "$dir" "$READY_MARKER-0"
@@ -265,10 +306,12 @@ run_launch_into() {
   esac
 
   wait_for_marker "$dir" "$COMPLETION_MARKER"
-  # Logs are batched on a fixed 5s schedule; give the last batch time to land.
-  sleep 6
+  sleep "$settle"
   xcrun simctl terminate "$SIMULATOR_UDID" "$APP_BUNDLE_ID" >/dev/null 2>&1 || true
   stop_collector
+  if [[ -f "$REQUEST_LOG" ]]; then
+    mv "$REQUEST_LOG" "$dir/requests.jsonl"
+  fi
 }
 
 # launch_app <tag> [extra launch arguments...]
@@ -277,6 +320,21 @@ launch_app() {
   SIMCTL_CHILD_OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:$PORT" \
   SIMCTL_CHILD_INTEGRATION_STATUS_BASE_URL="http://localhost:$STATUS_PORT" \
     xcrun simctl launch "$SIMULATOR_UDID" "$APP_BUNDLE_ID" --integrationTestMode --integrationLaunch "$tag" "$@"
+}
+
+# run_ui_test <test class>
+# Runs one test class of $UI_TEST_TARGET, which launches the app itself. xcodebuild
+# passes each TEST_RUNNER_<name> variable to the test as <name>.
+run_ui_test() {
+  TEST_RUNNER_OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:$PORT" \
+  TEST_RUNNER_INTEGRATION_STATUS_BASE_URL="http://localhost:$STATUS_PORT" \
+    xcodebuild test-without-building \
+      -project "$APP_PROJECT" \
+      -scheme "$APP_SCHEME" \
+      -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+      -derivedDataPath "$DERIVED_DATA" \
+      -only-testing:"$UI_TEST_TARGET/$1" \
+      CODE_SIGNING_ALLOWED=NO | pipe_output
 }
 
 # launch_app_in_background <tag>
@@ -323,6 +381,20 @@ wait_for_marker() {
   done
 }
 
+# wait_for_request <target>
+# Waits until the status server has logged a request for <target>.
+wait_for_request() {
+  local target="$1"
+  local deadline=$((SECONDS + TIMEOUT))
+  until grep -Fqs "\"target\":\"${target//\//\\/}\"" "$REQUEST_LOG"; do
+    if (( SECONDS >= deadline )); then
+      echo "Timed out waiting for a request for '$target'" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+}
+
 # install_new_build
 # Reinstalls the app with its build number bumped, as an app update does. The
 # app's data container is kept, so its previous launch is still recorded.
@@ -360,8 +432,9 @@ if [[ "$CRASH_EXAMPLES" == true ]]; then
   done
   ASSERTION_FILTER=(--filter CrashExamplesTests)
 else
-  # Keep the tags and session configs in sync with IntegrationTestScenario.Launch
-  # and Tests/IntegrationTests/Assertions/SessionConfigTests.swift.
+  # The tags are listed in Tests/IntegrationTests/Shared/IntegrationLaunch.swift,
+  # and LaunchCoverageTests fails when one of them doesn't run here. Keep the
+  # session configs in sync with Tests/IntegrationTests/Assertions/SessionConfigTests.swift.
   run_launch main
   run_launch max-lifetime --sessionTimeout 60 --maxLifetime 3
   run_launch restore-first --sessionTimeout 3600 --restorePersistedSession true
@@ -378,6 +451,11 @@ else
   run_launch log-limits --sessionTimeout 3600 --restorePersistedSession false
   # One session for the whole walk, so its navigation sequence numbers run unbroken.
   run_launch screen-navigation --sessionTimeout 3600 --restorePersistedSession false
+  run_launch hn-browse --sessionTimeout 3600 --restorePersistedSession false
+  run_launch network-shapes --sessionTimeout 3600 --restorePersistedSession false
+  run_launch background-flush --sessionTimeout 3600 --restorePersistedSession false
+  run_launch collector-down --sessionTimeout 3600 --restorePersistedSession false
+  run_launch hang-and-pressure --sessionTimeout 3600 --restorePersistedSession false
   # Same 200/404/500 requests as `main`, with stable HTTP semantic conventions.
   # Last so the persisted-session and crash launches keep their order, and
   # before the AppStart launches below, which reinstall the app.
@@ -398,6 +476,8 @@ else
   # Copies the same original build, so this reinstalls the build just launched.
   install_new_build
   run_launch app-start-reinstall
+  # Last, because the UI test installs the app again.
+  run_launch gestures
 fi
 
 log "Collected files"
