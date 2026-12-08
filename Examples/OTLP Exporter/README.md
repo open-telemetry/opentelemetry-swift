@@ -1,8 +1,7 @@
 ### OTLP Exporter Example
 
-This example shows how to use [OTLP Exporter](https://github.com/open-telemetry/opentelemetry-swift/tree/main/Sources/Exporters/OpenTelemetryProtocol) to instrument a simple Swift application.
-
-This example will export spans data simultaneously using [OTLP Exporter ](https://github.com/open-telemetry/opentelemetry-swift/tree/main/Sources/Exporters/OpenTelemetryProtocol) and grpc. It will use [proto format](https://github.com/open-telemetry/opentelemetry-proto).
+This Swift example exports spans with the [OTLP gRPC exporter](../../Sources/Exporters/OpenTelemetryProtocolGrpc)
+using [Protocol Buffers](https://github.com/open-telemetry/opentelemetry-proto).
 
 This example uses the deprecated exporter built on grpc-swift 1. The [OTLP gRPC Swift 2 Exporter](../OTLP%20gRPC%20Swift%202%20Exporter) example does the same with the grpc-swift-2 exporter, so you can compare the two when you migrate.
 
