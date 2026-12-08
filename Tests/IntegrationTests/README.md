@@ -66,6 +66,31 @@ repo work together inside a real iOS app. The flow is:
      launch type isn't predictable, but it must agree with the sampled pages on
      the span. The launch has a library inserted, as Xcode does, so the app
      isn't the first image in dyld's list.
+   - `hn-browse`: goes through the real Hacker News screens against the status
+     server's fixtures: the list and its next page, a story's comments with
+     their carousel and SwiftUI info sheet, its article in a web view, its
+     author, another feed and a refresh. Every request the server logged must
+     have exactly one span, matched by its `traceparent`, and the navigation
+     events must follow the walk, with no event for the carousel's pages. The
+     article's own requests have no spans: web views load in other processes.
+   - `network-shapes`: one request per `NetworkShape` in `Shared/`: a delegate
+     with only the metrics callback, async/await, a redirect, a refused
+     connection and a timeout. Each must have exactly one span.
+   - `background-flush`: logs, then the runner moves the app to the background,
+     where it flushes, and kills it as soon as it completes, so the log written
+     in the background arrives only through the flush.
+   - `collector-down`: starts with the collector stopped. Once its first export
+     failed, the runner starts the collector, and what was exported meanwhile
+     must arrive.
+   - `hang-and-pressure`: a sheet that blocks the main thread on a slow request,
+     then the CPU and memory load tests. Only checks that each ran, until hang
+     and pressure instrumentation exist.
+   - `gestures`: run last, through the `HackerNewsDemoUITests` target, because
+     code can't make these gestures: an interactive pop, one let go halfway,
+     and a sheet swiped down. The cancelled pop must report no navigation.
+   The launches are listed in `Shared/IntegrationLaunch.swift`, which the app
+   and the assertions both build, and `LaunchCoverageTests` fails when the
+   runner skipped one.
    Every launch also records its process start (with the process's task role)
    and each scene connection, `willEnterForeground`, `didBecomeActive` and
    `didEnterBackground` as zero-length marker spans. The app records `app.start`,
@@ -146,10 +171,13 @@ binary once into `.collector/` (cached in CI) and starts it per launch with
 messages. No Docker needed, so the same flow runs on GitHub's
 macOS runners. Bump `COLLECTOR_VERSION` and both checksums together.
 
-`StatusServer/` is a tiny swift-nio server on port 4319 that only answers
-`GET /status/<code>` and `GET /health`. The app's integration scenario sends
-its `URLSession` requests there so the network spans have deterministic
-status codes without the public internet. It carries no OTLP code.
+`StatusServer/` is a tiny swift-nio server on port 4319. It answers
+`GET /status/<code>`, `/redirect/<n>`, `/delay/<ms>` and `/health`, serves
+made-up Hacker News data under `/hn/v0/` and a page per story under
+`/article/<id>`. The app's integration scenarios send their requests there,
+so the network spans are deterministic without the public internet. It logs
+every request with its `traceparent` to `requests.jsonl`, which the runner
+moves into each launch's output. It carries no OTLP code.
 
 The assertions decode those files with the generated `Opentelemetry_Proto_*`
 structs from this repo's `OpenTelemetryProtocolExporterCommon`, the same
