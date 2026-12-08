@@ -39,6 +39,11 @@ APP_SCHEME="HackerNewsDemo"
 UI_TEST_TARGET="HackerNewsDemoUITests"
 APP_BUNDLE_ID="io.opentelemetry.HackerNewsDemo"
 COMPLETION_MARKER="integration.test.complete"
+# Keep in sync with processStartSpanName in IntegrationTestScenario.
+PROCESS_START_MARKER="integration.test.process-start"
+# How long xcodebuild may take to start the app in the gestures launch. It installs the UI test
+# runner and the app first, which has taken over 90 seconds on CI.
+UI_TEST_START_TIMEOUT=300
 # Where the status server logs the requests it receives. Moved into each
 # launch's output directory when the launch ends.
 REQUEST_LOG="$OUTPUT_DIR/requests.jsonl"
@@ -278,6 +283,8 @@ run_launch_into() {
       # since ending the test would end the app before its flush.
       run_ui_test GestureTests &
       UI_TEST_PID=$!
+      # --timeout counts from the app's start, so xcodebuild's setup before it doesn't use it up.
+      wait_for_marker "$dir" "$PROCESS_START_MARKER" "$UI_TEST_START_TIMEOUT"
       wait_for_marker "$dir" "$COMPLETION_MARKER"
       xcrun simctl terminate "$SIMULATOR_UDID" "$APP_BUNDLE_ID" >/dev/null 2>&1 || true
       wait "$UI_TEST_PID"
@@ -366,10 +373,10 @@ move_to_background_and_back() {
   launch_app "$@"
 }
 
-# wait_for_marker <output directory> <span name>
+# wait_for_marker <output directory> <span name> [timeout in seconds, --timeout by default]
 wait_for_marker() {
-  local dir="$1" marker="$2"
-  local deadline=$((SECONDS + TIMEOUT))
+  local dir="$1" marker="$2" timeout="${3:-$TIMEOUT}"
+  local deadline=$((SECONDS + timeout))
   until grep -aqs "$marker" "$dir/traces.pb"; do
     if (( SECONDS >= deadline )); then
       echo "Timed out waiting for '$marker' in $dir/traces.pb" >&2
