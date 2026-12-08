@@ -84,14 +84,14 @@ public enum PrometheusExporterExtensions {
             )
         case .Histogram:
           guard let histogram = metricData as? HistogramPointData else { break }
-          guard hasValidBucketLayout(histogram) else {
-            OpenTelemetry.instance.feedbackHandler?("Skipped a histogram point of \(metric.name) because its buckets do not fit its bounds or count")
-            break
-          }
           let count = histogram.count
           let sum = histogram.sum
           let bucketsBoundaries = histogram.boundaries
           let bucketsCounts = histogram.counts
+          guard hasValidBucketLayout(count: count, boundaries: bucketsBoundaries, counts: bucketsCounts) else {
+            OpenTelemetry.instance.feedbackHandler?("Skipped a histogram point of \(metric.name) because its buckets do not fit its bounds or count")
+            break
+          }
           output += PrometheusExporterExtensions
             .writeHistogram(
               prometheusMetric: prometheusMetric,
@@ -190,14 +190,14 @@ public enum PrometheusExporterExtensions {
 
   // A point may carry neither bucket counts nor bounds. Otherwise it needs one more count than bounds,
   // non-negative counts, strictly increasing bounds, and a count equal to the bucket total.
-  private static func hasValidBucketLayout(_ histogram: HistogramPointData) -> Bool {
-    if histogram.counts.isEmpty, histogram.boundaries.isEmpty {
+  private static func hasValidBucketLayout(count: UInt64, boundaries: [Double], counts: [Int]) -> Bool {
+    if counts.isEmpty, boundaries.isEmpty {
       return true
     }
-    return histogram.counts.count == histogram.boundaries.count + 1
-      && histogram.counts.allSatisfy { $0 >= 0 }
-      && zip(histogram.boundaries, histogram.boundaries.dropFirst()).allSatisfy { $0 < $1 }
-      && bucketTotal(histogram.counts) == histogram.count
+    return counts.count == boundaries.count + 1
+      && counts.allSatisfy { $0 >= 0 }
+      && zip(boundaries, boundaries.dropFirst()).allSatisfy { $0 < $1 }
+      && bucketTotal(counts) == count
   }
 
   private static func bucketTotal(_ counts: [Int]) -> UInt64? {
