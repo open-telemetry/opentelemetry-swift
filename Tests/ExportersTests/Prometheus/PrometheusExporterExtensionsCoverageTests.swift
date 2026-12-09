@@ -157,7 +157,7 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
     let out = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
     let bucketLines = out.split(separator: "\n").filter { $0.contains("le=\"") }
     XCTAssertEqual(bucketLines.count, 2)
-    XCTAssertTrue(bucketLines.contains { $0.contains("le=\"5.000000\"") && $0.contains(" 2.0") })
+    XCTAssertTrue(bucketLines.contains { $0.contains("le=\"5.0\"") && $0.contains(" 2.0") })
     XCTAssertTrue(bucketLines.contains { $0.contains("le=\"+Inf\"") && $0.contains(" 3.0") })
   }
 
@@ -167,6 +167,18 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
     let bucketLines = out.split(separator: "\n").filter { $0.contains("le=\"") }
     XCTAssertEqual(bucketLines.count, 3)
     XCTAssertTrue(bucketLines.allSatisfy { $0.hasPrefix("hist_bucket{") })
+  }
+
+  func testWriteHistogramKeepsSmallBoundariesDistinct() {
+    let metric = makeHistogramMetric()
+    let point = metric.data.points.first as! HistogramPointData
+    point.boundaries = [1e-7, 2e-7]
+    let exporter = exporterWith([[metric]])
+    let out = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
+    let bucketLines = out.split(separator: "\n").filter { $0.contains("le=\"") }
+    XCTAssertEqual(bucketLines.count, 3)
+    XCTAssertTrue(bucketLines.contains { $0.contains("le=\"1e-07\"") })
+    XCTAssertTrue(bucketLines.contains { $0.contains("le=\"2e-07\"") })
   }
 
   func testWriteHistogramSkipsPointWhenBucketCountsDoNotMatchBoundaries() {

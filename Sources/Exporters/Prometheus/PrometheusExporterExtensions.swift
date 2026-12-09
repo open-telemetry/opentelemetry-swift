@@ -223,7 +223,7 @@ public enum PrometheusExporterExtensions {
         cumulativeCount += UInt64(bucketsCounts[i])
         prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramBucketPostFix,
                                                        labels: [$0.key: $0.value,
-                                                                prometheusHistogramLeLabelName: String(format: "%f", bucketsBoundaries[i])],
+                                                                prometheusHistogramLeLabelName: String(bucketsBoundaries[i])],
                                                        value: Double(cumulativeCount)))
       }
       prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramBucketPostFix,
