@@ -182,6 +182,7 @@ Clone [opentelemetry-proto] at the tag the checked-in files were generated from 
 From within opentelemetry-proto:
 
 ```shell
+mkdir -p out
 # collect the proto definitions:
 PROTO_FILES=($(ls opentelemetry/proto/*/*/*/*.proto opentelemetry/proto/*/*/*.proto))
 # generate swift proto files
@@ -221,6 +222,7 @@ EOF
 From within opentelemetry-proto:
 
 ```shell
+mkdir -p out
 PLUGIN=<path to grpc-swift-protobuf>/.build/release/protoc-gen-grpc-swift-2
 for service in trace metrics logs
 do
@@ -243,6 +245,7 @@ Replace the generated files in `Sources/Exporters/OpenTelemetryProtocolCommon/pr
 The `OTLPGRPC` trait still builds on grpc-swift 1, using the stubs in `Sources/Exporters/OpenTelemetryProtocolGrpc/proto`. Generate them from within opentelemetry-proto with the `protoc-gen-grpc-swift` plugin from [grpc-swift] (`brew install swift-protobuf grpc-swift`):
 
 ```shell
+mkdir -p out
 # genearate GRPC swift proto files
 protoc --swift_opt=Visibility=Public --grpc-swift_opt=Visibility=Public  --swift_out=./out --grpc-swift_out=./out opentelemetry/proto/collector/trace/v1/trace_service.proto
 protoc --swift_opt=Visibility=Public --grpc-swift_opt=Visibility=Public --swift_out=./out --grpc-swift_out=./out opentelemetry/proto/collector/metrics/v1/metrics_service.proto
