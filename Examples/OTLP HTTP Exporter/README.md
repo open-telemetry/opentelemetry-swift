@@ -1,8 +1,7 @@
 ### OTLP Exporter Example
 
-This example shows how to use [OTLP HTTP Exporter](https://github.com/open-telemetry/opentelemetry-swift/tree/main/Sources/Exporters/OpenTelemetryProtocol) to instrument a simple Swift application.
-
-This example will export spans data using [OTLP HTTP Exporter ](https://github.com/open-telemetry/opentelemetry-swift/tree/main/Sources/Exporters/OpenTelemetryProtocol). It will use [proto format](https://github.com/open-telemetry/opentelemetry-proto).
+This Swift example exports spans with the [OTLP HTTP exporter](../../Sources/Exporters/OpenTelemetryProtocolHttp)
+using [Protocol Buffers](https://github.com/open-telemetry/opentelemetry-proto).
 
 
 ## Run the Application
