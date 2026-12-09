@@ -105,14 +105,27 @@ public enum MetricsAdapter {
         guard let histogramData = $0 as? HistogramPointData else {
           break
         }
+        let count = histogramData.count
+        let boundaries = histogramData.boundaries
+        let counts = histogramData.counts
+        guard hasValidBucketLayout(count: count, boundaries: boundaries, counts: counts) else {
+          OpenTelemetry.instance.feedbackHandler?("Skipped a histogram point of \(metricData.name) because its buckets do not fit its bounds or count")
+          break
+        }
         var protoDataPoint = Opentelemetry_Proto_Metrics_V1_HistogramDataPoint()
         injectPointData(protoHistogramPoint: &protoDataPoint, pointData: histogramData)
-        protoDataPoint.sum = Double(histogramData.sum)
-        protoDataPoint.count = UInt64(histogramData.count)
-        protoDataPoint.max = Double(histogramData.max)
-        protoDataPoint.min = Double(histogramData.min)
-        protoDataPoint.explicitBounds = histogramData.boundaries.map { Double($0) }
-        protoDataPoint.bucketCounts = histogramData.counts.map { UInt64($0) }
+        if histogramData.hasSum {
+          protoDataPoint.sum = Double(histogramData.sum)
+        }
+        protoDataPoint.count = count
+        if histogramData.hasMax {
+          protoDataPoint.max = Double(histogramData.max)
+        }
+        if histogramData.hasMin {
+          protoDataPoint.min = Double(histogramData.min)
+        }
+        protoDataPoint.explicitBounds = boundaries.map { Double($0) }
+        protoDataPoint.bucketCounts = counts.map { UInt64($0) }
         protoMetric.histogram.aggregationTemporality = metricData.data.aggregationTemporality.convertToProtoEnum()
         protoMetric.histogram.dataPoints.append(protoDataPoint)
       case .ExponentialHistogram:
@@ -143,7 +156,30 @@ public enum MetricsAdapter {
         protoMetric.exponentialHistogram.dataPoints.append(protoDataPoint)
       }
     }
+    if metricData.type == .Histogram, protoMetric.histogram.dataPoints.isEmpty { return nil }
     return protoMetric
+  }
+
+  // OTLP allows a point with neither bucket counts nor bounds. Otherwise it needs one more count than bounds,
+  // non-negative counts, strictly increasing bounds, and a count equal to the bucket total.
+  private static func hasValidBucketLayout(count: UInt64, boundaries: [Double], counts: [Int]) -> Bool {
+    if counts.isEmpty, boundaries.isEmpty {
+      return true
+    }
+    return counts.count == boundaries.count + 1
+      && counts.allSatisfy { $0 >= 0 }
+      && zip(boundaries, boundaries.dropFirst()).allSatisfy { $0 < $1 }
+      && bucketTotal(counts) == count
+  }
+
+  private static func bucketTotal(_ counts: [Int]) -> UInt64? {
+    var total: UInt64 = 0
+    for count in counts {
+      let (sum, overflow) = total.addingReportingOverflow(UInt64(count))
+      if overflow { return nil }
+      total = sum
+    }
+    return total
   }
 
   static func injectPointData(protoExponentialHistogramPoint protoPoint: inout Opentelemetry_Proto_Metrics_V1_ExponentialHistogramDataPoint, pointData: PointData) {
