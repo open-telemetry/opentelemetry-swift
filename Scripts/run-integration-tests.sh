@@ -373,6 +373,24 @@ move_to_background_and_back() {
   launch_app "$@"
 }
 
+# sample_app <output directory>
+# Saves the stacks of the app's threads to <output directory>/app-sample.txt, so
+# a launch that hangs shows where it's stuck.
+sample_app() {
+  local dir="$1" pid
+  pid="$(xcrun simctl spawn "$SIMULATOR_UDID" launchctl list 2>/dev/null |
+    awk -v label="UIKitApplication:$APP_BUNDLE_ID[" 'index($3, label) == 1 { print $1 }')" || true
+  if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+    echo "The app isn't running, so there's no stack sample" >&2
+    return
+  fi
+  if sample "$pid" 3 -file "$dir/app-sample.txt" >/dev/null 2>&1; then
+    echo "Saved the app's stacks to $dir/app-sample.txt" >&2
+  else
+    echo "Couldn't sample the app (pid $pid)" >&2
+  fi
+}
+
 # wait_for_marker <output directory> <span name> [timeout in seconds, --timeout by default]
 wait_for_marker() {
   local dir="$1" marker="$2" timeout="${3:-$TIMEOUT}"
@@ -380,6 +398,7 @@ wait_for_marker() {
   until grep -aqs "$marker" "$dir/traces.pb"; do
     if (( SECONDS >= deadline )); then
       echo "Timed out waiting for '$marker' in $dir/traces.pb" >&2
+      sample_app "$dir"
       ls -la "$dir" >&2 || true
       cat "$dir/collector.log" >&2 || true
       exit 1
