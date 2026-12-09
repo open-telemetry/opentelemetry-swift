@@ -161,6 +161,14 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
     XCTAssertTrue(bucketLines.contains { $0.contains("le=\"+Inf\"") && $0.contains(" 3.0") })
   }
 
+  func testWriteHistogramNamesBucketRowsWithBucketSuffix() {
+    let exporter = exporterWith([[makeHistogramMetric()]])
+    let out = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
+    let bucketLines = out.split(separator: "\n").filter { $0.contains("le=\"") }
+    XCTAssertEqual(bucketLines.count, 3)
+    XCTAssertTrue(bucketLines.allSatisfy { $0.hasPrefix("hist_bucket{") })
+  }
+
   func testWriteHistogramSkipsPointWhenBucketCountsDoNotMatchBoundaries() {
     let metric = makeHistogramMetric()
     let point = metric.data.points.first as! HistogramPointData

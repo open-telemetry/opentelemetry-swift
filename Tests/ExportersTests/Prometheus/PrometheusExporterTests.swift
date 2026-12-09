@@ -155,10 +155,10 @@ class PrometheusExporterTests: XCTestCase {
     // count is 1 * 3
     XCTAssert(responseText.contains("testHistogram_count{dim1=\"value1\"} 3"))
     // validate le
-    XCTAssert(responseText.contains("testHistogram{dim1=\"value1\",le=\"5.000000\"} 0") || responseText.contains("testHistogram{le=\"5.000000\",dim1=\"value1\"} 0"))
-    XCTAssert(responseText.contains("testHistogram{dim1=\"value1\",le=\"10.000000\"} 1") || responseText.contains("testHistogram{le=\"10.000000\",dim1=\"value1\"} 1"))
-    XCTAssert(responseText.contains("testHistogram{dim1=\"value1\",le=\"25.000000\"} 2") || responseText.contains("testHistogram{le=\"25.000000\",dim1=\"value1\"} 2"))
-    XCTAssert(responseText.contains("testHistogram{dim1=\"value1\",le=\"+Inf\"} 3") || responseText.contains("testHistogram{le=\"+Inf\",dim1=\"value1\"} 3"))
+    XCTAssert(responseText.contains("testHistogram_bucket{dim1=\"value1\",le=\"5.000000\"} 0") || responseText.contains("testHistogram_bucket{le=\"5.000000\",dim1=\"value1\"} 0"))
+    XCTAssert(responseText.contains("testHistogram_bucket{dim1=\"value1\",le=\"10.000000\"} 1") || responseText.contains("testHistogram_bucket{le=\"10.000000\",dim1=\"value1\"} 1"))
+    XCTAssert(responseText.contains("testHistogram_bucket{dim1=\"value1\",le=\"25.000000\"} 2") || responseText.contains("testHistogram_bucket{le=\"25.000000\",dim1=\"value1\"} 2"))
+    XCTAssert(responseText.contains("testHistogram_bucket{dim1=\"value1\",le=\"+Inf\"} 3") || responseText.contains("testHistogram_bucket{le=\"+Inf\",dim1=\"value1\"} 3"))
   }
 }
 

@@ -221,12 +221,12 @@ public enum PrometheusExporterExtensions {
       var cumulativeCount: UInt64 = 0
       for i in 0 ..< bucketsBoundaries.count {
         cumulativeCount += UInt64(bucketsCounts[i])
-        prometheusMetric.values.append(PrometheusValue(name: metricName,
+        prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramBucketPostFix,
                                                        labels: [$0.key: $0.value,
                                                                 prometheusHistogramLeLabelName: String(format: "%f", bucketsBoundaries[i])],
                                                        value: Double(cumulativeCount)))
       }
-      prometheusMetric.values.append(PrometheusValue(name: metricName,
+      prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramBucketPostFix,
                                                      labels: [$0.key: $0.value,
                                                               prometheusHistogramLeLabelName: "+Inf"],
                                                      value: Double(count)))
