@@ -1,0 +1,8 @@
+# When a continuation is resumed before its task finishes suspending, the Swift runtime continues
+# the task in place without telling Thread Sanitizer about the acquire, so the task's next write
+# to its own frame is reported as racing with `UnsafeContinuation.resume`. Fixed in the runtime by
+# https://github.com/swiftlang/swift/pull/93975; remove this once CI's Xcode ships that fix.
+#
+# Scoped to the gRPC server frame the false positive is reported in (OtlpGrpcBlockingTests), so
+# continuation races elsewhere are still reported.
+race:withServerContextRPCCancellationHandle
