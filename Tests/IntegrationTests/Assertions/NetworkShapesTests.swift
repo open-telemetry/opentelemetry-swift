@@ -26,6 +26,18 @@ final class NetworkShapesTests: XCTestCase {
     return try XCTUnwrap(spans.first, "no span for \(shape.rawValue)")
   }
 
+  // The request whose target starts with `requestPrefix` went out with the exported span's context,
+  // not with the context of a span that was never exported.
+  private func assertCarriesContext(of span: ProtoSpan, requestPrefix: String) throws {
+    let request = try XCTUnwrap(output.requests.first { $0.target.hasPrefix(requestPrefix) }, "no request for \(requestPrefix)")
+    let traceparent = try XCTUnwrap(request.traceparent, "no traceparent on \(request.target)")
+    let fields = traceparent.split(separator: "-").map(String.init)
+    XCTAssertEqual(fields.count, 4, traceparent)
+    guard fields.count == 4 else { return }
+    XCTAssertEqual(span.traceID.hexString, fields[1], "the exported span isn't the one whose context went on the wire")
+    XCTAssertEqual(span.spanID.hexString, fields[2], "the exported span isn't the one whose context went on the wire")
+  }
+
   func testMetricsOnlyDelegate() throws {
     let span = try onlySpan(.metricsOnlyDelegate)
     XCTAssertEqual(span.attributes.int("http.status_code"), 200)
@@ -46,6 +58,7 @@ final class NetworkShapesTests: XCTestCase {
     let redirectSpans = output.spans.filter { $0.span.attributes.string("http.target")?.hasPrefix("/redirect/") == true }
     XCTAssertEqual(redirectSpans.count, 1, "the hops the session followed must not get spans of their own")
     XCTAssertEqual(output.requests.filter { $0.target.hasPrefix("/redirect/") }.count, 3, "the request and its two redirects")
+    try assertCarriesContext(of: span, requestPrefix: "/redirect/2")
   }
 
   func testConnectionRefused() throws {
