@@ -162,3 +162,10 @@ struct OTLPOutput {
     return messages
   }
 }
+
+extension Data {
+  // How trace and span IDs appear in a traceparent header.
+  var hexString: String {
+    map { String(format: "%02x", $0) }.joined()
+  }
+}
