@@ -1,0 +1,9 @@
+# ThreadSanitizer suppressions, loaded by `make test-tsan`.
+
+# The Swift concurrency runtime does not tell ThreadSanitizer when a task
+# carries on in place because its continuation was resumed before the task
+# reached the await. The next async frame then reuses memory the resuming thread
+# read, and ThreadSanitizer reports a data race in UnsafeContinuation.resume.
+# Fixed in the Swift 6.5 runtime (https://github.com/swiftlang/swift/pull/93975);
+# drop this entry once the macOS that CI runs on ships it.
+race_top:UnsafeContinuation.resume

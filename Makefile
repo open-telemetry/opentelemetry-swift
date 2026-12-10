@@ -107,10 +107,11 @@ test-without-building-visionos:
 	set -o pipefail && OTEL_SWIFT_ENABLE_ALL_TRAITS=1 xcodebuild $(XCODEBUILD_OPTIONS_VISIONOS) test-without-building | xcbeautify
 
 # Runs the whole suite under Thread Sanitizer with the concurrency stress
-# tests enabled (they are skipped in a normal `swift test`).
+# tests enabled (they are skipped in a normal `swift test`). Tests/tsan.supp
+# lists the reports it ignores; TSAN_OPTIONS from the environment still apply.
 .PHONY: test-tsan
 test-tsan:
-	OTEL_CONCURRENCY_TESTS=1 swift test --enable-all-traits --sanitize=thread
+	OTEL_CONCURRENCY_TESTS=1 TSAN_OPTIONS="suppressions='$(CURDIR)/Tests/tsan.supp' $$TSAN_OPTIONS" swift test --enable-all-traits --sanitize=thread
 
 # Integration tests: runs Examples/HackerNewsDemo in the iOS simulator against a
 # local mock collector and asserts on the exported OTLP payloads.
