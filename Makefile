@@ -131,3 +131,7 @@ integ-build-ios:
 .PHONY: integ-tests-without-building-ios
 integ-tests-without-building-ios:
 	./Scripts/run-integration-tests.sh $(INTEG_SIMULATOR_FLAG) --skip-build
+
+.PHONY: instrumentation-hangs-ios
+instrumentation-hangs-ios:
+	./Scripts/check-instrumentation-hangs.sh $(INTEG_SIMULATOR_FLAG)
