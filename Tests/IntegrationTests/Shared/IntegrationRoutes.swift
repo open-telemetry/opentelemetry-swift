@@ -20,8 +20,11 @@ public enum IntegrationRoutes {
 public enum NetworkShape: String, CaseIterable, Sendable {
   // A delegate that implements only the metrics callback (#998).
   case metricsOnlyDelegate = "metrics-only-delegate"
-  // async/await on the shared session (#1293).
+  // async/await on the shared session.
   case async
+  // A WebSocket handshake, which no task factory instruments, resumed outside Swift concurrency
+  // (#1293). The server answers it as a plain request, so the handshake fails.
+  case webSocket = "web-socket"
   // Two redirects before the response (#1158).
   case redirect
   // Nothing listens on the port.

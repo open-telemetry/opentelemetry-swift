@@ -74,8 +74,10 @@ repo work together inside a real iOS app. The flow is:
      events must follow the walk, with no event for the carousel's pages. The
      article's own requests have no spans: web views load in other processes.
    - `network-shapes`: one request per `NetworkShape` in `Shared/`: a delegate
-     with only the metrics callback, async/await, a redirect, a refused
-     connection and a timeout. Each must have exactly one span.
+     with only the metrics callback, async/await, a WebSocket handshake resumed
+     outside Swift concurrency, a redirect, a refused connection and a timeout.
+     Each must have exactly one span, and the WebSocket handshake and the
+     redirect must carry that span's traceparent.
    - `background-flush`: logs, then the runner moves the app to the background,
      where it flushes, and kills it as soon as it completes, so the log written
      in the background arrives only through the flush.
