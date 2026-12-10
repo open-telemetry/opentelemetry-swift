@@ -37,6 +37,9 @@ APP_PROJECT="$PROJECT_ROOT/Examples/HackerNewsDemo/HackerNewsDemo.xcodeproj"
 APP_SCHEME="HackerNewsDemo"
 # Drives the gestures launch; see Examples/HackerNewsDemo/HackerNewsDemoUITests.
 UI_TEST_TARGET="HackerNewsDemoUITests"
+# Builds the app and UI_TEST_TARGET. The UI tests need this runner, so they stay out of
+# APP_SCHEME's test action.
+INTEGRATION_SCHEME="HackerNewsDemoIntegration"
 APP_BUNDLE_ID="io.opentelemetry.HackerNewsDemo"
 COMPLETION_MARKER="integration.test.complete"
 # Keep in sync with processStartSpanName in IntegrationTestScenario.
@@ -127,11 +130,11 @@ fi
 log "Using simulator $SIMULATOR_UDID"
 
 if [[ "$SKIP_BUILD" == false ]]; then
-  log "Building $APP_SCHEME for the simulator"
+  log "Building $INTEGRATION_SCHEME for the simulator"
   set -o pipefail
   xcodebuild \
     -project "$APP_PROJECT" \
-    -scheme "$APP_SCHEME" \
+    -scheme "$INTEGRATION_SCHEME" \
     -configuration Debug \
     -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
     -derivedDataPath "$DERIVED_DATA" \
@@ -337,7 +340,7 @@ run_ui_test() {
   TEST_RUNNER_INTEGRATION_STATUS_BASE_URL="http://localhost:$STATUS_PORT" \
     xcodebuild test-without-building \
       -project "$APP_PROJECT" \
-      -scheme "$APP_SCHEME" \
+      -scheme "$INTEGRATION_SCHEME" \
       -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
       -derivedDataPath "$DERIVED_DATA" \
       -only-testing:"$UI_TEST_TARGET/$1" \
