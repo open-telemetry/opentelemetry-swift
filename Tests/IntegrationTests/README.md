@@ -90,6 +90,8 @@ repo work together inside a real iOS app. The flow is:
    - `gestures`: run last, through the `HackerNewsDemoUITests` target, because
      code can't make these gestures: an interactive pop, one let go halfway,
      and a sheet swiped down. The cancelled pop must report no navigation.
+     The target is only in the `HackerNewsDemoIntegration` scheme, since it
+     needs the runner's servers.
    The launches are listed in `Shared/IntegrationLaunch.swift`, which the app
    and the assertions both build, and `LaunchCoverageTests` fails when the
    runner skipped one.
