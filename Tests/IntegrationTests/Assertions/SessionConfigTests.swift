@@ -7,7 +7,7 @@ import XCTest
 
 // Covers the SessionConfig options that only take effect when a SessionManager
 // is created: maxLifetime and restorePersistedSession. The runner launches the
-// app once per case (see IntegrationTestScenario.Launch) and each launch's
+// app once per case (see Tests/IntegrationTests/Shared/IntegrationLaunch.swift) and each launch's
 // telemetry lands in its own directory. The main launch covers sessionTimeout.
 final class SessionConfigTests: XCTestCase {
   private static let sessionsScope = "io.opentelemetry.sessions"

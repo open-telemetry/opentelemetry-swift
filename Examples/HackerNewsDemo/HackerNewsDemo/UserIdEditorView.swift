@@ -4,6 +4,7 @@
  */
 
 import OpenTelemetryApi
+import ScreenInstrumentation
 import protocol OpenTelemetrySdk.ReadableSpan
 import SwiftUI
 import Users
@@ -96,6 +97,7 @@ struct UserIdEditorView: View {
         }
       }
       .navigationTitle("Set User")
+      .otelScreen("Set User")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .navigationBarLeading) {

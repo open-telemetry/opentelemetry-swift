@@ -40,6 +40,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
+  var screenStackBarWindow: UIWindow?
   var telemetryBarWindow: UIWindow?
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
@@ -47,12 +48,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     window = UIWindow(windowScene: windowScene)
 
-    // Integration test mode must run offline, so the live Hacker News feed is
-    // never loaded and its tab is disabled.
-    let homeRootViewController = IntegrationTestScenario.isEnabled ? UIViewController() : HackerNewsViewController()
+    // Integration test mode must run offline, so the Hacker News feed is only
+    // loaded by the launches that serve it from the status server's fixtures.
+    // In the others its tab is disabled.
+    let showsHackerNews = IntegrationTestScenario.showsHackerNews
+    let homeRootViewController = showsHackerNews ? HackerNewsViewController() : UIViewController()
     let homeNavController = UINavigationController(rootViewController: homeRootViewController)
     homeNavController.tabBarItem = UITabBarItem(title: nil, image: UIImage(systemName: "house"), tag: 0)
-    homeNavController.tabBarItem.isEnabled = !IntegrationTestScenario.isEnabled
+    homeNavController.tabBarItem.isEnabled = showsHackerNews
     homeNavController.interactivePopGestureRecognizer?.isEnabled = true
 
     let settingsNavController = UINavigationController(rootViewController: SettingsHostingController())
@@ -69,12 +72,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       tabBarController?.presentedViewController?.dismiss(animated: true)
       tabBarController?.selectedViewController = timelineController
     }
-    if IntegrationTestScenario.isEnabled {
+    if !showsHackerNews {
       tabBarController.selectedViewController = settingsNavController
     }
 
     window?.rootViewController = tabBarController
     window?.makeKeyAndVisible()
+    screenStackBarWindow = ScreenStackBarWindow(windowScene: windowScene)
     telemetryBarWindow = TelemetryBarWindow(windowScene: windowScene)
     print("SceneDelegate: Window setup complete")
   }
@@ -191,7 +195,7 @@ class HackerNewsViewController: UIViewController {
   }
 
   private func loadStories() {
-    guard let url = URL(string: "https://hacker-news.firebaseio.com/v0/\(currentFeed.rawValue).json") else { return }
+    guard let url = HackerNewsAPI.url("\(currentFeed.rawValue).json") else { return }
     let generation = loadGeneration
 
     URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
@@ -227,7 +231,7 @@ class HackerNewsViewController: UIViewController {
 
     for id in ids {
       group.enter()
-      guard let url = URL(string: "https://hacker-news.firebaseio.com/v0/item/\(id).json") else {
+      guard let url = HackerNewsAPI.url("item/\(id).json") else {
         group.leave()
         continue
       }
@@ -623,7 +627,7 @@ enum CommentSortType: String, CaseIterable {
 
 class CommentsViewController: UIViewController {
   private let tableView = UITableView()
-  private let story: HNStory
+  let story: HNStory
   private var comments: [Any] = []
   private var rootComments: [CommentNode] = []
   private var allCommentIds: [Int] = []
@@ -681,7 +685,13 @@ class CommentsViewController: UIViewController {
     if #available(iOS 26.0, *) {
       sortTypeItem.hidesSharedBackground = true
     }
-    navigationItem.rightBarButtonItem = sortTypeItem
+    navigationItem.rightBarButtonItems = [sortTypeItem, infoButton]
+
+    let carousel = StoryCarouselViewController(story: story)
+    addChild(carousel)
+    carousel.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: StoryCarouselViewController.height)
+    tableView.tableHeaderView = carousel.view
+    carousel.didMove(toParent: self)
 
     tableView.delegate = self
     tableView.dataSource = self
@@ -702,8 +712,19 @@ class CommentsViewController: UIViewController {
     ])
   }
 
+  private lazy var infoButton: UIBarButtonItem = {
+    let button = UIBarButtonItem(image: UIImage(systemName: "info.circle"), style: .plain, target: self, action: #selector(showInfo))
+    button.accessibilityIdentifier = UITestIdentifier.storyInfoButton
+    return button
+  }()
+
+  /// Presents the story's details in a SwiftUI sheet.
+  @objc func showInfo() {
+    present(UIHostingController(rootView: StoryInfoView(story: story)), animated: true)
+  }
+
   private func loadComments() {
-    guard let url = URL(string: "https://hacker-news.firebaseio.com/v0/item/\(story.id).json") else { return }
+    guard let url = HackerNewsAPI.url("item/\(story.id).json") else { return }
 
     URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
       guard let data,
@@ -860,8 +881,8 @@ class CommentsViewController: UIViewController {
     return flattened
   }
 
-  private func loadComment(id: Int, completion: @escaping (HNComment?) -> Void) {
-    guard let url = URL(string: "https://hacker-news.firebaseio.com/v0/item/\(id).json") else {
+  private func loadComment(id: Int, completion: @escaping @MainActor (HNComment?) -> Void) {
+    guard let url = HackerNewsAPI.url("item/\(id).json") else {
       completion(nil)
       return
     }
@@ -1116,7 +1137,7 @@ class StoryHeaderCell: UITableViewCell {
     urlButton.setTitleColor(.systemBlue, for: .normal)
     urlButton.titleLabel?.font = .systemFont(ofSize: 14)
     urlButton.contentHorizontalAlignment = .left
-    urlButton.addTarget(self, action: #selector(urlButtonTapped), for: .touchUpInside)
+    urlButton.addTarget(self, action: #selector(openArticle), for: .touchUpInside)
 
     shareButton.setImage(UIImage(systemName: "ellipsis"), for: .normal)
     shareButton.tintColor = .secondaryLabel
@@ -1188,9 +1209,12 @@ class StoryHeaderCell: UITableViewCell {
     }
   }
 
-  @objc private func urlButtonTapped() {
-    guard let urlString = storyURL, let url = URL(string: urlString) else { return }
-    UIApplication.shared.open(url)
+  /// Opens the story's article, as tapping its link does.
+  @objc func openArticle() {
+    guard let urlString = storyURL, let url = URL(string: urlString),
+          let viewController = findViewController() else { return }
+    viewController.navigationItem.backButtonTitle = ""
+    viewController.navigationController?.pushViewController(ArticleViewController(url: url), animated: true)
   }
 
   @objc private func shareButtonTapped() {
@@ -1578,7 +1602,7 @@ class CommentCell: UITableViewCell {
     guard let viewController = findViewController() else { return }
 
     // First fetch the parent to determine if it's a comment or story
-    guard let url = URL(string: "https://hacker-news.firebaseio.com/v0/item/\(parentId).json") else { return }
+    guard let url = HackerNewsAPI.url("item/\(parentId).json") else { return }
 
     URLSession.shared.dataTask(with: url) { data, _, _ in
       guard let data,
@@ -1812,7 +1836,7 @@ class UserViewController: UIViewController {
   }
 
   private func loadUserData() {
-    guard let url = URL(string: "https://hacker-news.firebaseio.com/v0/user/\(username).json") else { return }
+    guard let url = HackerNewsAPI.url("user/\(username).json") else { return }
 
     URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
       guard let data,
@@ -1857,7 +1881,7 @@ class UserViewController: UIViewController {
 
     for id in recentIds {
       group.enter()
-      guard let url = URL(string: "https://hacker-news.firebaseio.com/v0/item/\(id).json") else {
+      guard let url = HackerNewsAPI.url("item/\(id).json") else {
         group.leave()
         continue
       }
@@ -2052,8 +2076,8 @@ extension UserViewController: UITableViewDataSource, UITableViewDelegate, UIScro
     return nil
   }
 
-  private func loadComment(id: Int, completion: @escaping (HNComment?) -> Void) {
-    guard let url = URL(string: "https://hacker-news.firebaseio.com/v0/item/\(id).json") else {
+  private func loadComment(id: Int, completion: @escaping @MainActor (HNComment?) -> Void) {
+    guard let url = HackerNewsAPI.url("item/\(id).json") else {
       completion(nil)
       return
     }
@@ -2338,14 +2362,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
           let start = Date()
 
-          switch type {
-          case .threadSleep:
-            Thread.sleep(forTimeInterval: duration)
-          case .syncNetworkCall:
-            self.performSyncNetworkCall(duration: duration)
-          case .cpuIntensiveTask:
-            self.performCpuIntensiveTask(duration: duration)
-          }
+          type.perform(for: duration)
 
           let end = Date()
           let span = OpenTelemetry.instance.tracerProvider.get(instrumentationName: debugScope)
@@ -2360,40 +2377,6 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             toast.removeFromSuperview()
           }
         }
-      }
-    }
-  }
-
-  private func performSyncNetworkCall(duration: TimeInterval) {
-    let endTime = Date().addingTimeInterval(duration)
-    let semaphore = DispatchSemaphore(value: 0)
-
-    func makeRequest() {
-      guard Date() < endTime else {
-        semaphore.signal()
-        return
-      }
-
-      let url = URL(string: "https://httpbin.org/delay/1")!
-      let task = URLSession.shared.dataTask(with: url) { _, _, _ in
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-          makeRequest()
-        }
-      }
-      task.resume()
-    }
-
-    makeRequest()
-    semaphore.wait()
-  }
-
-  private func performCpuIntensiveTask(duration: TimeInterval) {
-    let endTime = Date().addingTimeInterval(duration)
-    var counter = 0
-
-    while Date() < endTime {
-      for i in 0 ..< 100000 {
-        counter += i * i
       }
     }
   }
@@ -2672,8 +2655,8 @@ class ParentCommentViewController: UIViewController {
     }
   }
 
-  private func loadComment(id: Int, completion: @escaping (HNComment?) -> Void) {
-    guard let url = URL(string: "https://hacker-news.firebaseio.com/v0/item/\(id).json") else {
+  private func loadComment(id: Int, completion: @escaping @MainActor (HNComment?) -> Void) {
+    guard let url = HackerNewsAPI.url("item/\(id).json") else {
       completion(nil)
       return
     }
@@ -2783,6 +2766,37 @@ enum HangType: CaseIterable {
     case .syncNetworkCall: return "Blocking HTTP"
     case .cpuIntensiveTask: return "CPU Busy"
     }
+  }
+
+  /// Blocks the calling thread for `duration`, the main thread when it's called from the UI.
+  func perform(for duration: TimeInterval) {
+    switch self {
+    case .threadSleep:
+      Thread.sleep(forTimeInterval: duration)
+    case .syncNetworkCall:
+      let semaphore = DispatchSemaphore(value: 0)
+      URLSession.shared.dataTask(with: Self.delayURL(duration)) { _, _, _ in
+        semaphore.signal()
+      }.resume()
+      semaphore.wait()
+    case .cpuIntensiveTask:
+      let endTime = Date().addingTimeInterval(duration)
+      var counter = 0
+      while Date() < endTime {
+        for i in 0 ..< 100000 {
+          counter += i * i
+        }
+      }
+    }
+  }
+
+  /// A server that answers after `duration`: the status server in integration test mode, so the
+  /// launch stays offline.
+  static func delayURL(_ duration: TimeInterval) -> URL {
+    guard IntegrationTestScenario.isEnabled else {
+      return URL(string: "https://httpbin.org/delay/\(Int(duration))")!
+    }
+    return IntegrationTestScenario.statusBaseURL.appendingPathComponent("delay/\(Int(duration * 1000))")
   }
 }
 

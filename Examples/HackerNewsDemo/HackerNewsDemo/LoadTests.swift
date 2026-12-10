@@ -5,6 +5,7 @@
 
 import InstrumentationSemanticConventions
 import OpenTelemetryApi
+import ScreenInstrumentation
 import SwiftUI
 import Vitals
 
@@ -487,6 +488,7 @@ struct LoadTestView: View {
         }
       }
       .navigationTitle(title)
+      .otelScreen(title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .navigationBarLeading) {

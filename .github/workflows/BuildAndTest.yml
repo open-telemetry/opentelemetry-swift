@@ -233,10 +233,14 @@ jobs:
       with:
         xcode-version: latest-stable
     - name: Build and Test with Thread Sanitizer
-      run: swift test --enable-all-traits --sanitize=thread
+      run: make test-tsan
       env:
-        # Enables the concurrency stress tests (skipped in the other jobs).
-        OTEL_CONCURRENCY_TESTS: "1"
+        # A suppressed report is still symbolized before it is matched, and
+        # starting atos for that stalls the reporting thread for seconds: long
+        # enough to fail the tests that give an export a fraction of a second.
+        # An empty path selects the in-process symbolizer, which does not stall;
+        # reports keep their function names and lose file and line.
+        TSAN_OPTIONS: external_symbolizer_path=
   Traits-macOS:
     needs: should-run
     if: ${{ needs.should-run.outputs.should-run == 'true' }}

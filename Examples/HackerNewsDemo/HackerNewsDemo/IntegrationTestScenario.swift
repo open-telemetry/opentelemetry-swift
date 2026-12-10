@@ -11,7 +11,9 @@ import notify
 import OpenTelemetryApi
 import OpenTelemetryProtocolExporterHttp
 import OpenTelemetrySdk
+import ScreenInstrumentation
 import Sessions
+import SwiftUI
 import UIKit
 import URLSessionInstrumentation
 
@@ -64,6 +66,9 @@ enum IntegrationTestScenario {
   static let probeSpanName = "integration.test.probe"
   static let logLimitsScope = "HackerNewsDemo.IntegrationTest.LogLimits"
   static let sessionCreatedAttributeKey = "integration.test.session-created"
+  // Exported when a scripted launch stops early, with the reason, so the assertions can say why.
+  static let scenarioFailedSpanName = "integration.test.scenario-failed"
+  static let failureReasonAttributeKey = "integration.test.failure-reason"
   // Lifecycle markers for the AppStart assertions. Each is a zero-length span at the time of the
   // event: process start, and every scene connection, `willEnterForeground`, `didBecomeActive`
   // and `didEnterBackground`.
@@ -90,47 +95,20 @@ enum IntegrationTestScenario {
   static let interruptionEndNotification = "io.opentelemetry.HackerNewsDemo.interruption-end"
   // How long to block if the runner never posts it.
   static let interruptionLimit: TimeInterval = 60
+  // Posted by the runner once it has started the collector in the collector-down launch. Keep in sync
+  // with Scripts/run-integration-tests.sh.
+  static let collectorUpNotification = "io.opentelemetry.HackerNewsDemo.collector-up"
+  // Requested by the collector-down launch once its first export has failed, which the runner
+  // watches for in the status server's request log.
+  static let exportFailedTarget = "/status/200?step=export-failed"
+  static let foregroundLogBody = "integration test foreground log"
+  static let backgroundLogBody = "integration test background log"
+  static let foregroundLogCount = 3
+  static let offlineSpanName = "integration.test.offline"
+  static let offlineSpanCount = 3
 
-  enum Launch: String {
-    // Fresh install. Exercises spans, logs, network and session expiry.
-    case main
-    // Same scenario as `main`, but with stable HTTP semantic conventions so the
-    // 200/404/500 requests can be asserted with stable keys and error.type.
-    case mainStable = "main-stable"
-    // Continuous activity with a short max lifetime: the session must roll
-    // over even though it never goes idle.
-    case maxLifetime = "max-lifetime"
-    // Two launches with restorePersistedSession = true: the second must keep
-    // the first one's session id.
-    case restoreFirst = "restore-first"
-    case restoreSecond = "restore-second"
-    // restorePersistedSession = false: a new session starts and the persisted
-    // one becomes its previous session.
-    case noRestore = "no-restore"
-    // Records its session in a probe span, then crashes. KSCrash stores the
-    // report together with that session id.
-    case crash
-    // Next launch, in a new session (restorePersistedSession = false). Reports
-    // the stored crash, which must keep the crashed launch's session id.
-    case crashReport = "crash-report"
-    case logLimits = "log-limits"
-    // The runner moves the app to the background after its first frame and back again, so it
-    // records a warm launch and then a resume.
-    case appStartResume = "app-start-resume"
-    // MincoreLaunchInstrumentation is installed after the app first became active, so the launch isn't
-    // recorded. The runner moves the app to the background while the second activation blocks the
-    // main thread, so that one ends before its first frame. The third activation is a resume.
-    case appStartLateInstall = "app-start-late-install"
-    // Launched in the background by a silent push, where the system connects its scene, then
-    // brought to the foreground by the runner.
-    case appStartBackground = "app-start-background"
-    // First launch after the runner installed the app with a new build number, so it's cold.
-    case appStartUpdate = "app-start-update"
-    case appStartReinstall = "app-start-reinstall"
-    // The simulator shares the Mac's page cache, so the type isn't predictable, but it must agree
-    // with the span's sampled pages.
-    case appStartMincore = "app-start-mincore"
-  }
+  // The launches are listed in Tests/IntegrationTests/Shared, which the assertions build too.
+  typealias Launch = IntegrationLaunch
 
   // Default session timeout for the main launch: short enough that the
   // scenario can let the first session expire and observe session.end /
@@ -139,7 +117,7 @@ enum IntegrationTestScenario {
 
   private static let arguments = ProcessInfo.processInfo.arguments
 
-  // Where the /status/<code> requests go. The runner's status server, passed
+  // Where every request of the scenarios goes. The runner's status server, passed
   // as SIMCTL_CHILD_INTEGRATION_STATUS_BASE_URL; falls back to the collector.
   static var statusBaseURL: URL {
     if let value = ProcessInfo.processInfo.environment["INTEGRATION_STATUS_BASE_URL"],
@@ -147,6 +125,11 @@ enum IntegrationTestScenario {
       return url
     }
     return TelemetryConfig.collectorBaseURL
+  }
+
+  // Where the Hacker News screens load from in integration test mode: the status server's fixtures.
+  static var hackerNewsBaseURL: URL? {
+    isEnabled ? URL(string: IntegrationRoutes.hackerNewsPrefix, relativeTo: statusBaseURL)?.absoluteURL : nil
   }
 
   private static let environmentLaunchTag = ProcessInfo.processInfo.environment[launchTagEnvironmentVariable]
@@ -157,6 +140,11 @@ enum IntegrationTestScenario {
 
   static var launch: Launch {
     (value(after: launchTagArgument) ?? environmentLaunchTag).flatMap(Launch.init(rawValue:)) ?? .main
+  }
+
+  // Outside integration test mode, and in the launches that go through the Hacker News screens.
+  static var showsHackerNews: Bool {
+    !isEnabled || launch == .hnBrowse || launch == .gestures
   }
 
   // Telemetry skips installing MincoreLaunchInstrumentation, and the scenario installs it after the
@@ -247,8 +235,26 @@ enum IntegrationTestScenario {
         runLogLimits(tracer: tracer)
         complete(tracer: tracer)
       }
+    case .hnBrowse:
+      runScripted(HackerNewsBrowseScenario.run)
+    case .networkShapes:
+      runScripted { await NetworkShapesScenario.run(statusBaseURL: statusBaseURL) }
+    case .hangAndPressure:
+      runScripted(HangAndPressureScenario.run)
+    case .backgroundFlush:
+      runBackgroundFlush()
+    case .gestures:
+      completeInBackground()
+    case .collectorDown:
+      DispatchQueue.global().async {
+        runCollectorDown(tracer: tracer)
+      }
     case .appStartBackground:
       signalReady(tracer: tracer, activations: 0)
+    case .screenNavigation:
+      DispatchQueue.main.asyncAfter(deadline: .now() + firstFrameWait) {
+        ScreenNavigationScenario.run { complete(tracer: tracer) }
+      }
     case .appStartResume, .appStartLateInstall, .appStartUpdate, .appStartReinstall, .appStartMincore:
       // Completed from `recordLifecycle` once the expected activations have been displayed.
       break
@@ -397,6 +403,78 @@ enum IntegrationTestScenario {
     }
   }
 
+  // Runs a scenario that drives the app, then completes. A scenario that stops early is recorded
+  // with its reason, so the assertions can say why.
+  private static func runScripted(_ scenario: @escaping @MainActor () async throws -> Void) {
+    Task { @MainActor in
+      let tracer = scenarioTracer()
+      do {
+        try await scenario()
+      } catch {
+        let failure = span(tracer, scenarioFailedSpanName)
+        failure.setAttribute(key: failureReasonAttributeKey, value: String(describing: error))
+        failure.end()
+      }
+      // The URLSession spans end asynchronously after the completion handler runs.
+      try? await Task.sleep(nanoseconds: 1_000_000_000)
+      complete(tracer: tracer)
+    }
+  }
+
+  // Logs once the app is active, then waits for the runner to move it to the background, where it
+  // logs once more and flushes. The launch runs once, so the observer stays.
+  private static func runBackgroundFlush() {
+    NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+      for _ in 0 ..< foregroundLogCount {
+        scenarioLogger().logRecordBuilder().setBody(.string(foregroundLogBody)).emit()
+      }
+      signalReady(tracer: scenarioTracer(), activations: 0)
+    }
+    completeInBackground {
+      scenarioLogger().logRecordBuilder().setBody(.string(backgroundLogBody)).emit()
+    }
+  }
+
+  // Once the app is in the background, runs `beforeFlush`, flushes and completes inside a
+  // background task, as apps flush before they may be suspended.
+  private static func completeInBackground(beforeFlush: @escaping @Sendable () -> Void = {}) {
+    NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+      MainActor.assumeIsolated {
+        let task = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
+        beforeFlush()
+        Telemetry.flush()
+        complete(tracer: scenarioTracer())
+        UIApplication.shared.endBackgroundTask(task)
+      }
+    }
+  }
+
+  private static func scenarioTracer() -> Tracer {
+    OpenTelemetry.instance.tracerProvider.get(instrumentationName: scope)
+  }
+
+  private static func scenarioLogger() -> Logger {
+    OpenTelemetry.instance.loggerProvider.get(instrumentationScopeName: scope)
+  }
+
+  // Exports while the collector is down, tells the runner through the status server, and once the
+  // runner has started the collector, completes. The first export is kept and sent again.
+  private static func runCollectorDown(tracer: Tracer) {
+    for _ in 0 ..< offlineSpanCount {
+      span(tracer, offlineSpanName).end()
+    }
+    Telemetry.flush()
+    let collectorUp = DispatchSemaphore(value: 0)
+    var token: Int32 = NOTIFY_TOKEN_INVALID
+    notify_register_dispatch(collectorUpNotification, &token, .global()) { _ in collectorUp.signal() }
+    if let url = URL(string: exportFailedTarget, relativeTo: statusBaseURL) {
+      URLSession.shared.dataTask(with: url).resume()
+    }
+    _ = collectorUp.wait(timeout: .now() + interruptionLimit)
+    notify_cancel(token)
+    complete(tracer: tracer)
+  }
+
   private static func complete(tracer: Tracer) {
     span(tracer, completionSpanName).end()
     (OpenTelemetry.instance.tracerProvider as? TracerProviderSdk)?.forceFlush()
@@ -445,5 +523,113 @@ enum IntegrationTestScenario {
     let span = builder.startSpan()
     span.setAttribute(key: launchAttributeKey, value: launch.rawValue)
     return span
+  }
+}
+
+// Drives one navigation of each type, one step at a time, far enough apart for the SwiftUI front
+// end to decide each pop. Keep the steps in sync with
+// Tests/IntegrationTests/Assertions/ScreenNavigationTests.swift.
+enum ScreenNavigationScenario {
+  static let stepInterval: TimeInterval = 1.5
+  static let swiftUIStep = Notification.Name("HackerNewsDemo.ScreenNavigationStep")
+
+  @MainActor
+  static func run(completion: @escaping @MainActor () -> Void) {
+    guard let root = UIApplication.shared.connectedScenes
+      .compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first else {
+      completion()
+      return
+    }
+
+    let list = NavProbeListViewController()
+    let flow = UINavigationController(rootViewController: list)
+    flow.modalPresentationStyle = .pageSheet
+    let swiftUISteps: [NavProbeView.Step] = [
+      .path([.detail]), .path([.detail, .author]), .path([]), .path([.detail]), .path([]),
+      .path([.detail]), .path([.author]), .path([.author, .detail]), .path([.login]),
+      .sheet(true), .sheet(false),
+    ]
+    let steps: [@MainActor () -> Void] = [
+      // UIKit, presented over the SwiftUI Settings tab.
+      { root.present(flow, animated: false) },
+      { flow.pushViewController(NavProbeDetailViewController(), animated: false) },
+      { flow.pushViewController(NavProbeAuthorViewController(), animated: false) },
+      { flow.popToRootViewController(animated: false) },
+      { flow.pushViewController(NavProbeDetailViewController(), animated: false) },
+      { flow.popViewController(animated: false) },
+      { flow.pushViewController(NavProbeDetailViewController(), animated: false) },
+      { flow.setViewControllers([list, NavProbeAuthorViewController()], animated: false) },
+      { flow.setViewControllers([NavProbeLoginViewController()], animated: false) },
+      { flow.dismiss(animated: false) },
+      // SwiftUI, presented over Settings again.
+      { root.present(UIHostingController(rootView: NavProbeView()), animated: false) },
+    ] + swiftUISteps.map { step in
+      { NotificationCenter.default.post(name: swiftUIStep, object: step) }
+    }
+
+    run(steps[...] + [{}], after: 0, completion: completion)
+  }
+
+  /// Runs each step `stepInterval` after the main thread finished the one before it, so a main
+  /// thread that stalls past the interval delays the steps after it instead of running two in
+  /// one update. A step's navigation runs in the update after it, and a stall there would make
+  /// the next step overdue, so the interval starts on the main queue's next turn.
+  @MainActor
+  private static func run(_ steps: ArraySlice<@MainActor () -> Void>, after delay: TimeInterval, completion: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+      guard let step = steps.first else {
+        completion()
+        return
+      }
+      step()
+      DispatchQueue.main.async {
+        run(steps.dropFirst(), after: stepInterval, completion: completion)
+      }
+    }
+  }
+}
+
+final class NavProbeListViewController: UIViewController {}
+final class NavProbeDetailViewController: UIViewController {}
+final class NavProbeAuthorViewController: UIViewController {}
+final class NavProbeLoginViewController: UIViewController {}
+
+struct NavProbeView: SwiftUI.View {
+  enum Route: String, Hashable {
+    case detail = "Probe Detail"
+    case author = "Probe Author"
+    case login = "Probe Login"
+  }
+
+  enum Step {
+    case path([Route])
+    case sheet(Bool)
+  }
+
+  @State private var path: [Route] = []
+  @State private var showsSheet = false
+
+  var body: some SwiftUI.View {
+    NavigationStack(path: $path) {
+      Text("Probe List")
+        .otelScreen("Probe List")
+        .navigationDestination(for: Route.self) { route in
+          Text(route.rawValue)
+            .otelScreen(route.rawValue)
+            .id(route)
+        }
+    }
+    .otelNavigationPath(path)
+    .sheet(isPresented: $showsSheet) {
+      Text("Probe Sheet").otelScreen("Probe Sheet")
+    }
+    .otelModal(showsSheet)
+    .onReceive(NotificationCenter.default.publisher(for: ScreenNavigationScenario.swiftUIStep)) { notification in
+      switch notification.object as? Step {
+      case let .path(newPath): path = newPath
+      case let .sheet(isPresented): showsSheet = isPresented
+      case nil: break
+      }
+    }
   }
 }
