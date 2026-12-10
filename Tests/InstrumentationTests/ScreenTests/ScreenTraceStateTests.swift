@@ -159,6 +159,8 @@ import OpenTelemetryApi
 
       state?.reportAppearance(screen: "Settings", attributes: [:], screenTracker: tracker, firstFrameReader: frames)
       state = nil
+      XCTAssertEqual(frames.pendingCount, 0, "a read left pending keeps its display link and completion alive")
+      XCTAssertEqual(frames.cancelledCount, 1)
       frames.fire(at: Date())
 
       XCTAssertTrue(timeToFirstDrawSpans().isEmpty)
