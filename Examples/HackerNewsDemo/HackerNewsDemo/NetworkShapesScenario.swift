@@ -12,6 +12,7 @@ enum NetworkShapesScenario {
   static let refusedBaseURL = URL(string: "http://127.0.0.1:1")!
   static let timeout: TimeInterval = 1
   static let completionLimit: TimeInterval = 10
+  static let webSocketScheme = "ws"
 
   static func run(statusBaseURL: URL) async {
     for shape in NetworkShape.allCases {
@@ -29,6 +30,14 @@ enum NetworkShapesScenario {
       session.finishTasksAndInvalidate()
     case .async:
       _ = try? await URLSession.shared.data(from: url(statusBaseURL, "status/200", shape))
+    case .webSocket:
+      var components = URLComponents(url: url(statusBaseURL, "status/200", shape), resolvingAgainstBaseURL: false)!
+      components.scheme = webSocketScheme
+      let session = URLSession(configuration: .ephemeral)
+      let task = session.webSocketTask(with: URLRequest(url: components.url!))
+      DispatchQueue.global().async { task.resume() }
+      await waitUntilCompleted(task)
+      session.invalidateAndCancel()
     case .redirect:
       await load(URLRequest(url: url(statusBaseURL, "redirect/2", shape)))
     case .connectionRefused:

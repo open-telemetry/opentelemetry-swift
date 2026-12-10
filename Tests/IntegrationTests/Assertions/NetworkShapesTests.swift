@@ -61,6 +61,11 @@ final class NetworkShapesTests: XCTestCase {
     try assertCarriesContext(of: span, requestPrefix: "/redirect/2")
   }
 
+  func testWebSocketResumedOutsideSwiftConcurrency() throws {
+    let span = try onlySpan(.webSocket)
+    try assertCarriesContext(of: span, requestPrefix: "/status/200?\(IntegrationRoutes.shapeQueryName)=\(NetworkShape.webSocket.rawValue)")
+  }
+
   func testConnectionRefused() throws {
     let span = try onlySpan(.connectionRefused)
     XCTAssertEqual(span.status.code, .error)
