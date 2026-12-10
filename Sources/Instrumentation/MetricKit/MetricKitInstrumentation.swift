@@ -10,17 +10,36 @@
     public class MetricKitInstrumentation: NSObject, MXMetricManagerSubscriber {
         public let configuration: MetricKitConfiguration
 
+        /// On iOS 27 and later, the tasks that read MetricManager's report streams.
+        private var reportStreamTasks: [Task<Void, Never>] = []
+
         public override init() {
             self.configuration = MetricKitConfiguration()
             super.init()
+            startReportStreams()
         }
 
         public init(configuration: MetricKitConfiguration) {
             self.configuration = configuration
             super.init()
+            startReportStreams()
+        }
+
+        deinit {
+            reportStreamTasks.forEach { $0.cancel() }
+        }
+
+        private func startReportStreams() {
+            #if canImport(StateReporting) && os(iOS) && !targetEnvironment(macCatalyst)
+                if #available(iOS 27.0, *) {
+                    reportStreamTasks = startMetricManagerReportStreams(configuration: configuration)
+                }
+            #endif
         }
 
         public func didReceive(_ payloads: [MXMetricPayload]) {
+            // MetricManager delivers the same reports, so skip them here to report them once.
+            guard reportStreamTasks.isEmpty else { return }
             for payload in payloads {
                 reportMetrics(payload: payload, configuration: configuration)
             }
@@ -28,6 +47,7 @@
 
         @available(iOS 14.0, macOS 12.0, macCatalyst 14.0, watchOS 7.0, *)
         public func didReceive(_ payloads: [MXDiagnosticPayload]) {
+            guard reportStreamTasks.isEmpty else { return }
             for payload in payloads {
                 reportDiagnostics(payload: payload, configuration: configuration)
             }
@@ -358,8 +378,6 @@
             .startSpan()
         defer { span.end() }
 
-        let logger = configuration.logger
-
         let now = Date()
 
         // A helper for looping over the items in an optional list and logging each one.
@@ -370,28 +388,15 @@
         ) {
             if let arr = parent {
                 for item in arr {
-                    var attributes: [String: AttributeValue] = [
-                        "name": "metrickit.diagnostic.\(namespace)".attributeValue()
-                    ]
                     let (namespacedAttrs, globalAttrs) = closure(item)
-
-                    // Add namespaced attributes with prefix
-                    for (key, value) in namespacedAttrs {
-                        let namespacedKey = "metrickit.diagnostic.\(namespace).\(key)"
-                        attributes[namespacedKey] = value.attributeValue()
-                    }
-
-                    // Add global attributes without prefix (for standard OTel attributes)
-                    for (key, value) in globalAttrs {
-                        attributes[key] = value.attributeValue()
-                    }
-
-                    logger.logRecordBuilder()
-                        .setEventName("metrickit.diagnostic.\(namespace)")
-                        .setTimestamp(payload.timeStampEnd)
-                        .setObservedTimestamp(now)
-                        .setAttributes(attributes)
-                        .emit()
+                    emitDiagnostic(
+                        namespace,
+                        namespacedAttributes: namespacedAttrs,
+                        globalAttributes: globalAttrs,
+                        timestamp: payload.timeStampEnd,
+                        observedTimestamp: now,
+                        logger: configuration.logger
+                    )
                 }
             }
         }
@@ -408,26 +413,11 @@
             (["total_writes_caused": $0.totalWritesCaused], [:])
         }
         logForEach(payload.hangDiagnostics, "hang") {
-            let callStackTree = $0.callStackTree
-            let appleJson = callStackTree.jsonRepresentation()
-
-            let stacktraceData: Data
-            if configuration.useAppleStacktraceFormat {
-                stacktraceData = appleJson
-            } else {
-                stacktraceData = transformStackTrace(appleJson) ?? appleJson
-            }
-            let stacktraceJson = String(decoding: stacktraceData, as: UTF8.self)
-
-            let namespacedAttrs: [String: AttributeValueConvertable] = [
-                "hang_duration": $0.hangDuration
-            ]
-
-            let globalAttrs: [String: AttributeValueConvertable] = [
-                "exception.stacktrace": stacktraceJson
-            ]
-
-            return (namespacedAttrs, globalAttrs)
+            let stacktrace = stacktraceAttribute(
+                appleJson: $0.callStackTree.jsonRepresentation(),
+                configuration: configuration
+            )
+            return (["hang_duration": $0.hangDuration], ["exception.stacktrace": stacktrace])
         }
         logForEach(payload.cpuExceptionDiagnostics, "cpu_exception") {
             ([
@@ -436,86 +426,144 @@
             ], [:])
         }
         logForEach(payload.crashDiagnostics, "crash") {
-            var namespacedAttrs: [String: AttributeValueConvertable] = [:]
-            var globalAttrs: [String: AttributeValueConvertable] = [:]
-
-            // Standard OTel exception attributes - will be populated below
-            var otelType: String?
-            var otelMessage: String?
-
-            if let exceptionCode = $0.exceptionCode {
-                namespacedAttrs["exception.code"] = exceptionCode.intValue
+            var objcException: ObjectiveCException?
+            if #available(iOS 17.0, macOS 14.0, *), let exceptionReason = $0.exceptionReason {
+                objcException = ObjectiveCException(
+                    type: exceptionReason.exceptionType,
+                    message: exceptionReason.composedMessage,
+                    className: exceptionReason.className,
+                    name: exceptionReason.exceptionName
+                )
             }
-            if let signal = $0.signal {
-                namespacedAttrs["exception.signal"] = signal.intValue
-                let signalName = signalNameMap[signal.int32Value]
-                    ?? "Unknown signal: \(String(describing: signal))"
-                namespacedAttrs["exception.signal.name"] = signalName
-                let signalDescription = signalDescriptionMap[signal.int32Value]
-                    ?? "Unknown signal: \(String(describing: signal))"
-                namespacedAttrs["exception.signal.description"] = signalDescription
-
-                // Use signal for OTel attributes if we don't have anything better
-                if otelType == nil {
-                    otelType = signalName
-                    otelMessage = signalDescription
-                }
-            }
-            if let exceptionType = $0.exceptionType {
-                namespacedAttrs["exception.mach_exception.type"] = exceptionType.intValue
-                let machExceptionName = exceptionNameMap[exceptionType.int32Value]
-                    ?? "Unknown exception type: \(String(describing: exceptionType))"
-                namespacedAttrs["exception.mach_exception.name"] = machExceptionName
-                let machExceptionDescription = exceptionDescriptionMap[exceptionType.int32Value]
-                    ?? "Unknown exception type: \(String(describing: exceptionType))"
-                namespacedAttrs["exception.mach_exception.description"] = machExceptionDescription
-
-                // Prefer Mach exception over signal for OTel attributes
-                otelType = machExceptionName
-                otelMessage = machExceptionDescription
-            }
-            if let terminationReason = $0.terminationReason {
-                namespacedAttrs["exception.termination_reason"] = terminationReason
-            }
-            let callStackTree = $0.callStackTree
-            let appleJson = callStackTree.jsonRepresentation()
-
-            let stacktraceData: Data
-            if configuration.useAppleStacktraceFormat {
-                stacktraceData = appleJson
-            } else {
-                stacktraceData = transformStackTrace(appleJson) ?? appleJson
-            }
-            let stacktraceJson = String(decoding: stacktraceData, as: UTF8.self)
-
-            // Standard OTel exception attribute (without namespace prefix)
-            globalAttrs["exception.stacktrace"] = stacktraceJson
-
-            if #available(iOS 17.0, macOS 14.0, *) {
-                if let exceptionReason = $0.exceptionReason {
-                    namespacedAttrs["exception.objc.type"] = exceptionReason.exceptionType
-                    let objcMessage = exceptionReason.composedMessage
-                    namespacedAttrs["exception.objc.message"] = objcMessage
-                    namespacedAttrs["exception.objc.classname"] = exceptionReason.className
-                    let objcName = exceptionReason.exceptionName
-                    namespacedAttrs["exception.objc.name"] = objcName
-
-                    // Prefer Objective-C exception info for OTel attributes (most specific)
-                    otelType = objcName
-                    otelMessage = objcMessage
-                }
-            }
-
-            // Set standard OTel exception attributes (without namespace prefix)
-            if let type = otelType {
-                globalAttrs["exception.type"] = type
-            }
-            if let message = otelMessage {
-                globalAttrs["exception.message"] = message
-            }
-
-            return (namespacedAttrs, globalAttrs)
+            return crashAttributes(
+                exceptionCode: $0.exceptionCode?.intValue,
+                signal: $0.signal?.int32Value,
+                exceptionType: $0.exceptionType?.int32Value,
+                terminationReason: $0.terminationReason,
+                objcException: objcException,
+                stacktrace: stacktraceAttribute(
+                    appleJson: $0.callStackTree.jsonRepresentation(),
+                    configuration: configuration
+                )
+            )
         }
+    }
+
+    // MARK: - Diagnostic helpers shared with the MetricManager path
+
+    /// Emits one `metrickit.diagnostic.<namespace>` event. Namespaced attributes get the
+    /// `metrickit.diagnostic.<namespace>.` prefix; global ones (standard OTel attributes) don't.
+    func emitDiagnostic(
+        _ namespace: String,
+        namespacedAttributes: [String: AttributeValueConvertable],
+        globalAttributes: [String: AttributeValueConvertable],
+        timestamp: Date,
+        observedTimestamp: Date,
+        logger: OpenTelemetryApi.Logger
+    ) {
+        var attributes: [String: AttributeValue] = [
+            "name": "metrickit.diagnostic.\(namespace)".attributeValue()
+        ]
+        for (key, value) in namespacedAttributes {
+            attributes["metrickit.diagnostic.\(namespace).\(key)"] = value.attributeValue()
+        }
+        for (key, value) in globalAttributes {
+            attributes[key] = value.attributeValue()
+        }
+        logger.logRecordBuilder()
+            .setEventName("metrickit.diagnostic.\(namespace)")
+            .setTimestamp(timestamp)
+            .setObservedTimestamp(observedTimestamp)
+            .setAttributes(attributes)
+            .emit()
+    }
+
+    /// The `exception.stacktrace` value for a call stack tree in Apple's JSON format.
+    @available(iOS 14.0, macOS 12.0, macCatalyst 14.0, visionOS 1.0, *)
+    func stacktraceAttribute(appleJson: Data, configuration: MetricKitConfiguration) -> String {
+        let data = configuration.useAppleStacktraceFormat ? appleJson : (transformStackTrace(appleJson) ?? appleJson)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    struct ObjectiveCException {
+        let type: String
+        let message: String
+        let className: String
+        let name: String
+    }
+
+    /// The namespaced and global attributes of a crash event.
+    func crashAttributes(
+        exceptionCode: Int?,
+        signal: Int32?,
+        exceptionType: Int32?,
+        terminationReason: String?,
+        objcException: ObjectiveCException?,
+        stacktrace: String
+    ) -> ([String: AttributeValueConvertable], [String: AttributeValueConvertable]) {
+        var namespacedAttrs: [String: AttributeValueConvertable] = [:]
+        var globalAttrs: [String: AttributeValueConvertable] = [:]
+
+        // Standard OTel exception attributes - will be populated below
+        var otelType: String?
+        var otelMessage: String?
+
+        if let exceptionCode {
+            namespacedAttrs["exception.code"] = exceptionCode
+        }
+        if let signal {
+            namespacedAttrs["exception.signal"] = Int(signal)
+            let signalName = signalNameMap[signal] ?? "Unknown signal: \(signal)"
+            namespacedAttrs["exception.signal.name"] = signalName
+            let signalDescription = signalDescriptionMap[signal] ?? "Unknown signal: \(signal)"
+            namespacedAttrs["exception.signal.description"] = signalDescription
+
+            // Use signal for OTel attributes if we don't have anything better
+            if otelType == nil {
+                otelType = signalName
+                otelMessage = signalDescription
+            }
+        }
+        if let exceptionType {
+            namespacedAttrs["exception.mach_exception.type"] = Int(exceptionType)
+            let machExceptionName = exceptionNameMap[exceptionType]
+                ?? "Unknown exception type: \(exceptionType)"
+            namespacedAttrs["exception.mach_exception.name"] = machExceptionName
+            let machExceptionDescription = exceptionDescriptionMap[exceptionType]
+                ?? "Unknown exception type: \(exceptionType)"
+            namespacedAttrs["exception.mach_exception.description"] = machExceptionDescription
+
+            // Prefer Mach exception over signal for OTel attributes
+            otelType = machExceptionName
+            otelMessage = machExceptionDescription
+        }
+        if let terminationReason {
+            namespacedAttrs["exception.termination_reason"] = terminationReason
+        }
+
+        // Standard OTel exception attribute (without namespace prefix)
+        globalAttrs["exception.stacktrace"] = stacktrace
+
+        if let objcException {
+            namespacedAttrs["exception.objc.type"] = objcException.type
+            namespacedAttrs["exception.objc.message"] = objcException.message
+            namespacedAttrs["exception.objc.classname"] = objcException.className
+            namespacedAttrs["exception.objc.name"] = objcException.name
+
+            // Prefer Objective-C exception info for OTel attributes (most specific)
+            otelType = objcException.name
+            otelMessage = objcException.message
+        }
+
+        // Set standard OTel exception attributes (without namespace prefix)
+        if let type = otelType {
+            globalAttrs["exception.type"] = type
+        }
+        if let message = otelMessage {
+            globalAttrs["exception.message"] = message
+        }
+
+        return (namespacedAttrs, globalAttrs)
     }
 
     // names/descriptions taken from exception_types.h
