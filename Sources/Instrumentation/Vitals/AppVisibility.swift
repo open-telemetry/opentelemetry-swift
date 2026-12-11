@@ -75,7 +75,7 @@ final class SystemAppVisibility: AppVisibility, @unchecked Sendable {
     /// scene does. Read again once the app has finished launching: an app without scenes posts no
     /// `willEnterForegroundNotification` on a cold launch, and may start the manager before
     /// `UIApplication.shared` exists.
-    static let changes: [(Notification.Name, Bool?)] = [
+    @MainActor static let changes: [(Notification.Name, Bool?)] = [
       (UIApplication.willEnterForegroundNotification, true),
       (UIApplication.didEnterBackgroundNotification, false),
       (UIApplication.didFinishLaunchingNotification, nil)
@@ -96,7 +96,7 @@ final class SystemAppVisibility: AppVisibility, @unchecked Sendable {
   #elseif os(watchOS)
     /// A single-target watch app and a WatchKit extension post the same notifications, under the
     /// `WKApplication` and the `WKExtension` names.
-    static let changes: [(Notification.Name, Bool?)] = [
+    @MainActor static let changes: [(Notification.Name, Bool?)] = [
       (WKApplication.willEnterForegroundNotification, true),
       (WKApplication.didEnterBackgroundNotification, false)
     ]
@@ -118,7 +118,7 @@ final class SystemAppVisibility: AppVisibility, @unchecked Sendable {
   #elseif canImport(AppKit)
     /// Hidden, minimized and fully covered all count as not visible. Read again once the app has
     /// finished launching, in case the manager started before it existed.
-    static let changes: [(Notification.Name, Bool?)] = [
+    @MainActor static let changes: [(Notification.Name, Bool?)] = [
       (NSApplication.didFinishLaunchingNotification, nil),
       (NSApplication.didChangeOcclusionStateNotification, nil)
     ]
@@ -131,7 +131,7 @@ final class SystemAppVisibility: AppVisibility, @unchecked Sendable {
     }
 
   #else
-    static let changes: [(Notification.Name, Bool?)] = []
+    @MainActor static let changes: [(Notification.Name, Bool?)] = []
 
     static func readIsVisible() -> Bool? {
       nil

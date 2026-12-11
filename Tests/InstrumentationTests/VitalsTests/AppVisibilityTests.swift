@@ -21,14 +21,22 @@ final class AppVisibilityTests: XCTestCase {
     }
   }
 
-  private func post() throws {
-    let name = try XCTUnwrap(SystemAppVisibility.changes.first?.0)
+  /// The first notification the observers follow, and the visibility it reports.
+  private func firstChange() -> (Notification.Name, Bool?)? {
+    MainActor.assumeIsolated { SystemAppVisibility.changes.first }
+  }
+
+  private func post(_ name: Notification.Name) {
     NotificationCenter.default.post(name: name, object: nil)
+  }
+
+  private func post() throws {
+    try post(XCTUnwrap(firstChange()?.0))
   }
 
   private func expected(_ count: Int) -> [Bool?] {
     let current = MainActor.assumeIsolated { SystemAppVisibility.readIsVisible() }
-    let first = SystemAppVisibility.changes.first?.1 ?? current
+    let first = firstChange()?.1 ?? current
     return [current] + Array(repeating: first, count: count - 1)
   }
 
@@ -51,9 +59,10 @@ final class AppVisibilityTests: XCTestCase {
     let changes = Changes()
     let visibility = SystemAppVisibility()
     visibility.start { changes.append($0) }
+    let name = try XCTUnwrap(firstChange()?.0)
     let posted = expectation(description: "posted off the main thread")
     DispatchQueue.global().async {
-      try? self.post()
+      self.post(name)
       DispatchQueue.main.async { posted.fulfill() }
     }
 
