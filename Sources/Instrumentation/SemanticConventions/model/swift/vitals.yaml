@@ -38,13 +38,12 @@ groups:
         type: int
         stability: development
         brief: >
-          The number of CPUs available to the process, behind `process.cpu.available_time`.
+          The number of logical CPUs available to the process.
         examples: [6]
         note: >
-          The count `process.cpu.available_time` was multiplied by, read at the end of the window.
-          With it, the window's length is `process.cpu.available_time` divided by this count. Set on
-          `app.vitals` events only. Upstream defines the count only as the
-          `system.cpu.logical.count` metric, of the whole system.
+          On Apple platforms, `ProcessInfo.activeProcessorCount`. Upstream has no attribute for this.
+          The closest are the `system.cpu.logical.count` metric, the device's CPU count as a separate
+          metric, and the `cpu.logical_number` attribute, which says which CPU a value belongs to.
       - id: process.memory.usage
         type: int
         stability: development
@@ -96,7 +95,9 @@ groups:
       visible or the manager starts in a visible app. A window the app was hidden in is dropped, and
       one over twice `periodicEventInterval` long carries memory only. A reading that is unavailable is left
       off, and an event with none isn't emitted. The timestamp is the end of the window, or the time of
-      the memory reading.
+      the memory reading. `process.cpu.available_time` is the window's length times
+      `cpu.logical_count`, read at the end of the window, so the window's length is
+      `process.cpu.available_time` divided by `cpu.logical_count`.
     attributes:
       - ref: process.cpu.utilization
         requirement_level:

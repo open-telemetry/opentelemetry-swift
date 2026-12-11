@@ -11,14 +11,14 @@ extension FederatedSemanticConventions {
   public enum Cpu: String, CaseIterable {
 
     /**
-     The number of CPUs available to the process, behind `process.cpu.available_time`.
+     The number of logical CPUs available to the process.
 
       - Examples:
       ```
       attributes[FederatedSemanticConventions.Cpu.logicalCount.rawValue] = 6
       ```
 
-     - Note: The count `process.cpu.available_time` was multiplied by, read at the end of the window. With it, the window's length is `process.cpu.available_time` divided by this count. Set on `app.vitals` events only. Upstream defines the count only as the `system.cpu.logical.count` metric, of the whole system.
+     - Note: On Apple platforms, `ProcessInfo.activeProcessorCount`. Upstream has no attribute for this. The closest are the `system.cpu.logical.count` metric, the device's CPU count as a separate metric, and the `cpu.logical_number` attribute, which says which CPU a value belongs to.
 
      - Requires: Value type should be `Int`
     */
