@@ -15,6 +15,7 @@ final class PeriodicVitalsTests: XCTestCase {
   private let availableKey = FederatedSemanticConventions.Process.cpuAvailableTime.rawValue
   private let countKey = FederatedSemanticConventions.Cpu.logicalCount.rawValue
   private let memoryKey = FederatedSemanticConventions.Process.memoryUsage.rawValue
+  private let basisKey = FederatedSemanticConventions.Memory.basis.rawValue
 
   private var process: FakeProcessReader!
   private var scheduler: FakeScheduler!
@@ -37,7 +38,7 @@ final class PeriodicVitalsTests: XCTestCase {
   }
 
   private var memoryOnly: [String: AttributeValue] {
-    [memoryKey: .int(2_048)]
+    [memoryKey: .int(2_048), basisKey: .string("phys_footprint")]
   }
 
   /// A window of `seconds` on four CPUs in which the process used `share` of one.
@@ -50,6 +51,7 @@ final class PeriodicVitalsTests: XCTestCase {
     ]
     if let memory {
       attributes[memoryKey] = .int(memory)
+      attributes[basisKey] = .string("phys_footprint")
     }
     return attributes
   }
@@ -408,5 +410,6 @@ final class PeriodicVitalsTests: XCTestCase {
   func testTheEventNameAndCountKey() {
     XCTAssertEqual(PeriodicVitals.eventName, "app.vitals")
     XCTAssertEqual(countKey, "cpu.logical_count")
+    XCTAssertEqual(basisKey, "memory.basis")
   }
 }

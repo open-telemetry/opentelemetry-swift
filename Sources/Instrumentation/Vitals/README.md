@@ -215,8 +215,8 @@ VitalsManagerProvider.register(vitalsManager: VitalsManager(configuration: Vital
 
 | When | Attributes | Timestamp |
 | ---- | ---------- | --------- |
-| At the end of each window of `periodicEventInterval`, 30 seconds by default | `process.cpu.utilization`, `process.cpu.used_time`, `process.cpu.available_time`, `cpu.logical_count` for the window; `process.memory.usage` at its end | The end of the window |
-| Two seconds after the app becomes visible, or after the manager starts in a visible app | `process.memory.usage` | The reading |
+| At the end of each window of `periodicEventInterval`, 30 seconds by default | `process.cpu.utilization`, `process.cpu.used_time`, `process.cpu.available_time`, `cpu.logical_count` for the window; `process.memory.usage` and `memory.basis` at its end | The end of the window |
+| Two seconds after the app becomes visible, or after the manager starts in a visible app | `process.memory.usage`, `memory.basis` | The reading |
 
 <dl>
 <dt>Visibility</dt>
@@ -272,6 +272,7 @@ Upstream defines three of these names as metrics, not attributes, so the [federa
 | `thread.id`                  | int     | —    | None: an [attribute](https://opentelemetry.io/docs/specs/semconv/registry/attributes/thread/), "Current 'managed' thread ID (as opposed to OS thread ID)"                                                          | The OS identifier, as Swift has no managed one           |
 | `thread.is_main`             | boolean | —    | None                                                                                                                                                                                                               | Federated                                                |
 | `cpu.logical_count`          | int     | —    | None: [`system.cpu.logical.count`](https://opentelemetry.io/docs/specs/semconv/system/system-metrics/) is a metric of the whole system                                                                            | On `app.vitals` only: the CPUs available to the process  |
+| `memory.basis`               | string  | —    | None                                                                                                                                                                                                               | On `app.vitals` only: `phys_footprint`, the measure of `process.memory.usage` |
 
 OpenTelemetry Android has no CPU reading. It puts [`battery.percent`](https://github.com/open-telemetry/opentelemetry-android/blob/main/semconv/model/android/registry.yaml), from 0 to 100, and `heap.free`, the free Java heap, on crash reports only. Neither is used here: the first differs in unit from the upstream name, and the second has no Apple counterpart.
 

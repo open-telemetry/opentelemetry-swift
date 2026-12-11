@@ -55,6 +55,16 @@ groups:
           The same quantity as the upstream `process.memory.usage` metric, as an attribute. On Apple
           platforms it is the task's physical footprint, which counts dirty and compressed memory and
           leaves out clean memory the system can discard, rather than its resident size.
+      - id: memory.basis
+        type: string
+        stability: development
+        brief: >
+          Which platform measure `process.memory.usage` is.
+        examples: [phys_footprint]
+        note: >
+          `phys_footprint` on Apple platforms: the task's physical footprint. Other SDKs may report
+          another measure, such as `rss` for resident set size, so consumers compare memory only
+          between events with the same basis. Set on `app.vitals` events only.
       - id: thread.is_main
         type: boolean
         stability: development
@@ -101,5 +111,8 @@ groups:
         requirement_level:
           conditionally_required: If the window was measured.
       - ref: process.memory.usage
+        requirement_level:
+          conditionally_required: If the memory was read.
+      - ref: memory.basis
         requirement_level:
           conditionally_required: If the memory was read.

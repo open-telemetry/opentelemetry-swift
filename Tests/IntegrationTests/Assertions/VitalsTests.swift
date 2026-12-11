@@ -110,6 +110,7 @@ final class PeriodicVitalsTests: XCTestCase {
   private let availableKey = FederatedSemanticConventions.Process.cpuAvailableTime.rawValue
   private let countKey = FederatedSemanticConventions.Cpu.logicalCount.rawValue
   private let memoryKey = FederatedSemanticConventions.Process.memoryUsage.rawValue
+  private let basisKey = FederatedSemanticConventions.Memory.basis.rawValue
 
   private var events: [ExportedLog] {
     OTLPOutput.launch(.vitals).logs
@@ -125,6 +126,13 @@ final class PeriodicVitalsTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(events.count, 3)
     for event in events {
       XCTAssertEqual(event.scope.name, Self.scopeName)
+    }
+  }
+
+  func testEachMemoryReadingNamesItsBasis() {
+    XCTAssertFalse(events.isEmpty)
+    for event in events where event.record.attributes[memoryKey] != nil {
+      XCTAssertEqual(event.record.attributes.string(basisKey), "phys_footprint")
     }
   }
 

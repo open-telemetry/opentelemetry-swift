@@ -207,7 +207,10 @@ final class PeriodicVitals: @unchecked Sendable {
 
   private func memoryAttributes() -> [String: AttributeValue] {
     guard readsMemory, let footprint = processReader.memoryFootprint() else { return [:] }
-    return [FederatedSemanticConventions.Process.memoryUsage.rawValue: .int(Int(clamping: footprint))]
+    return [
+      FederatedSemanticConventions.Process.memoryUsage.rawValue: .int(Int(clamping: footprint)),
+      FederatedSemanticConventions.Memory.basis.rawValue: .string("phys_footprint")
+    ]
   }
 
   private func emitIfAny(_ attributes: [String: AttributeValue], at time: Date) {
