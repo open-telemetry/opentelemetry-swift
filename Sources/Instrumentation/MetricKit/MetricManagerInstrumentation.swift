@@ -24,13 +24,14 @@
     func startMetricManagerReportStreams(configuration: MetricKitConfiguration) -> [Task<Void, Never>] {
         let manager = MetricManager()
         let configuration = ReportStreamConfiguration(value: configuration)
+        // Detached, so the reports don't inherit the caller's task-local context, such as its active span.
         return [
-            Task {
+            Task.detached {
                 for await report in manager.metricReports {
                     reportMetrics(report: report, configuration: configuration.value)
                 }
             },
-            Task {
+            Task.detached {
                 for await report in manager.diagnosticReports {
                     reportDiagnostics(report: report, configuration: configuration.value)
                 }
@@ -175,7 +176,8 @@
                     value: metric.taskTimeoutTerminationCount
                 )
             case let .hitchTime(metric):
-                captureMetric(key: "animation.scroll_hitch_time_ratio", value: metric.ratio)
+                // Covers all tracked animations, unlike MXAnimationMetric's scroll-only ratio.
+                captureMetric(key: "animation.hitch_time_ratio", value: metric.ratio)
             case let .totalForegroundTime(metric):
                 captureMetric(key: "app_time.foreground_time", value: metric.value)
             case let .totalBackgroundTime(metric):

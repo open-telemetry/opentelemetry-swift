@@ -10,36 +10,60 @@
     public class MetricKitInstrumentation: NSObject, MXMetricManagerSubscriber {
         public let configuration: MetricKitConfiguration
 
-        /// On iOS 27 and later, the tasks that read MetricManager's report streams.
+        private let lock = NSLock()
+        /// On iOS 27 and later, the tasks that read MetricManager's report streams between `start()` and `stop()`.
         private var reportStreamTasks: [Task<Void, Never>] = []
 
         public override init() {
             self.configuration = MetricKitConfiguration()
             super.init()
-            startReportStreams()
         }
 
         public init(configuration: MetricKitConfiguration) {
             self.configuration = configuration
             super.init()
-            startReportStreams()
         }
 
         deinit {
             reportStreamTasks.forEach { $0.cancel() }
         }
 
-        private func startReportStreams() {
+        /// Starts reporting MetricKit data. On iOS 27 and later, this reads `MetricManager`'s reports;
+        /// on earlier versions, it subscribes to `MXMetricManager.shared`.
+        /// Keep the instance alive until `stop()`.
+        public func start() {
             #if canImport(StateReporting) && os(iOS) && !targetEnvironment(macCatalyst)
                 if #available(iOS 27.0, *) {
-                    reportStreamTasks = startMetricManagerReportStreams(configuration: configuration)
+                    lock.lock()
+                    defer { lock.unlock() }
+                    if reportStreamTasks.isEmpty {
+                        reportStreamTasks = startMetricManagerReportStreams(configuration: configuration)
+                    }
+                    return
                 }
             #endif
+            MXMetricManager.shared.add(self)
+        }
+
+        /// Stops reporting MetricKit data.
+        public func stop() {
+            lock.lock()
+            let tasks = reportStreamTasks
+            reportStreamTasks = []
+            lock.unlock()
+            tasks.forEach { $0.cancel() }
+            MXMetricManager.shared.remove(self)
+        }
+
+        private var isReadingReportStreams: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return !reportStreamTasks.isEmpty
         }
 
         public func didReceive(_ payloads: [MXMetricPayload]) {
             // MetricManager delivers the same reports, so skip them here to report them once.
-            guard reportStreamTasks.isEmpty else { return }
+            guard !isReadingReportStreams else { return }
             for payload in payloads {
                 reportMetrics(payload: payload, configuration: configuration)
             }
@@ -47,7 +71,7 @@
 
         @available(iOS 14.0, macOS 12.0, macCatalyst 14.0, watchOS 7.0, *)
         public func didReceive(_ payloads: [MXDiagnosticPayload]) {
-            guard reportStreamTasks.isEmpty else { return }
+            guard !isReadingReportStreams else { return }
             for payload in payloads {
                 reportDiagnostics(payload: payload, configuration: configuration)
             }

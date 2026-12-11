@@ -249,7 +249,7 @@
                 "metrickit.memory.peak_memory_usage": "25.0",
                 "metrickit.memory.suspended_memory_average": "26.0",
                 "metrickit.display.pixel_luminance_average": "27.0",
-                "metrickit.animation.scroll_hitch_time_ratio": "28.0",
+                "metrickit.animation.hitch_time_ratio": "28.0",
                 "metrickit.app_exit.foreground.normal_app_exit_count": "30",
                 "metrickit.app_exit.foreground.memory_resource_limit_exit-count": "31",
                 "metrickit.app_exit.foreground.bad_access_exit_count": "32",
@@ -270,6 +270,8 @@
             for (key, value) in expected {
                 XCTAssertEqual(span.attributes[key]?.description, value, key)
             }
+            // iOS 27's hitch ratio covers all animations, so it doesn't share the scroll-only key.
+            XCTAssertNil(span.attributes["metrickit.animation.scroll_hitch_time_ratio"])
         }
 
         func testReportMetrics_CreatesSignpostAndMetalFrameRateSpans() throws {
@@ -305,6 +307,21 @@
             reportMetrics(report: report, configuration: MetricKitConfiguration())
 
             XCTAssertTrue(finishedSpans().isEmpty)
+        }
+
+        // MARK: - Lifecycle
+
+        func testStartAndStop_ControlWhichPathReports() throws {
+            guard #available(iOS 27.0, *) else { return }
+            let instrumentation = MetricKitInstrumentation()
+
+            instrumentation.start()
+            instrumentation.didReceive([FakeMetricPayload()])
+            XCTAssertTrue(finishedSpans().isEmpty, "MXMetricManager payloads are skipped while MetricManager is read")
+
+            instrumentation.stop()
+            instrumentation.didReceive([FakeMetricPayload()])
+            XCTAssertTrue(finishedSpans().contains { $0.name == "MXMetricPayload" })
         }
 
         // MARK: - Diagnostics

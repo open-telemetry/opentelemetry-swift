@@ -6,7 +6,7 @@ All data is captured using the instrumentation scope `"MetricKit"` with version 
 
 ## Usage
 
-To use the MetricKit instrumentation, register it with MetricKit's metric manager:
+To use the MetricKit instrumentation, create it and call `start()`:
 
 ```swift
 import MetricKit
@@ -15,20 +15,22 @@ import OpenTelemetryApi
 // Initialize OpenTelemetry providers (tracer and logger)
 // ... your OpenTelemetry setup code ...
 
-// Register the MetricKit instrumentation
+// Start the MetricKit instrumentation
 // IMPORTANT: Store the instrumentation instance in a static or app-level variable.
-// MXMetricManager.shared holds only a weak reference, so if the instance
-// is released, it won't receive MetricKit callbacks.
+// MXMetricManager.shared holds only a weak reference, and releasing the instance
+// stops it, so if the instance is released, it won't report MetricKit data.
 if #available(iOS 13.0, *) {
     let metricKit = MetricKitInstrumentation()
-    MXMetricManager.shared.add(metricKit)
+    metricKit.start()
 
     // Store instrumentation somewhere to keep it alive, e.g.:
     // AppDelegate.metricKitInstrumentation = metricKit
 }
 ```
 
-The instrumentation will automatically receive MetricKit payloads and convert them to OpenTelemetry spans and logs.
+The instrumentation will automatically receive MetricKit payloads and convert them to OpenTelemetry spans and logs. Call `stop()` to stop reporting.
+
+`start()` subscribes to `MXMetricManager.shared`, or to `MetricManager` on iOS 27 and later (see [iOS 27 and later](#ios-27-and-later)). Registering the instance with `MXMetricManager.shared.add(_:)` yourself still works, and keeps the `MXMetricManager` path on every version.
 
 ### Configuration
 
@@ -41,7 +43,7 @@ if #available(iOS 13.0, *) {
         tracer: customTracer
     )
     let metricKit = MetricKitInstrumentation(configuration: config)
-    MXMetricManager.shared.add(metricKit)
+    metricKit.start()
 
     // Store instrumentation somewhere to keep it alive, e.g.:
     // AppDelegate.metricKitInstrumentation = metricKit
@@ -55,11 +57,12 @@ if #available(iOS 13.0, *) {
 
 ### iOS 27 and later
 
-iOS 27 adds `MetricManager`, which delivers `MetricReport` and `DiagnosticReport` values as async sequences, and deprecates `MXMetricManager`. When an app built with the iOS 27 SDK runs on iOS 27 or later, `MetricKitInstrumentation` reads those sequences from the moment it's created and ignores the `MXMetricManager` callbacks, so each report is sent once. The setup above stays the same: keep registering with `MXMetricManager.shared` for earlier versions, and keep the instance alive, since releasing it stops the sequences.
+iOS 27 adds `MetricManager`, which delivers `MetricReport` and `DiagnosticReport` values as async sequences, and deprecates `MXMetricManager`. When an app built with the iOS 27 SDK runs on iOS 27 or later, `start()` reads those sequences instead of subscribing to `MXMetricManager`, and until `stop()` the instrumentation ignores `MXMetricManager` callbacks, so each report is sent once.
 
 The reports produce the same spans, logs and attributes described below, with these differences:
 
 - Metrics come from the report's full-day interval entry.
+- The hitch time ratio covers all tracked animations, not only scrolling, so it's reported as `metrickit.animation.hitch_time_ratio` instead of `metrickit.animation.scroll_hitch_time_ratio`.
 - `metrickit.metadata.os_version` is built from the report's OS version as `<platform> <number> (<build>)`, and `metrickit.metadata.pid` isn't reported.
 - A `DiagnosticReport` holds one diagnostic, so each diagnostic gets its own `MXDiagnosticPayload` span.
 - Data that `MXMetricManager` doesn't have gets new names: [`metrickit.diagnostic.memory_exception`](#log-names) logs, the crash attribute `metrickit.diagnostic.crash.exception.termination_category`, and a [`MetalFrameRateMetric`](#metalframeratemetric) span for each Metal layer.
@@ -150,6 +153,7 @@ For histogram data, only the average value is estimated and reported.
 | `metrickit.display.pixel_luminance_average` | double | APL (average pixel luminance) | [averagePixelLuminance](https://developer.apple.com/documentation/metrickit/mxdisplaymetric/averagepixelluminance) (average) |
 | **Animation Metrics** | | | [MXAnimationMetric](https://developer.apple.com/documentation/metrickit/mxanimationmetric) |
 | `metrickit.animation.scroll_hitch_time_ratio` | double | ratio (dimensionless) | [scrollHitchTimeRatio](https://developer.apple.com/documentation/metrickit/mxanimationmetric/scrollhitchtimeratio) (iOS 14+) |
+| `metrickit.animation.hitch_time_ratio` | double | ms per second | HitchTimeMetric ratio, for all tracked animations (iOS 27+) |
 | **Metadata** | | | [MXMetaData](https://developer.apple.com/documentation/metrickit/mxmetadata) |
 | `metrickit.metadata.pid` | int | - | [pid](https://developer.apple.com/documentation/metrickit/mxmetadata/pid) (iOS 17+) |
 | `metrickit.metadata.app_build_version` | string | - | [applicationBuildVersion](https://developer.apple.com/documentation/metrickit/mxmetadata/applicationbuildversion) |
