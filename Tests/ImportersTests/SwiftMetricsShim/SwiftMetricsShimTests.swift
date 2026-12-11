@@ -175,6 +175,7 @@ class SwiftMetricsShimTests: XCTestCase {
     let data = try XCTUnwrap(metric.data.points.last as? DoublePointData)
     XCTAssertEqual(metric.name, "my_timer")
     XCTAssertEqual(metric.type, .DoubleSum)
+    XCTAssertEqual(metric.unit, "ns")
     XCTAssertEqual(data.value, 1000000000)
     XCTAssertNil(data.attributes["label_one"])
   }
