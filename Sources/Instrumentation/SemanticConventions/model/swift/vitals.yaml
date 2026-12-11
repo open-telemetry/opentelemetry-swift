@@ -90,14 +90,16 @@ groups:
       The process's CPU use over one window, and its memory at the window's end, while the app is
       visible.
     note: >
-      Emitted by `Vitals` when `VitalsConfig.periodicEvents` is on: at the end of each window of
-      `periodicEventInterval`, 30 seconds by default, and with memory only two seconds after the app becomes
-      visible or the manager starts in a visible app. A window the app was hidden in is dropped, and
-      one over twice `periodicEventInterval` long carries memory only. A reading that is unavailable is left
-      off, and an event with none isn't emitted. The timestamp is the end of the window, or the time of
-      the memory reading. `process.cpu.available_time` is the window's length times
-      `cpu.logical_count`, read at the end of the window, so the window's length is
-      `process.cpu.available_time` divided by `cpu.logical_count`.
+      Emitted while the app is visible: at the end of each sampling window, and with memory only
+      shortly after the app becomes visible or the instrumentation starts in a visible app.
+      Instrumentations SHOULD use a 30 second window by default and MAY make it configurable, and
+      SHOULD wait about two seconds after the app becomes visible before the memory-only reading.
+      A window the app was hidden in is dropped, and a window over twice the configured length
+      carries memory only. A reading that is unavailable is left off, and an event with none isn't
+      emitted. The timestamp is the end of the window, or the time of the memory reading.
+      `process.cpu.available_time` is the window's length times `cpu.logical_count`, read at the end
+      of the window, so the window's length is `process.cpu.available_time` divided by
+      `cpu.logical_count`.
     attributes:
       - ref: process.cpu.utilization
         requirement_level:
