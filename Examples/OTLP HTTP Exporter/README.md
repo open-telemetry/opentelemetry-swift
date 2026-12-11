@@ -42,7 +42,7 @@ Note: It may take some time for the application metrics to appear on the Prometh
 
     ```shell script
     # from this directory
-    OTEL_RESOURCE_ATTRIBUTES="service.name=my-swift-app,service.version=v1.2.3" swift run OTLPExporter
+    OTEL_RESOURCE_ATTRIBUTES="service.name=my-swift-app,service.version=v1.2.3" swift run OTLPHTTPExporter
     ```
 The exported spans use `my-swift-app` as the service name.
 
