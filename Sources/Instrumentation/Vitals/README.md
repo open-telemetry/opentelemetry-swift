@@ -226,9 +226,9 @@ VitalsManagerProvider.register(vitalsManager: VitalsManager(configuration: Vital
 <dt>Readings</dt>
 <dd>Taken on a serial queue of utility priority, off the main thread, and from their own CPU window: stamping doesn't shorten it. <code>cpu</code> and <code>memory</code> apply: a reading that is off, or unavailable, is left off, and an event with no reading isn't emitted. <code>cpu.logical_count</code> is the count <code>process.cpu.available_time</code> was multiplied by, so the window's length is <code>process.cpu.available_time</code> divided by it.</dd>
 <dt>Logger</dt>
-<dd>The logger provider registered with <code>OpenTelemetry</code> when each event is emitted, with the instrumentation scope <code>io.opentelemetry.vitals</code>, so a provider registered after the manager is used. <code>VitalsLogRecordProcessor</code> adds the battery to these events, but not CPU, memory or the thread, and reads none of those for them.</dd>
+<dd>The logger provider registered with <code>OpenTelemetry</code> when each event is emitted, with the instrumentation scope <code>io.opentelemetry.vitals</code>, so a provider registered after the manager is used. <code>VitalsLogRecordProcessor</code> adds the last battery reading to these events, which is up to a window old and absent on the first, as the processor runs off the main thread. It adds no CPU, memory or thread, and reads none of those for them.</dd>
 <dt>Stopping</dt>
-<dd>Events stop when the manager is released, such as when <code>VitalsManagerProvider</code> is given another one.</dd>
+<dd>Events stop when the manager is released: when nothing holds it any more, including a <code>VitalsLogRecordProcessor</code> or <code>VitalsSpanProcessor</code> it was passed to, not only <code>VitalsManagerProvider</code>. There is no separate stop.</dd>
 <dt>Gaps</dt>
 <dd>A visit shorter than a window has no CPU reading. The event describes the process, not a span or a screen. A suspension that doesn't make the app hidden, and is shorter than a window, is counted as idle time. Each event is a log record, so with [Sessions](../Sessions/README.md) each event it emits counts as activity and refreshes the session's inactivity timeout. The watchOS, visionOS and Catalyst lifecycles have only been built, not run.</dd>
 </dl>
