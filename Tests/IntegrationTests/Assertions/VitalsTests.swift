@@ -223,5 +223,9 @@ final class PassiveVitalsSessionTests: XCTestCase {
 
     XCTAssertTrue(ids.contains(first), "no event in the first session: \(ids)")
     XCTAssertTrue(ids.contains(nil), "every event had a session: \(ids)")
+    // The first session's events come first: once one has no session, none carries the first again.
+    let firstNone = try XCTUnwrap(ids.firstIndex(of: nil))
+    XCTAssertFalse(ids[firstNone...].contains(first), "an event came back to the first session: \(ids)")
+    XCTAssertEqual(ids.firstIndex(of: first), 0, "the first event isn't in the first session: \(ids)")
   }
 }

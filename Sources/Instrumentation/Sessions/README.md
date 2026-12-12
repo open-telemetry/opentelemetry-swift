@@ -291,7 +291,9 @@ historical logs and measurements must retain their original session decision in 
 ### Session Timeout Behavior
 
 - Sessions expire after the configured timeout since the most recent access
-- `getSession()` and automatic span and log attribution extend the inactivity deadline, except for the periodic `app.vitals` event of the [Vitals](../Vitals/README.md#periodic-appvitals-events) instrumentation: the SDK emits it on a timer, so the log record processors give it the current session's attributes without extending the deadline, and it gets none if the session has expired, and never starts one
+- `getSession()` and automatic span and log attribution extend the inactivity deadline
+- The periodic `app.vitals` event of the [Vitals](../Vitals/README.md#periodic-appvitals-events) instrumentation is the exception, as the SDK emits it on a timer. The log record processors give it the current session's attributes without extending the deadline, so it can carry a session up to `sessionTimeout` after that session's last activity
+- Once the session has expired, an `app.vitals` event gets no session and starts none. `SessionSamplingLogRecordProcessor` then drops it
 - Sessions can also expire after `maxLifetime`, even if access continues to extend inactivity
 - `resetSession()` ends the current session and persists one linked replacement
 - Set `restorePersistedSession` to `false` to start a new session on each clean application start while linking the persisted session as `previous_id`

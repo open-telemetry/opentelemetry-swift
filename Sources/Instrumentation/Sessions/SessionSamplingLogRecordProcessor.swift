@@ -39,17 +39,11 @@ public final class SessionSamplingLogRecordProcessor: LogRecordProcessor {
       return
     }
 
-    let session: Session?
-    if SessionConstants.isPassive(logRecord) {
-      session = sessionManager.sessionForPassiveAttribution()
-      // Without an active session there is no decision to apply, so the record is kept, as one of unknown decision is.
-      if session == nil {
-        nextProcessor.onEmit(logRecord: logRecord)
-        return
-      }
-    } else {
-      session = sessionManager.sessionForSignalAttribution()
-    }
+    // A record the SDK emits on a timer takes the active session's decision without refreshing it. Without an
+    // active session it has no decision to follow, so it is dropped, like any other record with no session.
+    let session = SessionConstants.isPassive(logRecord)
+      ? sessionManager.sessionForPassiveAttribution()
+      : sessionManager.sessionForSignalAttribution()
     guard let session, session.samplingDecision.isSampled else { return }
     var record = logRecord
     record.setAttribute(key: SemanticConventions.Session.previousId.rawValue, value: nil)

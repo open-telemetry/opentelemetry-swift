@@ -56,14 +56,16 @@ final class SessionPassiveRecordTests: XCTestCase {
 
   func testAnEventOfAnotherScopeOrNameRefreshesTheSession() {
     for other in [record(scope: "other"), record(event: "app.other"), record(event: nil)] {
-      SessionStore.teardown()
-      let manager = SessionManager()
-      let session = manager.getSession()
+      for make in makeProcessors {
+        SessionStore.teardown()
+        let manager = SessionManager()
+        let session = manager.getSession()
 
-      Thread.sleep(forTimeInterval: 0.02)
-      SessionLogRecordProcessor(nextProcessor: sink, sessionManager: manager).onEmit(logRecord: other)
+        Thread.sleep(forTimeInterval: 0.02)
+        make(manager).onEmit(logRecord: other)
 
-      XCTAssertGreaterThan(manager.peekSession()?.expireTime ?? .distantPast, session.expireTime)
+        XCTAssertGreaterThan(manager.peekSession()?.expireTime ?? .distantPast, session.expireTime)
+      }
     }
   }
 
@@ -77,23 +79,43 @@ final class SessionPassiveRecordTests: XCTestCase {
       processor.onEmit(logRecord: record())
 
       XCTAssertNil(manager.peekSession())
-      XCTAssertEqual(sink.receivedLogRecords.count, received + 1)
-      XCTAssertNil(sink.receivedLogRecords.last?.attributes[idKey])
+      // The sampling processor drops a record with no session; the other forwards it without one.
+      if processor is SessionLogRecordProcessor {
+        XCTAssertEqual(sink.receivedLogRecords.count, received + 1)
+        XCTAssertNil(sink.receivedLogRecords.last?.attributes[idKey])
+      } else {
+        XCTAssertEqual(sink.receivedLogRecords.count, received)
+      }
     }
   }
 
   func testAnAppVitalsEventAfterTheSessionExpiredHasNoSessionAndStartsNone() {
-    let manager = SessionManager(configuration: SessionConfig(sessionTimeout: 0))
-    let expired = manager.getSession()
+    for make in makeProcessors {
+      SessionStore.teardown()
+      let manager = SessionManager(configuration: SessionConfig(sessionTimeout: 0))
+      let expired = manager.getSession()
+      let received = sink.receivedLogRecords.count
 
-    SessionLogRecordProcessor(nextProcessor: sink, sessionManager: manager).onEmit(logRecord: record())
+      make(manager).onEmit(logRecord: record())
 
-    XCTAssertNil(sink.receivedLogRecords.last?.attributes[idKey])
-    XCTAssertEqual(manager.peekSession()?.id, expired.id)
+      XCTAssertNil(sink.receivedLogRecords.dropFirst(received).first?.attributes[idKey])
+      XCTAssertEqual(manager.peekSession()?.id, expired.id)
+    }
   }
 
   func testAnAppVitalsEventOfAnUnsampledSessionIsDropped() {
+    SessionStore.teardown()
     let manager = SessionManager(configuration: SessionConfig(sampler: AlwaysOffSessionSampler()))
+    manager.getSession()
+
+    SessionSamplingLogRecordProcessor(nextProcessor: sink, sessionManager: manager).onEmit(logRecord: record())
+
+    XCTAssertTrue(sink.receivedLogRecords.isEmpty)
+  }
+
+  func testAnAppVitalsEventAfterAnUnsampledSessionExpiredIsDropped() {
+    SessionStore.teardown()
+    let manager = SessionManager(configuration: SessionConfig(sessionTimeout: 0, sampler: AlwaysOffSessionSampler()))
     manager.getSession()
 
     SessionSamplingLogRecordProcessor(nextProcessor: sink, sessionManager: manager).onEmit(logRecord: record())
