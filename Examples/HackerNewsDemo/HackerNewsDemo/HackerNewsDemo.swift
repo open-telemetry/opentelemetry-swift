@@ -40,6 +40,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
+  var screenStackBarWindow: UIWindow?
   var telemetryBarWindow: UIWindow?
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
@@ -75,6 +76,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     window?.rootViewController = tabBarController
     window?.makeKeyAndVisible()
+    screenStackBarWindow = ScreenStackBarWindow(windowScene: windowScene)
     telemetryBarWindow = TelemetryBarWindow(windowScene: windowScene)
     print("SceneDelegate: Window setup complete")
   }
