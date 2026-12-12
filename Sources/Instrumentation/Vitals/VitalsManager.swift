@@ -151,7 +151,8 @@ public final class VitalsManager: @unchecked Sendable {
   /// thread, memory, battery. Without `process`, CPU and memory are neither read nor added.
   func attributes(addingTo existing: [String: AttributeValue] = [:],
                   capacity: Int = .max,
-                  process: Bool = true) -> [String: AttributeValue] {
+                  process: Bool = true,
+                  thread: Bool = true) -> [String: AttributeValue] {
     let readings = readings(process: process)
     var groups: [[String: AttributeValue]] = []
     if process, let cpu = readings.cpu {
@@ -161,7 +162,7 @@ public final class VitalsManager: @unchecked Sendable {
         FederatedSemanticConventions.Process.cpuAvailableTime.rawValue: .double(cpu.availableTime)
       ])
     }
-    if configuration.thread, let identifier = Device.currentThreadID {
+    if thread, configuration.thread, let identifier = Device.currentThreadID {
       groups.append([
         SemanticConventions.Thread.id.rawValue: .int(Int(clamping: identifier)),
         FederatedSemanticConventions.Thread.isMain.rawValue: .bool(Device.isMainThread)

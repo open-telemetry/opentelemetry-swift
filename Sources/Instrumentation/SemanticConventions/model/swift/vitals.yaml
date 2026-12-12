@@ -63,7 +63,7 @@ groups:
         note: >
           `phys_footprint` on Apple platforms: the task's physical footprint. Other SDKs may report
           another measure, such as `rss` for resident set size, so consumers compare memory only
-          between events with the same basis. Set on `app.vitals` events only.
+          between events with the same basis.
       - id: thread.is_main
         type: boolean
         stability: development

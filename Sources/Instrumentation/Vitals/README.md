@@ -226,7 +226,7 @@ VitalsManagerProvider.register(vitalsManager: VitalsManager(configuration: Vital
 <dt>Readings</dt>
 <dd>Taken on a serial queue of utility priority, off the main thread, and from their own CPU window: stamping doesn't shorten it. <code>cpu</code> and <code>memory</code> apply: a reading that is off, or unavailable, is left off, and an event with no reading isn't emitted. <code>cpu.logical_count</code> is the count <code>process.cpu.available_time</code> was multiplied by, so the window's length is <code>process.cpu.available_time</code> divided by it.</dd>
 <dt>Logger</dt>
-<dd>The logger provider registered with <code>OpenTelemetry</code> when each event is emitted, with the instrumentation scope <code>io.opentelemetry.vitals</code>, so a provider registered after the manager is used. <code>VitalsLogRecordProcessor</code> adds the thread and battery to these events, but not CPU or memory, and reads neither for them.</dd>
+<dd>The logger provider registered with <code>OpenTelemetry</code> when each event is emitted, with the instrumentation scope <code>io.opentelemetry.vitals</code>, so a provider registered after the manager is used. <code>VitalsLogRecordProcessor</code> adds the battery to these events, but not CPU, memory or the thread, and reads none of those for them.</dd>
 <dt>Stopping</dt>
 <dd>Events stop when the manager is released, such as when <code>VitalsManagerProvider</code> is given another one.</dd>
 <dt>Gaps</dt>

@@ -400,11 +400,12 @@ final class PeriodicVitalsTests: XCTestCase {
     XCTAssertEqual(record.eventName, "app.vitals")
     XCTAssertEqual(record.instrumentationScopeInfo.name, "io.opentelemetry.vitals")
     XCTAssertEqual(record.timestamp, time)
-    // Thread and battery are stamped; CPU and memory are the event's own.
-    XCTAssertEqual(record.attributes.filter { !["thread.id", "thread.is_main", "hw.battery.charge"].contains($0.key) },
+    // The battery is stamped; CPU and memory are the event's own, and the thread is the SDK's queue, so none.
+    XCTAssertEqual(record.attributes.filter { $0.key != "hw.battery.charge" },
                    window(seconds: 30, share: 1))
     XCTAssertEqual(record.attributes["hw.battery.charge"], .double(0.5))
-    XCTAssertNotNil(record.attributes["thread.id"])
+    XCTAssertNil(record.attributes["thread.id"])
+    XCTAssertNil(record.attributes["thread.is_main"])
   }
 
   func testTheEventNameAndCountKey() {

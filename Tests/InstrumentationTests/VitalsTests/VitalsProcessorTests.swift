@@ -246,7 +246,7 @@ final class VitalsProcessorTests: XCTestCase {
 
   // MARK: - app.vitals
 
-  func testAnAppVitalsEventKeepsItsOwnReadingsAndGetsTheThreadAndBattery() {
+  func testAnAppVitalsEventKeepsItsOwnReadingsAndGetsTheBatteryButNoThread() {
     let manager = makeManager()
     let next = RecordingLogRecordProcessor()
     let cpuReads = process.cpuReads
@@ -255,8 +255,8 @@ final class VitalsProcessorTests: XCTestCase {
     VitalsLogRecordProcessor(nextProcessor: next, vitalsManager: manager)
       .onEmit(logRecord: record([memoryKey: .int(7)], eventName: "app.vitals", scope: "io.opentelemetry.vitals"))
 
-    XCTAssertEqual(next.records.first?.attributes,
-                   expected.filter { !$0.key.hasPrefix("process.") }.merging([memoryKey: .int(7)]) { $1 })
+    let stamped = expected.filter { !$0.key.hasPrefix("process.") && ![threadIDKey, isMainKey].contains($0.key) }
+    XCTAssertEqual(next.records.first?.attributes, stamped.merging([memoryKey: .int(7)]) { $1 })
     XCTAssertEqual(process.cpuReads, cpuReads)
     XCTAssertEqual(process.memoryReads, memoryReads)
   }

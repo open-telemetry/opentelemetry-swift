@@ -18,7 +18,7 @@ extension FederatedSemanticConventions {
       attributes[FederatedSemanticConventions.Memory.basis.rawValue] = "phys_footprint"
       ```
 
-     - Note: `phys_footprint` on Apple platforms: the task's physical footprint. Other SDKs may report another measure, such as `rss` for resident set size, so consumers compare memory only between events with the same basis. Set on `app.vitals` events only.
+     - Note: `phys_footprint` on Apple platforms: the task's physical footprint. Other SDKs may report another measure, such as `rss` for resident set size, so consumers compare memory only between events with the same basis.
 
      - Requires: Value type should be `String`
     */
