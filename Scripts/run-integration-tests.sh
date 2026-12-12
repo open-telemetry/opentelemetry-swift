@@ -379,6 +379,8 @@ else
   # Periodic app.vitals events, off in the other launches. Keep the interval in sync with
   # Scenario.vitalsEventIntervalSeconds.
   run_launch vitals --sessionTimeout 3600 --restorePersistedSession false --vitalsEventInterval 3
+  # The same, with a session that times out in five seconds: the events must not keep it alive.
+  run_launch vitals-session --sessionTimeout 5 --restorePersistedSession false --vitalsEventInterval 2
   # Same 200/404/500 requests as `main`, with stable HTTP semantic conventions.
   # Last so the persisted-session and crash launches keep their order, and
   # before the AppStart launches below, which reinstall the app.

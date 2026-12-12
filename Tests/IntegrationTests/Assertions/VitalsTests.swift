@@ -190,3 +190,38 @@ final class PeriodicVitalsTests: XCTestCase {
     XCTAssertTrue(used.contains { $0 > 0.5 * Scenario.vitalsEventIntervalSeconds }, "\(used)")
   }
 }
+
+/// Checks that the periodic `app.vitals` events don't count as activity for `Sessions`: in the
+/// vitals-session launch the session times out after five seconds, while events come every two
+/// seconds for about thirteen.
+final class PassiveVitalsSessionTests: XCTestCase {
+  private static let sessionIdKey = "session.id"
+
+  private var output: OTLPOutput { OTLPOutput.launch(.vitalsSession) }
+
+  private var events: [ExportedLog] {
+    output.logs.filter { $0.record.eventName == "app.vitals" }.sorted { $0.record.timeUnixNano < $1.record.timeUnixNano }
+  }
+
+  private func sessionId(of name: String) throws -> String {
+    let span = try XCTUnwrap(output.spans.first { $0.span.name == name }, name)
+    return try XCTUnwrap(span.span.attributes.string(Self.sessionIdKey), "no session on \(name)")
+  }
+
+  func testTheSessionTimesOutDespiteTheEvents() throws {
+    XCTAssertGreaterThanOrEqual(events.count, 4)
+
+    let first = try sessionId(of: Scenario.foregroundSpanName)
+    let last = try sessionId(of: Scenario.probeSpanName)
+
+    XCTAssertNotEqual(first, last, "the events kept the first session alive")
+  }
+
+  func testEventsCarryTheSessionWhileItLastsAndNoneAfterwards() throws {
+    let first = try sessionId(of: Scenario.foregroundSpanName)
+    let ids = events.map { $0.record.attributes.string(Self.sessionIdKey) }
+
+    XCTAssertTrue(ids.contains(first), "no event in the first session: \(ids)")
+    XCTAssertTrue(ids.contains(nil), "every event had a session: \(ids)")
+  }
+}

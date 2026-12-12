@@ -135,6 +135,9 @@ enum IntegrationTestScenario {
     case appStartMincore = "app-start-mincore"
     // Periodic `app.vitals` events in three-second windows, with a busy thread in the first ones.
     case vitals
+    // The same as `vitals`, with a session that times out after a few seconds, to check that the periodic events
+    // neither start nor extend a session.
+    case vitalsSession = "vitals-session"
   }
 
   // Default session timeout for the main launch: short enough that the
@@ -256,7 +259,7 @@ enum IntegrationTestScenario {
         runLogLimits(tracer: tracer)
         complete(tracer: tracer)
       }
-    case .vitals:
+    case .vitals, .vitalsSession:
       DispatchQueue.global().async {
         // Busy across the first two windows, so they show CPU use well above zero, then idle
         // long enough for both to end, even with a slow launch and late timers.

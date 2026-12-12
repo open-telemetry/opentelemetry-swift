@@ -67,6 +67,9 @@ repo work together inside a real iOS app. The flow is:
      session from timing out. A thread is busy for the first five seconds, then idle for eight, so
      `PeriodicVitalsTests` can check the memory-only event two seconds in, that each
      window is measured whole over about the interval, and that the busy windows show CPU use.
+   - `vitals-session`: the same, with a five-second session timeout and two-second windows.
+     `PassiveVitalsSessionTests` checks that the events neither keep the session alive nor start
+     a new one once it has timed out.
    - `app-start-mincore`: the simulator shares the Mac's page cache, so the
      launch type isn't predictable, but it must agree with the sampled pages on
      the span. The launch has a library inserted, as Xcode does, so the app

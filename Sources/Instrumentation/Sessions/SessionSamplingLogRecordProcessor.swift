@@ -39,7 +39,18 @@ public final class SessionSamplingLogRecordProcessor: LogRecordProcessor {
       return
     }
 
-    guard let session = sessionManager.sessionForSignalAttribution(), session.samplingDecision.isSampled else { return }
+    let session: Session?
+    if SessionConstants.isPassive(logRecord) {
+      session = sessionManager.sessionForPassiveAttribution()
+      // Without an active session there is no decision to apply, so the record is kept, as one of unknown decision is.
+      if session == nil {
+        nextProcessor.onEmit(logRecord: logRecord)
+        return
+      }
+    } else {
+      session = sessionManager.sessionForSignalAttribution()
+    }
+    guard let session, session.samplingDecision.isSampled else { return }
     var record = logRecord
     record.setAttribute(key: SemanticConventions.Session.previousId.rawValue, value: nil)
     for (key, value) in session.samplingAttributes {
