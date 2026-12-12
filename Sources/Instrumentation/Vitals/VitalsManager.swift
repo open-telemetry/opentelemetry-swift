@@ -11,7 +11,7 @@ import OpenTelemetryApi
 /// `VitalsSpanProcessor` and `VitalsLogRecordProcessor` stamp on telemetry.
 ///
 /// Readings are taken on demand, and each is reused until it expires. Between telemetry, nothing
-/// runs.
+/// runs, unless `VitalsConfig.periodicEvents` is on.
 public final class VitalsManager: @unchecked Sendable {
   private static let nanosecondsPerSecond: Double = 1_000_000_000
 
@@ -27,6 +27,12 @@ public final class VitalsManager: @unchecked Sendable {
   /// was suspended, than about now.
   private static let maximumAge: UInt64 = 60_000_000_000
 
+  /// The shortest `app.vitals` window.
+  private static let minimumEventInterval: UInt64 = 1_000_000_000
+
+  /// The scope of the `app.vitals` events.
+  static let instrumentationScopeName = "io.opentelemetry.vitals"
+
   private let configuration: VitalsConfig
   private let processReader: ProcessReader
   private let makeBatteryDevice: @MainActor @Sendable () -> BatteryDevice?
@@ -38,6 +44,8 @@ public final class VitalsManager: @unchecked Sendable {
   private let cpuExpiration: UInt64
   private let memoryExpiration: UInt64
   private let batteryExpiration: UInt64
+
+  private var periodicVitals: PeriodicVitals?
 
   private let lock = NSLock()
   private var cpuAttempt: UInt64?
@@ -60,6 +68,9 @@ public final class VitalsManager: @unchecked Sendable {
     var batteryCharge: Double?
   }
 
+  /// Starts the first CPU window and, if `periodicEvents` is on, follows the app's visibility to
+  /// emit `app.vitals` events through the logger provider registered with `OpenTelemetry` at the
+  /// time of each event.
   public convenience init(configuration: VitalsConfig = VitalsConfig()) {
     self.init(configuration: configuration,
               processReader: SystemProcessReader(),
@@ -68,7 +79,10 @@ public final class VitalsManager: @unchecked Sendable {
 
   init(configuration: VitalsConfig = VitalsConfig(),
        processReader: ProcessReader,
-       makeBatteryDevice: @escaping @MainActor @Sendable () -> BatteryDevice?) {
+       makeBatteryDevice: @escaping @MainActor @Sendable () -> BatteryDevice?,
+       scheduler: @autoclosure () -> VitalsScheduler = QueueScheduler(),
+       visibility: @autoclosure () -> AppVisibility = SystemAppVisibility(),
+       emitEvent: @escaping @Sendable ([String: AttributeValue], Date) -> Void = VitalsManager.emitEvent) {
     self.configuration = configuration
     self.processReader = processReader
     self.makeBatteryDevice = makeBatteryDevice
@@ -80,6 +94,30 @@ public final class VitalsManager: @unchecked Sendable {
       cpuAttempt = now
       cpuWindowStart = sampleCPU(at: now)
     }
+    if configuration.periodicEvents, configuration.cpu || configuration.memory {
+      let periodicVitals = PeriodicVitals(
+        interval: max(Self.nanoseconds(configuration.periodicEventInterval), Self.minimumEventInterval),
+        cpu: configuration.cpu,
+        memory: configuration.memory,
+        processReader: processReader,
+        scheduler: scheduler(),
+        visibility: visibility(),
+        emit: emitEvent
+      )
+      self.periodicVitals = periodicVitals
+      periodicVitals.start()
+    }
+  }
+
+  /// Emits an `app.vitals` event through the logger provider registered at this moment.
+  static func emitEvent(_ attributes: [String: AttributeValue], at timestamp: Date) {
+    OpenTelemetry.instance.loggerProvider
+      .get(instrumentationScopeName: instrumentationScopeName)
+      .logRecordBuilder()
+      .setEventName(PeriodicVitals.eventName)
+      .setTimestamp(timestamp)
+      .setAttributes(attributes)
+      .emit()
   }
 
   /// The process's CPU use since the last measurement. Nil until the first window has passed, and
@@ -110,25 +148,27 @@ public final class VitalsManager: @unchecked Sendable {
   /// The CPU attributes are parts of one measurement, so they are added together or not at all: not
   /// if one is there already, nor if all three don't fit. The thread attributes, which describe the
   /// calling thread, go together in the same way. Groups that fit are added in the order CPU,
-  /// thread, memory, battery.
+  /// thread, memory, battery. Without `process`, CPU and memory are neither read nor added.
   func attributes(addingTo existing: [String: AttributeValue] = [:],
-                  capacity: Int = .max) -> [String: AttributeValue] {
-    let readings = readings()
+                  capacity: Int = .max,
+                  process: Bool = true,
+                  thread: Bool = true) -> [String: AttributeValue] {
+    let readings = readings(process: process)
     var groups: [[String: AttributeValue]] = []
-    if let cpu = readings.cpu {
+    if process, let cpu = readings.cpu {
       groups.append([
         FederatedSemanticConventions.Process.cpuUtilization.rawValue: .double(cpu.utilization),
         FederatedSemanticConventions.Process.cpuUsedTime.rawValue: .double(cpu.usedTime),
         FederatedSemanticConventions.Process.cpuAvailableTime.rawValue: .double(cpu.availableTime)
       ])
     }
-    if configuration.thread, let identifier = Device.currentThreadID {
+    if thread, configuration.thread, let identifier = Device.currentThreadID {
       groups.append([
         SemanticConventions.Thread.id.rawValue: .int(Int(clamping: identifier)),
         FederatedSemanticConventions.Thread.isMain.rawValue: .bool(Device.isMainThread)
       ])
     }
-    if let memoryUsage = readings.memoryUsage {
+    if process, let memoryUsage = readings.memoryUsage {
       groups.append([FederatedSemanticConventions.Process.memoryUsage.rawValue: .int(memoryUsage)])
     }
     if let batteryCharge = readings.batteryCharge {
@@ -141,11 +181,14 @@ public final class VitalsManager: @unchecked Sendable {
     return attributes
   }
 
-  func readings() -> Readings {
+  /// Without `process`, refreshes only the battery reading, and leaves CPU and memory as they are.
+  func readings(process: Bool = true) -> Readings {
     let isBatteryDue: Bool = lock.withLock {
       let now = processReader.now()
-      refreshCPUIfDue(at: now)
-      refreshMemoryIfDue(at: now)
+      if process {
+        refreshCPUIfDue(at: now)
+        refreshMemoryIfDue(at: now)
+      }
       return claimBatteryRefreshIfDue(at: now)
     }
     // Outside the lock: turning battery monitoring on can post notifications, and an observer of

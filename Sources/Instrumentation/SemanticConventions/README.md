@@ -10,7 +10,7 @@ The conventions are modeled as a federated semantic convention registry, the sam
 | --- | --- |
 | `model/manifest.yaml` | The registry manifest, including the upstream semantic conventions version it depends on |
 | `model/swift/registry.yaml` | The attributes defined by this registry |
-| `model/swift/vitals.yaml` | The attributes `Vitals` adds to spans and log records |
+| `model/swift/vitals.yaml` | The attributes `Vitals` adds to spans and log records, and its `app.vitals` event |
 | `model/swift/spans.yaml` | The spans and metrics defined by this registry, including their start and end timestamps |
 | `templates/registry/swift/` | The [weaver](https://github.com/open-telemetry/weaver) templates that generate the Swift constants |
 | `Attributes/` | The generated Swift constants. Don't edit these by hand. |
@@ -30,7 +30,7 @@ The attributes are in the `app.start` and `app.resume` namespaces, and there are
 
 `app.start.type` uses the same `cold` and `warm` values as the `start.type` attribute in OpenTelemetry Android's registry, but its values follow Apple's definitions, and a resume is its own span instead of Android's `hot`. See the [App Launch README](../AppLaunch/README.md#start-types).
 
-`model/swift/vitals.yaml` defines `process.cpu.utilization`, `process.memory.usage` and `hw.battery.charge`. Upstream defines these three as metrics; this registry defines attributes of the same names, meanings and units. It also defines `process.cpu.used_time`, `process.cpu.available_time` and `thread.is_main`, which upstream lacks. See [Vitals](../Vitals/README.md).
+`model/swift/vitals.yaml` defines `process.cpu.utilization`, `process.memory.usage` and `hw.battery.charge`. Upstream defines these three as metrics; this registry defines attributes of the same names, meanings and units. It also defines `process.cpu.used_time`, `process.cpu.available_time`, `cpu.logical_count`, `memory.basis` and `thread.is_main`, which upstream lacks, and the `app.vitals` event. See [Vitals](../Vitals/README.md).
 
 ## Usage
 
