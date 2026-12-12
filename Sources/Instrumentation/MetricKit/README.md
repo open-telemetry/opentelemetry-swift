@@ -6,7 +6,7 @@ All data is captured using the instrumentation scope `"MetricKit"` with version 
 
 ## Usage
 
-To use the MetricKit instrumentation, register it with MetricKit's metric manager:
+To use the MetricKit instrumentation, create it and call `start()`:
 
 ```swift
 import MetricKit
@@ -15,20 +15,22 @@ import OpenTelemetryApi
 // Initialize OpenTelemetry providers (tracer and logger)
 // ... your OpenTelemetry setup code ...
 
-// Register the MetricKit instrumentation
+// Start the MetricKit instrumentation
 // IMPORTANT: Store the instrumentation instance in a static or app-level variable.
-// MXMetricManager.shared holds only a weak reference, so if the instance
-// is released, it won't receive MetricKit callbacks.
+// MXMetricManager.shared holds only a weak reference, and releasing the instance
+// stops it, so if the instance is released, it won't report MetricKit data.
 if #available(iOS 13.0, *) {
     let metricKit = MetricKitInstrumentation()
-    MXMetricManager.shared.add(metricKit)
+    metricKit.start()
 
     // Store instrumentation somewhere to keep it alive, e.g.:
     // AppDelegate.metricKitInstrumentation = metricKit
 }
 ```
 
-The instrumentation will automatically receive MetricKit payloads and convert them to OpenTelemetry spans and logs.
+The instrumentation will automatically receive MetricKit payloads and convert them to OpenTelemetry spans and logs. Call `stop()` to stop reporting.
+
+`start()` subscribes to `MXMetricManager.shared`, or to `MetricManager` on iOS 27 and later (see [iOS 27 and later](#ios-27-and-later)). Registering the instance with `MXMetricManager.shared.add(_:)` yourself still works, and keeps the `MXMetricManager` path on every version.
 
 ### Configuration
 
@@ -41,7 +43,7 @@ if #available(iOS 13.0, *) {
         tracer: customTracer
     )
     let metricKit = MetricKitInstrumentation(configuration: config)
-    MXMetricManager.shared.add(metricKit)
+    metricKit.start()
 
     // Store instrumentation somewhere to keep it alive, e.g.:
     // AppDelegate.metricKitInstrumentation = metricKit
@@ -52,6 +54,19 @@ if #available(iOS 13.0, *) {
 |-----------------------------|--------------------------------|------------------------------------------------------|
 | `tracer`                    | (a default tracer)  | Custom tracer for creating spans                                |
 | `useAppleStacktraceFormat`  | `false`             | Use Apple's native JSON format for stacktraces instead of OTel  |
+
+### iOS 27 and later
+
+iOS 27 adds `MetricManager`, which delivers `MetricReport` and `DiagnosticReport` values as async sequences, and deprecates `MXMetricManager`. When an app built with the iOS 27 SDK runs on iOS 27 or later, `start()` reads those sequences instead of subscribing to `MXMetricManager`, and until `stop()` the instrumentation ignores `MXMetricManager` callbacks, so each report is sent once.
+
+The reports produce the same spans, logs and attributes described below, with these differences:
+
+- Metrics come from the report's full-day interval entry.
+- The hitch time ratio covers all tracked animations, not only scrolling, so it's reported as `metrickit.animation.hitch_time_ratio` instead of `metrickit.animation.scroll_hitch_time_ratio`.
+- `metrickit.metadata.os_version` is built from the report's OS version as `<platform> <number> (<build>)`, and `metrickit.metadata.pid` isn't reported.
+- A `DiagnosticReport` holds one diagnostic, so each diagnostic gets its own `MXDiagnosticPayload` span.
+- Data that `MXMetricManager` doesn't have gets new names: [`metrickit.diagnostic.memory_exception`](#log-names) logs, the crash attribute `metrickit.diagnostic.crash.exception.termination_category`, and a [`MetalFrameRateMetric`](#metalframeratemetric) span for each Metal layer.
+- State reporting entries and the file count, file size and disk space metrics aren't reported yet.
 
 ## Data Structure Overview
 
@@ -138,6 +153,7 @@ For histogram data, only the average value is estimated and reported.
 | `metrickit.display.pixel_luminance_average` | double | APL (average pixel luminance) | [averagePixelLuminance](https://developer.apple.com/documentation/metrickit/mxdisplaymetric/averagepixelluminance) (average) |
 | **Animation Metrics** | | | [MXAnimationMetric](https://developer.apple.com/documentation/metrickit/mxanimationmetric) |
 | `metrickit.animation.scroll_hitch_time_ratio` | double | ratio (dimensionless) | [scrollHitchTimeRatio](https://developer.apple.com/documentation/metrickit/mxanimationmetric/scrollhitchtimeratio) (iOS 14+) |
+| `metrickit.animation.hitch_time_ratio` | double | ms per second | HitchTimeMetric ratio, for all tracked animations (iOS 27+) |
 | **Metadata** | | | [MXMetaData](https://developer.apple.com/documentation/metrickit/mxmetadata) |
 | `metrickit.metadata.pid` | int | - | [pid](https://developer.apple.com/documentation/metrickit/mxmetadata/pid) (iOS 17+) |
 | `metrickit.metadata.app_build_version` | string | - | [applicationBuildVersion](https://developer.apple.com/documentation/metrickit/mxmetadata/applicationbuildversion) |
@@ -186,6 +202,17 @@ Each signpost metric creates a separate span named `"MXSignpostMetric"` with att
 | `signpost.logical_write_count` | double | bytes | [cumulativeLogicalWrites](https://developer.apple.com/documentation/metrickit/mxsignpostintervaldata/cumulativelogicalwrites) |
 | `signpost.hitch_time_ratio` | double | ratio (dimensionless) | [cumulativeHitchTimeRatio](https://developer.apple.com/documentation/metrickit/mxsignpostintervaldata/cumulativehitchtimeratio) (iOS 15+) |
 
+## MetalFrameRateMetric
+
+On iOS 27 and later, each [MetalFrameRateMetric](https://developer.apple.com/documentation/metrickit/metalframeratemetric) creates a separate span named `"MetalFrameRateMetric"`, one per `CAMetalLayer`, like the signpost spans.
+
+| Attribute Name | Type | Units | Apple Documentation |
+|----------------|------|-------|---------------------|
+| `metal.layer_name` | string | - | layerName |
+| `metal.frames_per_second` | double | hertz | framesPerSecond |
+| `metal.frame_count` | int | count | frameCount |
+| `metal.active_drawing_duration` | double | seconds | activeDrawingDuration |
+
 ## MXDiagnosticPayload
 
 Diagnostics are individual events that occurred during the reporting period, such as crashes, hangs, and exceptions. Unlike metrics which are aggregated, each diagnostic represents a discrete event, though the exact time it occurred within the 24-hour window is not known.
@@ -210,6 +237,7 @@ Each diagnostic log includes a `name` attribute that identifies its type:
 - `metrickit.diagnostic.hang`
 - `metrickit.diagnostic.crash`
 - `metrickit.diagnostic.app_launch` (iOS 16+, not available on macOS)
+- `metrickit.diagnostic.memory_exception` (iOS 27+, only `exception.stacktrace`)
 
 ### OpenTelemetry Semantic Conventions
 
@@ -253,6 +281,7 @@ The `exception.stacktrace` attribute is always set to the JSON representation of
 | `metrickit.diagnostic.crash.exception.signal.name` | string | - | POSIX signal name (e.g., "SIGSEGV") |
 | `metrickit.diagnostic.crash.exception.signal.description` | string | - | Description of the POSIX signal |
 | `metrickit.diagnostic.crash.exception.termination_reason` | string | - | [terminationReason](https://developer.apple.com/documentation/metrickit/mxcrashdiagnostic/terminationreason) |
+| `metrickit.diagnostic.crash.exception.termination_category` | string | - | terminationCategory, such as `badAccess` or `watchdog` (iOS 27+) |
 | `metrickit.diagnostic.crash.exception.objc.type` | string | - | [exceptionType](https://developer.apple.com/documentation/metrickit/mxcrashdiagnosticobjectivecexceptionreason/exceptiontype) (iOS 17+) |
 | `metrickit.diagnostic.crash.exception.objc.message` | string | - | [composedMessage](https://developer.apple.com/documentation/metrickit/mxcrashdiagnosticobjectivecexceptionreason/composedmessage) (iOS 17+) |
 | `metrickit.diagnostic.crash.exception.objc.name` | string | - | [exceptionName](https://developer.apple.com/documentation/metrickit/mxcrashdiagnosticobjectivecexceptionreason/exceptionname) (iOS 17+) |
