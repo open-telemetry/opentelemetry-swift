@@ -11,15 +11,12 @@
   import OpenTelemetryApi
   import OpenTelemetryProtocolExporterGrpc
   import OpenTelemetrySdk
-  import ResourceExtension
   import SignPostIntegration
   import StdoutExporter
   import ZipkinExporter
 
   let sampleKey = "sampleKey"
   let sampleValue = "sampleValue"
-
-  var resources = DefaultResources().get()
 
   let instrumentationScopeName = "OTLPExporter"
   let instrumentationScopeVersion = "semver:0.1.0"
@@ -61,6 +58,7 @@
   let spanProcessor = SimpleSpanProcessor(spanExporter: spanExporter)
   OpenTelemetry.registerTracerProvider(tracerProvider:
     TracerProviderBuilder()
+      .with(resource: EnvVarResource.get())
       .add(spanProcessor: spanProcessor)
       .build()
   )

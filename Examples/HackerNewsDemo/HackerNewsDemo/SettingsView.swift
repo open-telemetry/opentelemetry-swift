@@ -5,6 +5,7 @@
 
 import SwiftUI
 import InstrumentationSemanticConventions
+import ScreenInstrumentation
 import Sessions
 import Users
 import OpenTelemetryApi
@@ -12,6 +13,7 @@ import Vitals
 
 struct SettingsView: View {
   @State private var sessionData: [(String, String)] = []
+  @ObservedObject private var screenStack = ScreenStackModel.shared
   @State private var configData: [(String, String)] = []
   @State private var vitalsData: [(String, String)] = []
   @State private var troubleshootingData: [(String, String)] = []
@@ -20,6 +22,7 @@ struct SettingsView: View {
   @State private var showingCrashPicker = false
   @State private var showingUserIdEditor = false
   @State private var showingSessionConfigEditor = false
+  @State private var showingScreenConfigEditor = false
   @State private var showingOTelConfigEditor = false
   @State private var showingTelemetryGenerator = false
   @State private var showingCustomTelemetry = false
@@ -87,6 +90,16 @@ struct SettingsView: View {
         Text("What a span started on the main thread now would carry. process.pid is on the resource.")
       }
 
+      Section("Screens") {
+        EditableRow(title: "Screen Config", value: screenConfigSummary, help: "Tap to edit navigation tracking, time to first draw and hosting controller tracking") {
+          showingScreenConfigEditor = true
+        }
+        Toggle(isOn: $screenStack.isBarEnabled) {
+          Text("Show Navigation Stack")
+            .font(.system(.caption, design: .monospaced, weight: .medium))
+        }
+      }
+
       Section("Troubleshooting") {
         ForEach(troubleshootingData, id: \.0) { item in
           if Self.comingSoon.contains(item.0) {
@@ -150,6 +163,9 @@ struct SettingsView: View {
     .sheet(isPresented: $showingSessionConfigEditor) {
       SessionConfigEditorView()
     }
+    .sheet(isPresented: $showingScreenConfigEditor) {
+      ScreenConfigEditorView()
+    }
     .sheet(isPresented: $showingOTelConfigEditor) {
       OTelConfigEditorView()
     }
@@ -186,6 +202,9 @@ struct SettingsView: View {
     .overlay(
       ToastView(isShowing: $showingToast)
     )
+    // The SwiftUI half of the screen instrumentation. UIKit detection skips hosting
+    // controllers by default, so this modifier is what reports the Settings tab.
+    .otelScreen("Settings")
   }
 
   private func troubleshootingValue(_ item: (String, String)) -> String {
@@ -235,6 +254,21 @@ struct SettingsView: View {
       ("Current Session", currentSession.id),
       ("Session Expiry", "\(Int(timeToExpiry)) seconds")
     ]
+  }
+
+  // Shows the values that will be used on the next launch, since screen instrumentation reads
+  // them at install.
+  private var screenConfigSummary: String {
+    let config = ScreenConfigStore.load()
+    func onOff(_ value: Bool) -> String { value ? "on" : "off" }
+    return [
+      "nav \(onOff(config.recordsNavigation))",
+      "ttfd \(onOff(config.recordsTimeToFirstDraw))",
+      "uikit \(config.tracksUIKit ? config.uikitBundle.label : "off")",
+      "hosting \(onOff(config.tracksHostingControllers))",
+      "spans \(onOff(config.stampsSpans))",
+      "logs \(onOff(config.stampsLogs))"
+    ].joined(separator: " / ")
   }
 
   // Shows the values that will be used on the next launch, since a
@@ -338,6 +372,7 @@ struct SessionConfigEditorView: View {
         RestartNoteSection()
       }
       .navigationTitle("Session Config")
+      .otelScreen("Session Config")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .navigationBarLeading) {
@@ -364,6 +399,101 @@ struct SessionConfigEditorView: View {
         }
         restorePersistedSession = config.restorePersistedSession
       }
+    }
+  }
+}
+
+struct ScreenConfigEditorView: View {
+  @Environment(\.dismiss) private var dismiss
+  @State private var config = ScreenConfigStore.Values()
+
+  var body: some View {
+    NavigationView {
+      Form {
+        Section {
+          ConfigToggle(title: "Record navigation", isOn: $config.recordsNavigation)
+          ConfigToggle(title: "Record time to first draw", isOn: $config.recordsTimeToFirstDraw)
+        } header: {
+          Text("ScreenInstrumentationConfiguration")
+        } footer: {
+          Text("Record navigation emits app.navigation.complete for the screens UIKit and SwiftUI report; when off, screens still stamp app.screen.name. Time to first draw records an app.screen.time_to_first_draw span per screen. Off, neither swizzles nor reads frames for it.")
+            .font(.system(.caption2, design: .monospaced))
+        }
+
+        Section {
+          ConfigToggle(title: "Track UIKit", isOn: $config.tracksUIKit)
+          Picker(selection: $config.uikitBundle) {
+            ForEach(ScreenConfigStore.UIKitBundle.allCases, id: \.self) { bundle in
+              Text(bundle.label).tag(bundle)
+            }
+          } label: {
+            ConfigLabel("Bundle")
+          }
+          .disabled(!config.tracksUIKit)
+          ConfigToggle(title: "Track hosting controllers", isOn: $config.tracksHostingControllers)
+            .disabled(!config.tracksUIKit)
+        } header: {
+          Text("UIKitOptions")
+        } footer: {
+          Text("Track UIKit off swizzles nothing, so only SwiftUI screens report. Bundle picks whose view controllers count: the app's, or UIKit's own (share sheets, alerts). Hosting controllers reports SwiftUI hosts by class name, so Settings reports both SettingsHostingController and Settings.")
+            .font(.system(.caption2, design: .monospaced))
+        }
+
+        Section {
+          ConfigToggle(title: "ScreenSpanProcessor", isOn: $config.stampsSpans)
+          ConfigToggle(title: "ScreenLogRecordProcessor", isOn: $config.stampsLogs)
+        } header: {
+          Text("Processors")
+        } footer: {
+          Text("Each stamps app.screen.name on every span or log record. The navigation stack bar works either way.")
+            .font(.system(.caption2, design: .monospaced))
+        }
+
+        RestartNoteSection()
+      }
+      .navigationTitle("Screen Config")
+      .otelScreen("Screen Config")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .navigationBarLeading) {
+          Button("Cancel") {
+            dismiss()
+          }
+        }
+        ToolbarItem(placement: .navigationBarTrailing) {
+          Button("Save") {
+            ScreenConfigStore.save(config)
+            dismiss()
+          }
+        }
+      }
+      .onAppear {
+        config = ScreenConfigStore.load()
+      }
+    }
+  }
+}
+
+private struct ConfigLabel: View {
+  let title: String
+
+  init(_ title: String) {
+    self.title = title
+  }
+
+  var body: some View {
+    Text(title)
+      .font(.system(.caption, design: .monospaced, weight: .medium))
+  }
+}
+
+private struct ConfigToggle: View {
+  let title: String
+  @Binding var isOn: Bool
+
+  var body: some View {
+    Toggle(isOn: $isOn) {
+      ConfigLabel(title)
     }
   }
 }
@@ -411,6 +541,7 @@ struct OTelConfigEditorView: View {
         RestartNoteSection()
       }
       .navigationTitle("OTel Config")
+      .otelScreen("OTel Config")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .navigationBarLeading) {
@@ -738,6 +869,7 @@ struct HangPickerView: View {
         Spacer()
       }
       .navigationTitle("Trigger App Hang")
+      .otelScreen("Trigger App Hang")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .navigationBarLeading) {
@@ -872,6 +1004,7 @@ struct CrashPickerView: View {
         Spacer()
       }
       .navigationTitle("Trigger App Crash")
+      .otelScreen("Trigger App Crash")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .navigationBarLeading) {
@@ -1123,6 +1256,7 @@ struct TelemetryGeneratorView: View {
       }
       .padding(.horizontal, 16)
       .navigationTitle("Load Test")
+      .otelScreen("Load Test")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .navigationBarLeading) {
@@ -1375,6 +1509,7 @@ struct CustomTelemetryView: View {
         }
       }
       .navigationTitle("Custom Span / Log")
+      .otelScreen("Custom Span / Log")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .navigationBarLeading) {

@@ -94,7 +94,7 @@ final class SwiftSummaryMetric: TimerHandler, SwiftMetric, @unchecked Sendable {
 
   required init(name: String, labels: [String: String], meter: any OpenTelemetryApi.Meter) {
     metricName = name
-    measure = .init(initialValue: meter.counterBuilder(name: name).ofDoubles().build())
+    measure = .init(initialValue: meter.counterBuilder(name: name).ofDoubles().setUnit("ns").build())
     dimensions = labels
     self.labels = labels.mapValues { value in
       return AttributeValue.string(value)

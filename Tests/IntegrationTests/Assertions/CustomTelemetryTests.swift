@@ -46,6 +46,7 @@ enum Scenario {
     case appStartMincore = "app-start-mincore"
     case vitals
     case vitalsSession = "vitals-session"
+    case screenNavigation = "screen-navigation"
   }
 
   // Session config the runner passes to each launch.

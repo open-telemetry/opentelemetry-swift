@@ -102,6 +102,7 @@ let package = Package(
     ),
     .library(name: "Sessions", targets: ["Sessions"]),
     .library(name: "Users", targets: ["Users"]),
+    .library(name: "ScreenInstrumentation", targets: ["ScreenInstrumentation"]),
     .executable(name: "ConcurrencyContext", targets: ["ConcurrencyContext"]),
     .executable(name: "loggingTracer", targets: ["LoggingTracer"]),
     .executable(name: "StableMetricSample", targets: ["StableMetricSample"]),
@@ -118,9 +119,9 @@ let package = Package(
       url: "https://github.com/apple/swift-protobuf.git",
       from: "1.43.0"
     ),
-    .package(url: "https://github.com/apple/swift-log.git", from: "1.17.2"),
+    .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
     .package(url: "https://github.com/apple/swift-metrics.git", from: "2.13.1"),
-    .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.7.4")
+    .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.8.0")
   ],
   targets: [
     .target(
@@ -311,6 +312,18 @@ let package = Package(
       path: "Sources/Instrumentation/Common"
     ),
     .target(
+      name: "ScreenInstrumentation",
+      dependencies: [
+        "InstrumentationCommon",
+        "InstrumentationSemanticConventions",
+        "OpenTelemetryApi",
+        "OpenTelemetrySdk",
+        "Sessions",
+      ],
+      path: "Sources/Instrumentation/Screen",
+      exclude: ["README.md", "docs", "img", "UIKit/README.md", "UIKit/img", "SwiftUI/README.md", "SwiftUI/img"]
+    ),
+    .target(
       name: "InstrumentationSemanticConventions",
       path: "Sources/Instrumentation/SemanticConventions",
       exclude: ["README.md", "generate.sh", "model", "templates"]
@@ -321,6 +334,18 @@ let package = Package(
         "OpenTelemetryApi",
         "OpenTelemetrySdk",
       ]
+    ),
+    .testTarget(
+      name: "ScreenTests",
+      dependencies: [
+        "SharedTestUtils",
+        "InstrumentationCommon",
+        "InstrumentationSemanticConventions",
+        "ScreenInstrumentation",
+        "OpenTelemetrySdk",
+        "Sessions",
+      ],
+      path: "Tests/InstrumentationTests/ScreenTests"
     ),
     .testTarget(
       name: "OpenTelemetryApiTests",
@@ -898,6 +923,7 @@ extension Package {
           name: "AppLaunchInstrumentationCore",
           dependencies: [
             "OpenTelemetryApi",
+            "InstrumentationCommon",
             "InstrumentationSemanticConventions",
             "AppLaunchEnvironment",
           ],
@@ -918,6 +944,7 @@ extension Package {
           name: "AppLaunchInstrumentationTests",
           dependencies: [
             "AppLaunchInstrumentationCore",
+            "InstrumentationCommon",
             "MincoreLaunchInstrumentation",
             "InMemoryExporter",
             "OpenTelemetrySdk",

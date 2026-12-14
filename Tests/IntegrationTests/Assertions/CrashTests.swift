@@ -63,6 +63,13 @@ final class CrashTests: XCTestCase {
     XCTAssertEqual(crash.record.attributes.string(Self.previousSessionIdKey), crashedPreviousSession)
   }
 
+  /// The report does not record the screen that crashed, so it must not take the screen visible
+  /// when it is reported.
+  func testCrashCarriesNoScreenFromTheReportingLaunch() throws {
+    let crash = try reportedCrash()
+    XCTAssertNil(crash.record.attributes["app.screen.name"])
+  }
+
   func testCrashIsTimestampedWhenItHappened() throws {
     let crashedAfter = try probe(.crash).span.startTimeUnixNano
     let reportedAfter = try probe(.crashReport).span.startTimeUnixNano
