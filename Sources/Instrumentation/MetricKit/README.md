@@ -10,6 +10,7 @@ To use the MetricKit instrumentation, create it and call `start()`:
 
 ```swift
 import MetricKit
+import MetricKitInstrumentation
 import OpenTelemetryApi
 
 // Initialize OpenTelemetry providers (tracer and logger)
