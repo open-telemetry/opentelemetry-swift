@@ -88,10 +88,6 @@ public enum PrometheusExporterExtensions {
           let sum = histogram.sum
           let bucketsBoundaries = histogram.boundaries
           let bucketsCounts = histogram.counts
-          guard hasValidBucketLayout(count: count, boundaries: bucketsBoundaries, counts: bucketsCounts) else {
-            OpenTelemetry.instance.feedbackHandler?("Skipped a histogram point of \(metric.name) because its buckets do not fit its bounds or count")
-            break
-          }
           output += PrometheusExporterExtensions
             .writeHistogram(
               prometheusMetric: prometheusMetric,
@@ -211,26 +207,34 @@ public enum PrometheusExporterExtensions {
   }
 
   private static func writeHistogram(prometheusMetric: PrometheusMetric, timeStamp: String, labels: [String: String], metricName: String, sum: Double?, count: UInt64, bucketsBoundaries: [Double], bucketsCounts: [Int]) -> String {
+    guard hasValidBucketLayout(count: count, boundaries: bucketsBoundaries, counts: bucketsCounts) else {
+      OpenTelemetry.instance.feedbackHandler?("Skipped a histogram point of \(metricName) because its buckets do not fit its bounds or count")
+      return ""
+    }
+
+    var pointLabels = PrometheusMetric.normalizedLabels(labels)
+    pointLabels.removeValue(forKey: prometheusHistogramLeLabelName)
+
     var prometheusMetric = prometheusMetric
     prometheusMetric.type = prometheusHistogramType
-    labels.forEach {
-      if let sum {
-        prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramSumPostFix, labels: [$0.key: $0.value], value: sum))
-      }
-      prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramCountPostFix, labels: [$0.key: $0.value], value: Double(count)))
-      var cumulativeCount: UInt64 = 0
-      for i in 0 ..< bucketsBoundaries.count {
-        cumulativeCount += UInt64(bucketsCounts[i])
-        prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramBucketPostFix,
-                                                       labels: [$0.key: $0.value,
-                                                                prometheusHistogramLeLabelName: String(bucketsBoundaries[i])],
-                                                       value: Double(cumulativeCount)))
-      }
-      prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramBucketPostFix,
-                                                     labels: [$0.key: $0.value,
-                                                              prometheusHistogramLeLabelName: "+Inf"],
-                                                     value: Double(count)))
+    if let sum {
+      prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramSumPostFix, labels: pointLabels, value: sum))
     }
+    prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramCountPostFix, labels: pointLabels, value: Double(count)))
+
+    var cumulativeCount: UInt64 = 0
+    var bucketLabels = pointLabels
+    for i in bucketsBoundaries.indices {
+      cumulativeCount += UInt64(bucketsCounts[i])
+      bucketLabels[prometheusHistogramLeLabelName] = String(bucketsBoundaries[i])
+      prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramBucketPostFix,
+                                                     labels: bucketLabels,
+                                                     value: Double(cumulativeCount)))
+    }
+    bucketLabels[prometheusHistogramLeLabelName] = "+Inf"
+    prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusHistogramBucketPostFix,
+                                                   labels: bucketLabels,
+                                                   value: Double(count)))
     return prometheusMetric.write(timeStamp: timeStamp)
   }
 }
