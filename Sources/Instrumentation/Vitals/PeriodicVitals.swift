@@ -58,8 +58,8 @@ struct QueueScheduler: VitalsScheduler {
 /// earlier visit neither reads nor emits. The windows are its own: the stamping cache in
 /// `VitalsManager` neither shortens them nor is shortened by them.
 final class PeriodicVitals: @unchecked Sendable {
-  /// The event's name. Not in the federated registry's generated constants, which have no events.
-  static let eventName = "app.vitals"
+  /// The event's name.
+  static let eventName = FederatedSemanticConventions.EventName.appVitals.rawValue
 
   /// The delay of the memory reading after the app becomes visible, past the busiest part of a
   /// launch or return.

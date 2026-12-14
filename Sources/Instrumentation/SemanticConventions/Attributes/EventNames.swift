@@ -13,5 +13,8 @@ extension FederatedSemanticConventions {
 
     /// A navigation to a screen finished, so that screen is now the current one.
     case appNavigationComplete = "app.navigation.complete"
+
+    /// The process's CPU use over one window, and its memory at the window's end, while the app is visible.
+    case appVitals = "app.vitals"
   }
 }

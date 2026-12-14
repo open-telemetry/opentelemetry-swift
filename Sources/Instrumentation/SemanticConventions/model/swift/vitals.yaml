@@ -95,7 +95,8 @@ groups:
       SHOULD wait about two seconds after the app becomes visible before the memory-only reading.
       A window the app was hidden in is dropped, and a window over twice the configured length
       carries memory only. A reading that is unavailable is left off, and an event with none isn't
-      emitted. The timestamp is the end of the window, or the time of the memory reading.
+      emitted. The timestamp is the end of the window, or the time of the memory reading. The
+      severity is INFO (9).
       `process.cpu.available_time` is the window's length times `process.cpu.count`, read at the end
       of the window, so the window's length is `process.cpu.available_time` divided by
       `process.cpu.count`.

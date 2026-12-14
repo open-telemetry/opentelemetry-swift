@@ -120,6 +120,7 @@ public final class VitalsManager: @unchecked Sendable {
       .get(instrumentationScopeName: instrumentationScopeName)
       .logRecordBuilder()
       .setEventName(PeriodicVitals.eventName)
+      .setSeverity(.info)
       .setTimestamp(timestamp)
       .setAttributes(attributes)
       .emit()
