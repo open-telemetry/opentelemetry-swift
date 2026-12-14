@@ -15,7 +15,7 @@ final class PeriodicVitalsTests: XCTestCase {
   private let availableKey = FederatedSemanticConventions.Process.cpuAvailableTime.rawValue
   private let countKey = FederatedSemanticConventions.Process.cpuCount.rawValue
   private let memoryKey = FederatedSemanticConventions.Process.memoryUsage.rawValue
-  private let basisKey = FederatedSemanticConventions.Memory.basis.rawValue
+  private let basisKey = FederatedSemanticConventions.Process.memoryBasis.rawValue
 
   private var process: FakeProcessReader!
   private var scheduler: FakeScheduler!
@@ -427,7 +427,7 @@ final class PeriodicVitalsTests: XCTestCase {
   func testTheEventNameAndCountKey() {
     XCTAssertEqual(PeriodicVitals.eventName, "app.vitals")
     XCTAssertEqual(countKey, "process.cpu.count")
-    XCTAssertEqual(basisKey, "memory.basis")
+    XCTAssertEqual(basisKey, "process.memory.basis")
   }
 
   func testTheQueueSchedulerKeepsDelaysPastWhatThirtyTwoBitsHold() {

@@ -68,6 +68,20 @@ extension FederatedSemanticConventions {
     case cpuUtilization = "process.cpu.utilization"
 
     /**
+     Which platform measure `process.memory.usage` is.
+
+      - Examples:
+      ```
+      attributes[FederatedSemanticConventions.Process.memoryBasis.rawValue] = "phys_footprint"
+      ```
+
+     - Note: `phys_footprint` on Apple platforms: the task's physical footprint. Other SDKs may report another measure, such as `rss` for resident set size, so consumers compare memory only between events with the same basis.
+
+     - Requires: Value type should be `String`
+    */
+    case memoryBasis = "process.memory.basis"
+
+    /**
      The physical memory the process uses, in bytes.
 
       - Examples:

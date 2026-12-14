@@ -231,7 +231,7 @@ final class PeriodicVitals: @unchecked Sendable {
     guard readsMemory, let footprint = processReader.memoryFootprint() else { return [:] }
     return [
       FederatedSemanticConventions.Process.memoryUsage.rawValue: .int(Int(clamping: footprint)),
-      FederatedSemanticConventions.Memory.basis.rawValue: .string("phys_footprint")
+      FederatedSemanticConventions.Process.memoryBasis.rawValue: .string("phys_footprint")
     ]
   }
 

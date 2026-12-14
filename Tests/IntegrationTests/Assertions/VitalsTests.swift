@@ -110,7 +110,7 @@ final class PeriodicVitalsTests: XCTestCase {
   private let availableKey = FederatedSemanticConventions.Process.cpuAvailableTime.rawValue
   private let countKey = FederatedSemanticConventions.Process.cpuCount.rawValue
   private let memoryKey = FederatedSemanticConventions.Process.memoryUsage.rawValue
-  private let basisKey = FederatedSemanticConventions.Memory.basis.rawValue
+  private let basisKey = FederatedSemanticConventions.Process.memoryBasis.rawValue
 
   private var events: [ExportedLog] {
     OTLPOutput.launch(.vitals).logs
