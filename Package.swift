@@ -121,7 +121,7 @@ let package = Package(
     ),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.17.2"),
     .package(url: "https://github.com/apple/swift-metrics.git", from: "2.13.1"),
-    .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.7.4")
+    .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.8.0")
   ],
   targets: [
     .target(
