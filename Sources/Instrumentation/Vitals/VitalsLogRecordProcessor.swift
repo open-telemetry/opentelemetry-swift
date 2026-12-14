@@ -33,8 +33,9 @@ public final class VitalsLogRecordProcessor: LogRecordProcessor {
     let capacity = logLimits.maxAttributeCount - logRecord.attributes.count
     let isVitalsEvent = logRecord.eventName == PeriodicVitals.eventName
       && logRecord.instrumentationScopeInfo.name == VitalsManager.instrumentationScopeName
-    for (key, value) in manager.attributes(addingTo: logRecord.attributes, capacity: capacity, process: !isVitalsEvent,
-                                       thread: !isVitalsEvent) {
+    let added = manager.attributes(addingTo: logRecord.attributes, capacity: capacity,
+                                   process: !isVitalsEvent, thread: !isVitalsEvent)
+    for (key, value) in added {
       enhancedRecord.setAttribute(key: key, value: value)
     }
     nextProcessor.onEmit(logRecord: enhancedRecord)

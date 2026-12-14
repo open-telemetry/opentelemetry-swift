@@ -14,7 +14,9 @@ final class AppVisibilityTests: XCTestCase {
     private let lock = NSLock()
     private var _all: [Bool?] = []
 
-    var all: [Bool?] { lock.withLock { _all } }
+    var all: [Bool?] {
+      lock.withLock { _all }
+    }
 
     func append(_ change: Bool?) {
       lock.withLock { _all.append(change) }

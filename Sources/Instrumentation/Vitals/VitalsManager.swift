@@ -109,6 +109,11 @@ public final class VitalsManager: @unchecked Sendable {
     }
   }
 
+  deinit {
+    // A reading in flight holds `periodicVitals` past this point; stopping it drops its event.
+    periodicVitals?.stop()
+  }
+
   /// Emits an `app.vitals` event through the logger provider registered at this moment.
   static func emitEvent(_ attributes: [String: AttributeValue], at timestamp: Date) {
     OpenTelemetry.instance.loggerProvider

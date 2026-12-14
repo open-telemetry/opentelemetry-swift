@@ -235,11 +235,11 @@ final class PeriodicVitalsTests: XCTestCase {
     withExtendedLifetime(manager) {}
   }
 
-  func testAWindowTheAppIsHiddenDuringIsDropped() {
+  func testAWindowTheAppIsHiddenDuringIsDropped() throws {
     let manager = makeManager()
     scheduler.advance(29 * second)
     let before = events.all.count
-    let visibility = visibility!
+    let visibility = try XCTUnwrap(visibility)
     process.onMemoryRead = { MainActor.assumeIsolated { visibility.set(false) } }
 
     scheduler.advance(second)
@@ -249,10 +249,10 @@ final class PeriodicVitalsTests: XCTestCase {
     withExtendedLifetime(manager) {}
   }
 
-  func testTimeSpentEmittingCountsTowardsTheNextWindow() {
+  func testTimeSpentEmittingCountsTowardsTheNextWindow() throws {
     let manager = makeManager()
     scheduler.advance(29 * second)
-    let process = process!
+    let process = try XCTUnwrap(process)
     events.onEmit = { process.advance(second, cpuTime: second) }
 
     scheduler.advance(31 * second)
@@ -334,9 +334,9 @@ final class PeriodicVitalsTests: XCTestCase {
     withExtendedLifetime(manager) {}
   }
 
-  func testASlowMemoryReadingDoesNotDelayTheNextWindowWithCPUOff() {
+  func testASlowMemoryReadingDoesNotDelayTheNextWindowWithCPUOff() throws {
     let manager = makeManager(VitalsConfig(cpu: false, battery: false, periodicEvents: true))
-    let process = process!
+    let process = try XCTUnwrap(process)
     process.onMemoryRead = { process.advance(second) }
 
     scheduler.advance(60 * second)
@@ -383,6 +383,21 @@ final class PeriodicVitalsTests: XCTestCase {
     XCTAssertEqual(events.all, [memoryOnly])
   }
 
+  func testAReadingInFlightWhenTheManagerIsReleasedIsNotEmitted() {
+    final class Holder: @unchecked Sendable {
+      var manager: VitalsManager?
+    }
+    let holder = Holder()
+    holder.manager = makeManager()
+    process.onMemoryRead = { holder.manager = nil }
+
+    scheduler.advance(2 * second)
+
+    XCTAssertNil(holder.manager)
+    XCTAssertEqual(visibility.stops, 1)
+    XCTAssertTrue(events.all.isEmpty)
+  }
+
   // MARK: - Emission
 
   func testEventsAreEmittedThroughTheRegisteredLoggerProvider() throws {
@@ -412,5 +427,13 @@ final class PeriodicVitalsTests: XCTestCase {
     XCTAssertEqual(PeriodicVitals.eventName, "app.vitals")
     XCTAssertEqual(countKey, "process.cpu.count")
     XCTAssertEqual(basisKey, "memory.basis")
+  }
+
+  func testTheQueueSchedulerKeepsDelaysPastWhatThirtyTwoBitsHold() {
+    let now = DispatchTime(uptimeNanoseconds: 1_000)
+    // 30 seconds is over `Int32.max` nanoseconds, so a 32-bit `Int` would cut it short.
+    let deadline = QueueScheduler.deadline(after: 30_000_000_000, from: now)
+    XCTAssertEqual(deadline.uptimeNanoseconds, 30_000_001_000)
+    XCTAssertEqual(QueueScheduler.deadline(after: .max, from: now), .distantFuture)
   }
 }

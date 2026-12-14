@@ -197,7 +197,9 @@ final class PeriodicVitalsTests: XCTestCase {
 final class PassiveVitalsSessionTests: XCTestCase {
   private static let sessionIdKey = "session.id"
 
-  private var output: OTLPOutput { OTLPOutput.launch(.vitalsSession) }
+  private var output: OTLPOutput {
+    OTLPOutput.launch(.vitalsSession)
+  }
 
   private var events: [ExportedLog] {
     output.logs.filter { $0.record.eventName == "app.vitals" }.sorted { $0.record.timeUnixNano < $1.record.timeUnixNano }

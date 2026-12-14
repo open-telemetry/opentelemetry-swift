@@ -29,8 +29,15 @@ struct QueueScheduler: VitalsScheduler {
 
   func schedule(after nanoseconds: UInt64, _ work: @escaping @Sendable () -> Void) -> VitalsTimer {
     let item = DispatchWorkItem(block: work)
-    queue.asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: nanoseconds)), execute: item)
+    queue.asyncAfter(deadline: Self.deadline(after: nanoseconds, from: .now()), execute: item)
     return WorkItemTimer(item: item)
+  }
+
+  /// `now` plus `nanoseconds`, in 64 bits: `DispatchTimeInterval.nanoseconds` takes an `Int`, which
+  /// is 32 bits on `arm64_32` watches and would cut a 30 second delay to about two seconds.
+  static func deadline(after nanoseconds: UInt64, from now: DispatchTime) -> DispatchTime {
+    let (deadline, overflow) = now.uptimeNanoseconds.addingReportingOverflow(nanoseconds)
+    return overflow ? .distantFuture : DispatchTime(uptimeNanoseconds: deadline)
   }
 
   /// `DispatchWorkItem` is thread-safe, but not marked `Sendable` on every SDK.
@@ -76,6 +83,7 @@ final class PeriodicVitals: @unchecked Sendable {
   private let lock = NSLock()
   private var reportedVisibility = false
   private var generation = 0
+  private var isStopped = false
 
   // On the scheduler's queue only.
   private var windowStart: Sample?
@@ -106,16 +114,30 @@ final class PeriodicVitals: @unchecked Sendable {
     }
   }
 
+  /// Stops following the visibility, and drops the work of the current visit, so a reading in
+  /// flight on the scheduler's queue isn't emitted.
+  func stop() {
+    let wasStopped = lock.withLock {
+      defer {
+        isStopped = true
+        generation += 1
+      }
+      return isStopped
+    }
+    guard !wasStopped else { return }
+    visibility.stop()
+  }
+
   deinit {
     // A queued block holds the instance while it runs, so none is running now.
-    visibility.stop()
+    stop()
     memoryTimer?.cancel()
     windowTimer?.cancel()
   }
 
   private func visibilityChanged(to isVisible: Bool) {
     let current: Int? = lock.withLock {
-      guard isVisible != reportedVisibility else { return nil }
+      guard !isStopped, isVisible != reportedVisibility else { return nil }
       reportedVisibility = isVisible
       generation += 1
       return generation
