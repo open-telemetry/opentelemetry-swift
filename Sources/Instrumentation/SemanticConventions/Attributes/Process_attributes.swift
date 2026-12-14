@@ -25,6 +25,20 @@ extension FederatedSemanticConventions {
     case cpuAvailableTime = "process.cpu.available_time"
 
     /**
+     The number of processors available to the process.
+
+      - Examples:
+      ```
+      attributes[FederatedSemanticConventions.Process.cpuCount.rawValue] = 6
+      ```
+
+     - Note: On Apple platforms, `ProcessInfo.activeProcessorCount`. The same count as the `jvm.cpu.count` and `dotnet.process.cpu.count` metrics. Upstream has no attribute for it.
+
+     - Requires: Value type should be `Int`
+    */
+    case cpuCount = "process.cpu.count"
+
+    /**
      The CPU time the process used, in seconds, behind `process.cpu.utilization`.
 
       - Examples:

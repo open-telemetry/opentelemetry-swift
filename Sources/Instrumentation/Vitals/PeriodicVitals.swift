@@ -201,7 +201,7 @@ final class PeriodicVitals: @unchecked Sendable {
       FederatedSemanticConventions.Process.cpuUtilization.rawValue: .double(reading.utilization),
       FederatedSemanticConventions.Process.cpuUsedTime.rawValue: .double(reading.usedTime),
       FederatedSemanticConventions.Process.cpuAvailableTime.rawValue: .double(reading.availableTime),
-      FederatedSemanticConventions.Cpu.logicalCount.rawValue: .int(processors)
+      FederatedSemanticConventions.Process.cpuCount.rawValue: .int(processors)
     ]
   }
 

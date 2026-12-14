@@ -13,7 +13,7 @@ final class PeriodicVitalsTests: XCTestCase {
   private let utilizationKey = FederatedSemanticConventions.Process.cpuUtilization.rawValue
   private let usedKey = FederatedSemanticConventions.Process.cpuUsedTime.rawValue
   private let availableKey = FederatedSemanticConventions.Process.cpuAvailableTime.rawValue
-  private let countKey = FederatedSemanticConventions.Cpu.logicalCount.rawValue
+  private let countKey = FederatedSemanticConventions.Process.cpuCount.rawValue
   private let memoryKey = FederatedSemanticConventions.Process.memoryUsage.rawValue
   private let basisKey = FederatedSemanticConventions.Memory.basis.rawValue
 
@@ -410,7 +410,7 @@ final class PeriodicVitalsTests: XCTestCase {
 
   func testTheEventNameAndCountKey() {
     XCTAssertEqual(PeriodicVitals.eventName, "app.vitals")
-    XCTAssertEqual(countKey, "cpu.logical_count")
+    XCTAssertEqual(countKey, "process.cpu.count")
     XCTAssertEqual(basisKey, "memory.basis")
   }
 }

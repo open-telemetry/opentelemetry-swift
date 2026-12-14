@@ -34,16 +34,15 @@ groups:
         note: >
           The denominator: the time elapsed since the last measurement, times the number of CPUs
           available to the process.
-      - id: cpu.logical_count
+      - id: process.cpu.count
         type: int
         stability: development
         brief: >
-          The number of logical CPUs available to the process.
+          The number of processors available to the process.
         examples: [6]
         note: >
-          On Apple platforms, `ProcessInfo.activeProcessorCount`. Upstream has no attribute for this.
-          The closest are the `system.cpu.logical.count` metric, the device's CPU count as a separate
-          metric, and the `cpu.logical_number` attribute, which says which CPU a value belongs to.
+          On Apple platforms, `ProcessInfo.activeProcessorCount`. The same count as the `jvm.cpu.count`
+          and `dotnet.process.cpu.count` metrics. Upstream has no attribute for it.
       - id: process.memory.usage
         type: int
         stability: development
@@ -97,9 +96,9 @@ groups:
       A window the app was hidden in is dropped, and a window over twice the configured length
       carries memory only. A reading that is unavailable is left off, and an event with none isn't
       emitted. The timestamp is the end of the window, or the time of the memory reading.
-      `process.cpu.available_time` is the window's length times `cpu.logical_count`, read at the end
+      `process.cpu.available_time` is the window's length times `process.cpu.count`, read at the end
       of the window, so the window's length is `process.cpu.available_time` divided by
-      `cpu.logical_count`.
+      `process.cpu.count`.
     attributes:
       - ref: process.cpu.utilization
         requirement_level:
@@ -110,7 +109,7 @@ groups:
       - ref: process.cpu.available_time
         requirement_level:
           conditionally_required: If the window was measured.
-      - ref: cpu.logical_count
+      - ref: process.cpu.count
         requirement_level:
           conditionally_required: If the window was measured.
       - ref: process.memory.usage

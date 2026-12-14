@@ -215,7 +215,7 @@ VitalsManagerProvider.register(vitalsManager: VitalsManager(configuration: Vital
 
 | When | Attributes | Timestamp |
 | ---- | ---------- | --------- |
-| At the end of each window of `periodicEventInterval`, 30 seconds by default | `process.cpu.utilization`, `process.cpu.used_time`, `process.cpu.available_time`, `cpu.logical_count` for the window; `process.memory.usage` and `memory.basis` at its end | The end of the window |
+| At the end of each window of `periodicEventInterval`, 30 seconds by default | `process.cpu.utilization`, `process.cpu.used_time`, `process.cpu.available_time`, `process.cpu.count` for the window; `process.memory.usage` and `memory.basis` at its end | The end of the window |
 | Two seconds after the app becomes visible, or after the manager starts in a visible app | `process.memory.usage`, `memory.basis` | The reading |
 
 <dl>
@@ -224,7 +224,7 @@ VitalsManagerProvider.register(vitalsManager: VitalsManager(configuration: Vital
 <dt>Windows</dt>
 <dd>A window starts when the app becomes visible, and the next one when it ends. A window the app was hidden in is dropped, with the memory reading still pending. A window over twice <code>periodicEventInterval</code> long means the timer was held up, as while the process is suspended, so its event carries memory only, and the next window starts from then. An idle window reports a utilization of 0.</dd>
 <dt>Readings</dt>
-<dd>Taken on a serial queue of utility priority, off the main thread, and from their own CPU window: stamping doesn't shorten it. <code>cpu</code> and <code>memory</code> apply: a reading that is off, or unavailable, is left off, and an event with no reading isn't emitted. <code>cpu.logical_count</code> is the count <code>process.cpu.available_time</code> was multiplied by, so the window's length is <code>process.cpu.available_time</code> divided by it.</dd>
+<dd>Taken on a serial queue of utility priority, off the main thread, and from their own CPU window: stamping doesn't shorten it. <code>cpu</code> and <code>memory</code> apply: a reading that is off, or unavailable, is left off, and an event with no reading isn't emitted. <code>process.cpu.count</code> is the count <code>process.cpu.available_time</code> was multiplied by, so the window's length is <code>process.cpu.available_time</code> divided by it.</dd>
 <dt>Logger</dt>
 <dd>The logger provider registered with <code>OpenTelemetry</code> when each event is emitted, with the instrumentation scope <code>io.opentelemetry.vitals</code>, so a provider registered after the manager is used. <code>VitalsLogRecordProcessor</code> adds the last battery reading to these events, which is up to a window old and absent on the first, as the processor runs off the main thread. It adds no CPU, memory or thread, and reads none of those for them.</dd>
 <dt>Stopping</dt>
@@ -271,7 +271,7 @@ Upstream defines three of these names as metrics, not attributes, so the [federa
 | `hw.battery.charge`          | double  | `1`  | [Gauge](https://opentelemetry.io/docs/specs/semconv/hardware/battery/): "Remaining fraction of battery charge"                                                                                                     | No `hw.id`, as there is one battery                      |
 | `thread.id`                  | int     | —    | None: an [attribute](https://opentelemetry.io/docs/specs/semconv/registry/attributes/thread/), "Current 'managed' thread ID (as opposed to OS thread ID)"                                                          | The OS identifier, as Swift has no managed one           |
 | `thread.is_main`             | boolean | —    | None                                                                                                                                                                                                               | Federated                                                |
-| `cpu.logical_count`          | int     | —    | None: [`system.cpu.logical.count`](https://opentelemetry.io/docs/specs/semconv/system/system-metrics/) is a metric of the whole system                                                                            | On `app.vitals` only: the CPUs available to the process  |
+| `process.cpu.count`          | int     | —    | None: the [`jvm.cpu.count`](https://opentelemetry.io/docs/specs/semconv/runtime/jvm-metrics/) and [`dotnet.process.cpu.count`](https://opentelemetry.io/docs/specs/semconv/runtime/dotnet-metrics/) metrics count the same processors | On `app.vitals` only: the CPUs available to the process  |
 | `memory.basis`               | string  | —    | None                                                                                                                                                                                                               | On `app.vitals` only: `phys_footprint`, the measure of `process.memory.usage` |
 
 OpenTelemetry Android has no CPU reading. It puts [`battery.percent`](https://github.com/open-telemetry/opentelemetry-android/blob/main/semconv/model/android/registry.yaml), from 0 to 100, and `heap.free`, the free Java heap, on crash reports only. Neither is used here: the first differs in unit from the upstream name, and the second has no Apple counterpart.
