@@ -60,6 +60,19 @@ struct PrometheusMetric {
     return output
   }
 
+  static func normalizedLabels(_ labels: [String: String]) -> [String: String] {
+    var normalized: [String: String] = [:]
+    for (key, value) in labels.sorted(by: { $0.key < $1.key }) {
+      let name = getSafeLabelName(name: key)
+      if let existing = normalized[name] {
+        normalized[name] = "\(existing);\(value)"
+      } else {
+        normalized[name] = value
+      }
+    }
+    return normalized
+  }
+
   private static func getSafeMetricName(name: String) -> String {
     return getSafeName(name: name, firstCharNameCharset: firstCharacterNameCharset, charNameCharset: nameCharset)
   }

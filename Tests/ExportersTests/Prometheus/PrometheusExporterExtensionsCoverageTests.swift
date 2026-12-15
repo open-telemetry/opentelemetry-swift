@@ -75,9 +75,9 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
                                         data: GaugeData(aggregationTemporality: .cumulative, points: [p]))
   }
 
-  private func makeHistogramMetric() -> MetricData {
+  private func makeHistogramMetric(attributes: [String: AttributeValue] = ["k": .string("v")]) -> MetricData {
     let hp = HistogramPointData(startEpochNanos: 0, endEpochNanos: 1,
-                                attributes: ["k": .string("v")],
+                                attributes: attributes,
                                 exemplars: [],
                                 sum: 6, count: 3,
                                 min: 1, max: 5,
@@ -145,6 +145,55 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
     XCTAssertTrue(out.contains("hist_sum"))
     XCTAssertTrue(out.contains("hist_count"))
     XCTAssertTrue(out.contains("le=\"+Inf\""))
+  }
+
+  func testWriteHistogramWithoutAttributesEmitsSamples() {
+    let exporter = exporterWith([[makeHistogramMetric(attributes: [:])]])
+    let output = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
+    let samples = output.split(separator: "\n")
+      .filter { !$0.hasPrefix("#") }
+      .map { $0.split(separator: " ").dropLast().joined(separator: " ") }
+    XCTAssertEqual(samples, [
+      "hist_sum 6.0",
+      "hist_count 3.0",
+      #"hist_bucket{le="2.0"} 1.0"#,
+      #"hist_bucket{le="4.0"} 2.0"#,
+      #"hist_bucket{le="+Inf"} 3.0"#
+    ])
+  }
+
+  func testWriteHistogramKeepsAllAttributesOnEverySample() {
+    let metric = makeHistogramMetric(attributes: ["method": .string("GET"), "route": .string("/home")])
+    let exporter = exporterWith([[metric]])
+    let output = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
+    let samples = output.split(separator: "\n").filter { !$0.hasPrefix("#") }
+
+    XCTAssertEqual(samples.count, 5)
+    XCTAssertTrue(samples.allSatisfy { $0.contains(#"method="GET""#) && $0.contains(#"route="/home""#) })
+  }
+
+  func testWriteHistogramCombinesAttributesWithTheSameLabelName() {
+    let metric = makeHistogramMetric(attributes: ["http.route": .string("first"), "http_route": .string("second")])
+    let exporter = exporterWith([[metric]])
+    let output = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
+    let samples = output.split(separator: "\n").filter { !$0.hasPrefix("#") }
+
+    XCTAssertEqual(samples.count, 5)
+    XCTAssertTrue(samples.allSatisfy {
+      $0.contains(#"http_route="first;second""#) && String($0).components(separatedBy: "http_route=").count == 2
+    })
+  }
+
+  func testWriteHistogramReservesLeForBucketBounds() {
+    let metric = makeHistogramMetric(attributes: ["le": .string("attribute"), "route": .string("/home")])
+    let exporter = exporterWith([[metric]])
+    let output = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
+    let samples = output.split(separator: "\n").filter { !$0.hasPrefix("#") }
+
+    XCTAssertEqual(samples.count, 5)
+    XCTAssertTrue(samples.allSatisfy { $0.contains(#"route="/home""#) })
+    XCTAssertEqual(samples.filter { $0.contains(#"le=""#) }.count, 3)
+    XCTAssertFalse(samples.contains { $0.contains(#"le="attribute""#) })
   }
 
   func testWriteHistogramWritesCumulativeBucketCounts() {
