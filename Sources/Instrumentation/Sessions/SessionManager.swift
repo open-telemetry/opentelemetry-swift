@@ -43,6 +43,8 @@ public class SessionManager: @unchecked Sendable {
   private var nextTransitionId: UInt64 = 0
   private var isCreatingSession = false
   private var sessionCreatorThread: ObjectIdentifier?
+  /// The thread that made the process's first session access, until that access has its session.
+  private var firstAccessThread: ObjectIdentifier?
   private let persistenceFollowUpOwner = SessionStore.PersistenceFollowUp.Owner()
 
   /// Initializes the session manager and restores any previous session from disk
@@ -112,16 +114,17 @@ public class SessionManager: @unchecked Sendable {
   /// session starts the process's first one, as a cold start does. Lifecycle events use it, so the
   /// starting `device.app.lifecycle` event is kept when it is the first record, including in a
   /// launch into the background. After that, an expired session is never replaced by one. Only one
-  /// record can be first, and a lifecycle record that arrives while another thread is deciding a
-  /// session waits for it, as an active record does.
+  /// record can be first. A live session, including the outgoing one during a reset, is returned at
+  /// once. Without one, a lifecycle record waits while another thread starts the first session or
+  /// decides a session, as an active record does.
   func sessionForPassiveAttribution(startsFirstSession: Bool = false) -> Session? {
     guard startsFirstSession else { return currentActiveSession() }
-    let isFirstAccess: Bool = lock.withLock {
-      defer { hasAccessedSessionInProcess = true }
-      return !hasAccessedSessionInProcess
-    }
-    if isFirstAccess {
+    if claimFirstAccess() {
+      defer { finishFirstAccess() }
       return sessionForSignalAttribution()
+    }
+    if let session = currentActiveSession() {
+      return session
     }
     waitForSessionCreationOnOtherThreads()
     return currentActiveSession()
@@ -136,7 +139,10 @@ public class SessionManager: @unchecked Sendable {
   /// - Returns: The newly created session
   @discardableResult
   public func resetSession() -> Session {
-    lock.withLock { hasAccessedSessionInProcess = true }
+    return withSessionAccess(resetSessionAfterAccess)
+  }
+
+  private func resetSessionAfterAccess() -> Session {
     acquireSessionCreation()
     let access: SessionAccess = {
       defer { releaseSessionCreation() }
@@ -267,7 +273,10 @@ public class SessionManager: @unchecked Sendable {
 
   /// Retrieves a session and queues any persistence or lifecycle work in state order.
   private func accessSession() -> Session {
-    lock.withLock { hasAccessedSessionInProcess = true }
+    return withSessionAccess(accessSessionAfterAccess)
+  }
+
+  private func accessSessionAfterAccess() -> Session {
     if let activeAccess = sessionMutationLock.withLock({
       accessActiveSession(at: Date())
     }) {
@@ -351,12 +360,46 @@ public class SessionManager: @unchecked Sendable {
     sessionCreationCondition.unlock()
   }
 
-  /// Waits while another thread decides a session. Returns at once on the deciding thread, where a
-  /// sampler that emits telemetry would otherwise wait for itself.
-  private func waitForSessionCreationOnOtherThreads() {
+  /// Marks the process's first session access, if nothing has made it yet. Returns true for that
+  /// one caller, which must call ``finishFirstAccess()`` once it has its session. Until then,
+  /// lifecycle records on other threads wait, as they do while a session is being decided, so none
+  /// is dropped between the first access and its decision.
+  func claimFirstAccess() -> Bool {
+    if lock.withLock({ hasAccessedSessionInProcess }) { return false }
     sessionCreationCondition.lock()
     defer { sessionCreationCondition.unlock() }
-    while isCreatingSession, sessionCreatorThread != ObjectIdentifier(Thread.current) {
+    let isFirst: Bool = lock.withLock {
+      defer { hasAccessedSessionInProcess = true }
+      return !hasAccessedSessionInProcess
+    }
+    if isFirst { firstAccessThread = ObjectIdentifier(Thread.current) }
+    return isFirst
+  }
+
+  func finishFirstAccess() {
+    sessionCreationCondition.lock()
+    firstAccessThread = nil
+    sessionCreationCondition.broadcast()
+    sessionCreationCondition.unlock()
+  }
+
+  /// Runs an access that starts or continues the session, as the first access if nothing made one.
+  private func withSessionAccess(_ access: () -> Session) -> Session {
+    let isFirstAccess = claimFirstAccess()
+    defer { if isFirstAccess { finishFirstAccess() } }
+    return access()
+  }
+
+  /// Waits while another thread makes the first access or decides a session. Returns at once on
+  /// either of those threads: a sampler that emits telemetry would otherwise wait for itself, or for
+  /// a first access that is itself waiting for the sampler.
+  private func waitForSessionCreationOnOtherThreads() {
+    let current = ObjectIdentifier(Thread.current)
+    sessionCreationCondition.lock()
+    defer { sessionCreationCondition.unlock() }
+    while isCreatingSession || firstAccessThread != nil {
+      if isCreatingSession, sessionCreatorThread == current { return }
+      if firstAccessThread == current { return }
       sessionCreationCondition.wait()
     }
   }

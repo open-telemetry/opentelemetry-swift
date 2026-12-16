@@ -131,20 +131,25 @@ final class SessionLifecycleRecordTests: XCTestCase {
     }
   }
 
-  /// Pauses the first sampling decision until `release` is signaled.
+  /// Pauses one sampling decision, the first by default, until `release` is signaled.
   private final class PausedSampler: SessionSampler, @unchecked Sendable {
     let deciding = DispatchSemaphore(value: 0)
     let release = DispatchSemaphore(value: 0)
+    private let pausedDecision: Int
     private let lock = NSLock()
     private var _decisions = 0
     var decisions: Int { lock.withLock { _decisions } }
 
+    init(pausing pausedDecision: Int = 1) {
+      self.pausedDecision = pausedDecision
+    }
+
     func samplingDecision(for sessionId: String) -> SessionSamplingDecision {
-      let isFirst: Bool = lock.withLock {
+      let isPaused: Bool = lock.withLock {
         _decisions += 1
-        return _decisions == 1
+        return _decisions == pausedDecision
       }
-      if isFirst {
+      if isPaused {
         deciding.signal()
         release.wait()
       }
@@ -203,5 +208,75 @@ final class SessionLifecycleRecordTests: XCTestCase {
     XCTAssertEqual(sampler.decisions, 1)
     // The second record didn't refresh the session it found.
     XCTAssertEqual(session?.expireTime, session.map { $0.startTime.addingTimeInterval($0.sessionTimeout) })
+  }
+
+  func testAPassiveRecordDuringAResetGetsTheOutgoingSessionAtOnce() {
+    SessionStore.teardown()
+    let sampler = PausedSampler(pausing: 2)
+    let manager = SessionManager(configuration: SessionConfig(sampler: sampler))
+    let outgoing = manager.getSession()
+    let reset = DispatchGroup()
+    DispatchQueue.global().async(group: reset) { _ = manager.resetSession() }
+    XCTAssertEqual(sampler.deciding.wait(timeout: .now() + 2), .success)
+
+    let box = SessionBox()
+    let passive = DispatchGroup()
+    DispatchQueue.global().async(group: passive) {
+      box.append(manager.sessionForPassiveAttribution(startsFirstSession: true))
+    }
+    // It doesn't wait for the replacement's sampler, which may need the thread it was called on.
+    XCTAssertEqual(passive.wait(timeout: .now() + 0.5), .success)
+    sampler.release.signal()
+
+    XCTAssertEqual(reset.wait(timeout: .now() + 2), .success)
+    XCTAssertEqual(passive.wait(timeout: .now() + 2), .success)
+    XCTAssertEqual(box.sessions.map { $0?.id }, [outgoing.id])
+  }
+
+  func testAPassiveRecordWaitsForTheFirstAccessBeforeItsDecision() {
+    SessionStore.teardown()
+    let manager = SessionManager()
+    // This thread is the first access, paused before it reserves the session decision.
+    XCTAssertTrue(manager.claimFirstAccess())
+
+    let box = SessionBox()
+    let passive = DispatchGroup()
+    DispatchQueue.global().async(group: passive) {
+      box.append(manager.sessionForPassiveAttribution(startsFirstSession: true))
+    }
+    XCTAssertEqual(passive.wait(timeout: .now() + 0.1), .timedOut)
+    let session = manager.getSession()
+    manager.finishFirstAccess()
+
+    XCTAssertEqual(passive.wait(timeout: .now() + 2), .success)
+    XCTAssertEqual(box.sessions.map { $0?.id }, [session.id])
+  }
+
+  /// Asks for a lifecycle record's session from inside its sampling decision.
+  private final class LifecycleRecordingSampler: SessionSampler, @unchecked Sendable {
+    weak var manager: SessionManager?
+    let box = SessionBox()
+
+    func samplingDecision(for sessionId: String) -> SessionSamplingDecision {
+      box.append(manager?.sessionForPassiveAttribution(startsFirstSession: true))
+      return .sampled
+    }
+  }
+
+  func testASamplerDoesNotWaitForAFirstAccessThatWaitsForIt() {
+    SessionStore.teardown()
+    let sampler = LifecycleRecordingSampler()
+    let manager = SessionManager(configuration: SessionConfig(sampler: sampler))
+    sampler.manager = manager
+    // This thread is the first access, paused before it reserves the session decision.
+    XCTAssertTrue(manager.claimFirstAccess())
+
+    let access = DispatchGroup()
+    DispatchQueue.global().async(group: access) { _ = manager.getSession() }
+    XCTAssertEqual(access.wait(timeout: .now() + 2), .success)
+    manager.finishFirstAccess()
+
+    XCTAssertEqual(sampler.box.sessions.count, 1)
+    XCTAssertNil(sampler.box.sessions.first ?? nil)
   }
 }
