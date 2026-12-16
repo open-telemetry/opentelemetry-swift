@@ -294,6 +294,7 @@ historical logs and measurements must retain their original session decision in 
 - `getSession()` and automatic span and log attribution extend the inactivity deadline
 - The periodic `app.vitals` event of the [Vitals](../Vitals/README.md#periodic-appvitals-events) instrumentation is the exception, as the SDK emits it on a timer. The log record processors give it the current session's attributes without extending the deadline, so it can carry a session up to `sessionTimeout` after that session's last activity
 - Once the session has expired, an `app.vitals` event gets no session and starts none. `SessionSamplingLogRecordProcessor` then drops it
+- A `device.app.lifecycle` event other than `foreground` is passive in the same way: it describes the app, not someone using it. `foreground` is the app coming back and extends the deadline like any other signal. A lifecycle event that arrives before anything in the process has accessed the session starts the first one, as a cold start does
 - Sessions can also expire after `maxLifetime`, even if access continues to extend inactivity
 - `resetSession()` ends the current session and persists one linked replacement
 - Set `restorePersistedSession` to `false` to start a new session on each clean application start while linking the persisted session as `previous_id`

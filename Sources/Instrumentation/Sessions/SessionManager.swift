@@ -29,6 +29,9 @@ public class SessionManager: @unchecked Sendable {
   private let configuration: SessionConfig
   private var session: Session?
   private var persistedPreviousSession: Session?
+  /// Whether anything in this process has accessed the session, which starts or continues it. A
+  /// session restored from disk doesn't count until it is accessed.
+  private var hasAccessedSessionInProcess = false
   private let sessionStore: SessionStore
   private let sessionMutationLock = NSLock()
   private let sessionCreationCondition = NSCondition()
@@ -102,9 +105,17 @@ public class SessionManager: @unchecked Sendable {
     }
   }
 
-  /// Gets the session for a record the SDK emits on a timer, without refreshing its inactivity deadline.
+  /// Gets the session for a passive record, without refreshing its inactivity deadline.
   /// Nil when there is no active session: such a record never starts one.
-  func sessionForPassiveAttribution() -> Session? {
+  ///
+  /// With `startsFirstSession`, a record arriving before anything in this process has accessed the
+  /// session starts the process's first one, as a cold start does. Lifecycle events use it, so the
+  /// starting `device.app.lifecycle` event is kept when it is the first record, including in a
+  /// launch into the background. After that, an expired session is never replaced by one.
+  func sessionForPassiveAttribution(startsFirstSession: Bool = false) -> Session? {
+    if startsFirstSession, !lock.withLock({ hasAccessedSessionInProcess }) {
+      return sessionForSignalAttribution()
+    }
     return currentActiveSession()
   }
 
@@ -247,6 +258,7 @@ public class SessionManager: @unchecked Sendable {
 
   /// Retrieves a session and queues any persistence or lifecycle work in state order.
   private func accessSession() -> Session {
+    lock.withLock { hasAccessedSessionInProcess = true }
     if let activeAccess = sessionMutationLock.withLock({
       accessActiveSession(at: Date())
     }) {

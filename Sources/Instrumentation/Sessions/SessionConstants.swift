@@ -30,11 +30,27 @@ public class SessionConstants {
 }
 
 extension SessionConstants {
-  /// Whether the SDK emitted the record on a timer, not because the app did anything: the periodic `app.vitals` event of
-  /// the `Vitals` instrumentation. Such a record takes the current session's attributes without refreshing its
-  /// inactivity timeout, and never starts a session.
+  /// Whether the record describes the app rather than someone using it: the periodic `app.vitals` event of the
+  /// `Vitals` instrumentation, or a `device.app.lifecycle` event other than `foreground`. Such a record takes the
+  /// current session's attributes without refreshing its inactivity timeout, and never replaces an expired session.
   static func isPassive(_ logRecord: ReadableLogRecord) -> Bool {
-    logRecord.eventName == "app.vitals" && logRecord.instrumentationScopeInfo.name == "io.opentelemetry.vitals"
+    if logRecord.eventName == "app.vitals" && logRecord.instrumentationScopeInfo.name == "io.opentelemetry.vitals" {
+      return true
+    }
+    return isPassiveLifecycleEvent(logRecord)
+  }
+
+  /// Whether the record is a `device.app.lifecycle` event other than the return to the foreground.
+  /// Only `foreground` is the app coming back; `inactive`, `active` (also after Control Center or a
+  /// system alert), `background` and `terminate` describe the app, not someone using it.
+  static func isPassiveLifecycleEvent(_ logRecord: ReadableLogRecord) -> Bool {
+    guard logRecord.eventName == "device.app.lifecycle" else { return false }
+    for key in ["ios.app.state", "android.app.state"] {
+      if case let .string(state) = logRecord.attributes[key] {
+        return state != "foreground"
+      }
+    }
+    return true
   }
 }
 

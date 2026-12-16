@@ -39,7 +39,7 @@ public class SessionLogRecordProcessor: LogRecordProcessor {
     // session's predecessor.
     if logRecord.attributes[SemanticConventions.Session.id.rawValue] == nil {
       let session = SessionConstants.isPassive(logRecord)
-        ? sessionManager.sessionForPassiveAttribution()
+        ? sessionManager.sessionForPassiveAttribution(startsFirstSession: SessionConstants.isPassiveLifecycleEvent(logRecord))
         : sessionManager.sessionForSignalAttribution()
       guard let session else {
         nextProcessor.onEmit(logRecord: enhancedRecord)
