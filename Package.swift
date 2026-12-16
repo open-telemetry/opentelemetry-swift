@@ -110,7 +110,7 @@ let package = Package(
   traits: Set(packageTraits + [.default(enabledTraits: enableAllTraits ? Set(packageTraits.map(\.name)) : [])]),
   dependencies: [
     .package(url: "https://github.com/apple/swift-atomics.git", from: "1.3.1"),
-    .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
+    .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.1"),
     .package(url: "https://github.com/grpc/grpc-swift.git", exact: "1.27.6"),
     .package(url: "https://github.com/grpc/grpc-swift-2.git", from: "2.4.4"),
     .package(url: "https://github.com/grpc/grpc-swift-nio-transport.git", from: "2.13.3"),
