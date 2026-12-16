@@ -6,7 +6,9 @@ WATCHOS_DESTINATION ?= platform=watchOS Simulator,name=Apple Watch Series 11 (46
 VISIONOS_DESTINATION ?= platform=visionOS Simulator,name=Apple Vision Pro,OS=26.2
 
 
+# Xcode's -suppress-warnings conflicts with SwiftASN1's -Werror (#1385).
 XCODEBUILD_OPTIONS_IOS=\
+	SWIFT_SUPPRESS_WARNINGS=NO \
 	-configuration Debug \
 	-destination '$(IOS_DESTINATION)' \
 	-scheme $(PROJECT_NAME) \
@@ -15,6 +17,7 @@ XCODEBUILD_OPTIONS_IOS=\
 	-workspace .
 
 XCODEBUILD_OPTIONS_TVOS=\
+	SWIFT_SUPPRESS_WARNINGS=NO \
 	-configuration Debug \
 	-destination '$(TVOS_DESTINATION)' \
 	-scheme $(PROJECT_NAME) \
@@ -23,6 +26,7 @@ XCODEBUILD_OPTIONS_TVOS=\
 	-workspace .
 
 XCODEBUILD_OPTIONS_WATCHOS=\
+	SWIFT_SUPPRESS_WARNINGS=NO \
 	-configuration Debug \
 	-destination '$(WATCHOS_DESTINATION)' \
 	-scheme $(PROJECT_NAME) \
@@ -31,6 +35,7 @@ XCODEBUILD_OPTIONS_WATCHOS=\
 	-workspace .
 
 XCODEBUILD_OPTIONS_VISIONOS=\
+	SWIFT_SUPPRESS_WARNINGS=NO \
 	-configuration Debug \
 	-destination '$(VISIONOS_DESTINATION)' \
 	-scheme $(PROJECT_NAME) \
