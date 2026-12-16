@@ -50,8 +50,11 @@ public final class AppLifecycleInstrumentation: @unchecked Sendable {
   private let readState: @MainActor @Sendable () -> State?
   private let emit: @Sendable (State, Date) -> Void
   private let now: @Sendable () -> Date
-  private let lock = NSLock()
+  /// Recursive, because each event is emitted with it held: `stop()` then waits for an emission in
+  /// progress, and an exporter that calls back into this instrumentation doesn't deadlock.
+  private let lock = NSRecursiveLock()
   private var observers: [NSObjectProtocol] = []
+  private var isStarting = false
   private var lastState: State?
   private var lastTimestamp: Date?
   private var isStopped = false
@@ -108,8 +111,13 @@ public final class AppLifecycleInstrumentation: @unchecked Sendable {
 
   /// Observes the lifecycle notifications and emits the starting state. The observers are added
   /// and the state is read in one step on the main thread, where UIKit posts the notifications, so
-  /// no change falls between them.
+  /// no change falls between them. Calling it again does nothing.
   public func start() {
+    let isFirstStart: Bool = lock.withLock {
+      defer { isStarting = true }
+      return !isStarting
+    }
+    guard isFirstStart else { return }
     if Thread.isMainThread {
       MainActor.assumeIsolated { observe() }
     } else {
@@ -117,7 +125,8 @@ public final class AppLifecycleInstrumentation: @unchecked Sendable {
     }
   }
 
-  /// Removes the observers. Nothing is emitted afterwards.
+  /// Removes the observers. Nothing is emitted once it returns: an event being emitted on another
+  /// thread finishes first.
   public func stop() {
     let removed: [NSObjectProtocol] = lock.withLock {
       isStopped = true
@@ -160,22 +169,20 @@ public final class AppLifecycleInstrumentation: @unchecked Sendable {
 
   /// Emits the starting state, unless a change has already been emitted.
   private func recordStartingState(_ state: State, at time: Date) {
-    let timestamp: Date? = lock.withLock {
-      guard !isStopped, lastState == nil else { return nil }
+    lock.withLock {
+      guard !isStopped, lastState == nil else { return }
       lastState = state
-      return nextTimestamp(time)
+      emit(state, nextTimestamp(time))
     }
-    if let timestamp { emit(state, timestamp) }
   }
 
   /// Emits `state` unless it repeats the last state emitted in this process.
   func record(_ state: State, at time: Date) {
-    let timestamp: Date? = lock.withLock {
-      guard !isStopped, state != lastState else { return nil }
+    lock.withLock {
+      guard !isStopped, state != lastState else { return }
       lastState = state
-      return nextTimestamp(time)
+      emit(state, nextTimestamp(time))
     }
-    if let timestamp { emit(state, timestamp) }
   }
 
   /// `time`, or 1 ms after the previous event if that is later. Called with `lock` held.

@@ -163,6 +163,67 @@ final class AppLifecycleInstrumentationTests: XCTestCase {
     XCTAssertEqual(recorder.states, [.active])
   }
 
+  private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _count = 0
+    var count: Int { lock.withLock { _count } }
+    func increment() { lock.withLock { _count += 1 } }
+  }
+
+  @MainActor
+  func testStartingAgainDoesNothing() {
+    let recorder = Recorder()
+    let reads = Counter()
+    let names = self.names
+    let instrumentation = AppLifecycleInstrumentation(
+      notificationCenter: center,
+      notifications: { names },
+      readState: {
+        reads.increment()
+        return .active
+      },
+      emit: { state, _ in recorder.append(state) }
+    )
+
+    instrumentation.start()
+    instrumentation.start()
+    post(.inactive)
+
+    XCTAssertEqual(reads.count, 1)
+    XCTAssertEqual(recorder.states, [.active, .inactive])
+    instrumentation.stop()
+  }
+
+  func testStopWaitsForAnEventBeingEmitted() {
+    let recorder = Recorder()
+    let emitting = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let instrumentation = AppLifecycleInstrumentation(
+      notificationCenter: center,
+      notifications: { [] },
+      readState: { nil },
+      emit: { state, _ in
+        emitting.signal()
+        release.wait()
+        recorder.append(state)
+      }
+    )
+    DispatchQueue.global().async { instrumentation.record(.background, at: Date()) }
+    XCTAssertEqual(emitting.wait(timeout: .now() + 2), .success)
+
+    let stopped = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      instrumentation.stop()
+      stopped.signal()
+    }
+    XCTAssertEqual(stopped.wait(timeout: .now() + 0.2), .timedOut, "stop() returned during an emission")
+    release.signal()
+    XCTAssertEqual(stopped.wait(timeout: .now() + 2), .success)
+
+    instrumentation.record(.foreground, at: Date())
+    XCTAssertEqual(recorder.states, [.background])
+  }
+
   func testStartingOffTheMainThreadObservesOnIt() {
     let recorder = Recorder()
     let instrumentation = makeInstrumentation(initial: .background, recorder: recorder)
@@ -181,6 +242,8 @@ final class AppLifecycleInstrumentationTests: XCTestCase {
   }
 
   func testTheEventCarriesTheOpenTelemetryNameAndAttribute() {
+    let savedProvider = OpenTelemetry.instance.loggerProvider
+    defer { OpenTelemetry.registerLoggerProvider(loggerProvider: savedProvider) }
     let exporter = InMemoryLogRecordExporter()
     let provider = LoggerProviderBuilder()
       .with(processors: [SimpleLogRecordProcessor(logRecordExporter: exporter)])
