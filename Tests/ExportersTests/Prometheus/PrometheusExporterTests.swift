@@ -68,6 +68,7 @@ class PrometheusExporterTests: XCTestCase {
     let task = URLSession.shared.dataTask(with: url) { data, response, error in
       if error == nil, let data, let response = response as? HTTPURLResponse {
         XCTAssert(response.statusCode == 200)
+        XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Type"), "text/plain; version=0.0.4; charset=utf-8")
         let responseText = String(decoding: data, as: UTF8.self)
         print("Response from metric API is: \n\(responseText)")
         selfRef.validateResponse(responseText: responseText)
