@@ -111,11 +111,19 @@ public class SessionManager: @unchecked Sendable {
   /// With `startsFirstSession`, a record arriving before anything in this process has accessed the
   /// session starts the process's first one, as a cold start does. Lifecycle events use it, so the
   /// starting `device.app.lifecycle` event is kept when it is the first record, including in a
-  /// launch into the background. After that, an expired session is never replaced by one.
+  /// launch into the background. After that, an expired session is never replaced by one. Only one
+  /// record can be first, and a lifecycle record that arrives while another thread is deciding a
+  /// session waits for it, as an active record does.
   func sessionForPassiveAttribution(startsFirstSession: Bool = false) -> Session? {
-    if startsFirstSession, !lock.withLock({ hasAccessedSessionInProcess }) {
+    guard startsFirstSession else { return currentActiveSession() }
+    let isFirstAccess: Bool = lock.withLock {
+      defer { hasAccessedSessionInProcess = true }
+      return !hasAccessedSessionInProcess
+    }
+    if isFirstAccess {
       return sessionForSignalAttribution()
     }
+    waitForSessionCreationOnOtherThreads()
     return currentActiveSession()
   }
 
@@ -128,6 +136,7 @@ public class SessionManager: @unchecked Sendable {
   /// - Returns: The newly created session
   @discardableResult
   public func resetSession() -> Session {
+    lock.withLock { hasAccessedSessionInProcess = true }
     acquireSessionCreation()
     let access: SessionAccess = {
       defer { releaseSessionCreation() }
@@ -340,6 +349,16 @@ public class SessionManager: @unchecked Sendable {
     isCreatingSession = false
     sessionCreationCondition.broadcast()
     sessionCreationCondition.unlock()
+  }
+
+  /// Waits while another thread decides a session. Returns at once on the deciding thread, where a
+  /// sampler that emits telemetry would otherwise wait for itself.
+  private func waitForSessionCreationOnOtherThreads() {
+    sessionCreationCondition.lock()
+    defer { sessionCreationCondition.unlock() }
+    while isCreatingSession, sessionCreatorThread != ObjectIdentifier(Thread.current) {
+      sessionCreationCondition.wait()
+    }
   }
 
   private func isCurrentThreadCreatingSession() -> Bool {
