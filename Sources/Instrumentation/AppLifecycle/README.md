@@ -1,0 +1,37 @@
+# App Lifecycle Instrumentation
+
+Status: development
+
+Emits the OpenTelemetry [`device.app.lifecycle`](https://github.com/open-telemetry/semantic-conventions-client-side/blob/main/model/device/events.yaml) event with the `ios.app.state` attribute as an iOS or iPadOS app moves through its UIKit lifecycle.
+
+```swift
+import AppLifecycleInstrumentation
+
+// After registering the logger provider.
+AppLifecycleInstrumentation.install()
+```
+
+## When it emits
+
+- **Once for the starting state**, read from `UIApplication.applicationState`: `active`, `inactive` or `background`. When the instrumentation starts before `UIApplication.shared` exists, for example in a SwiftUI `App` initializer, the state is read once the app has finished launching.
+- **Then once per change**, from the app-level notifications:
+
+| `ios.app.state` | Notification |
+| --- | --- |
+| `active` | `UIApplication.didBecomeActiveNotification` |
+| `inactive` | `UIApplication.willResignActiveNotification` |
+| `foreground` | `UIApplication.willEnterForegroundNotification` |
+| `background` | `UIApplication.didEnterBackgroundNotification` |
+| `terminate` | `UIApplication.willTerminateNotification` |
+
+A notification that repeats the last state sends nothing. Nothing is emitted in an app extension or on other platforms.
+
+Each record is a log record in the `io.opentelemetry.app_lifecycle` scope, with event name `device.app.lifecycle`, the one attribute and no body. Its timestamp is the time the notification was observed.
+
+## Sessions
+
+Only `foreground` is the app coming back. The other states describe the app, not someone using it, so they shouldn't refresh a session's inactivity timeout or start a new session. The `Sessions` instrumentation doesn't tell them apart yet: with it, every lifecycle record counts as activity like any other signal.
+
+## Delivery
+
+`background` and `terminate` are emitted as the app is about to be suspended or killed. They are exported with the next batch, which can be on the next launch, and `terminate` is usually lost: iOS doesn't call `willTerminate` for a suspended app. To send `background` before the app is suspended, flush the logger provider on `didEnterBackgroundNotification` inside a background task.
