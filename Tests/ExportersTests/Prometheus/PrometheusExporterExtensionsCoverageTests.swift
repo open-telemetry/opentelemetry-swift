@@ -93,9 +93,9 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
                                                           points: [hp]))
   }
 
-  private func makeSummaryMetric() -> MetricData {
+  private func makeSummaryMetric(attributes: [String: AttributeValue] = ["k": .string("v")]) -> MetricData {
     let sp = SummaryPointData(startEpochNanos: 0, endEpochNanos: 1,
-                              attributes: ["k": .string("v")],
+                              attributes: attributes,
                               count: 3, sum: 9,
                               percentileValues: [
                                 ValueAtQuantile(quantile: 0.5, value: 2),
@@ -322,6 +322,71 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
     XCTAssertTrue(out.contains("# TYPE summary summary"))
     XCTAssertTrue(out.contains("summary_sum"))
     XCTAssertTrue(out.contains("summary_count"))
+  }
+
+  func testWriteSummaryWithoutAttributesKeepsReportedQuantilesInOrder() throws {
+    let metric = makeSummaryMetric(attributes: [:])
+    let point = try XCTUnwrap(metric.data.points.first as? SummaryPointData)
+    point.values.reverse()
+    let output = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporterWith([[metric]]))
+    let samples = output.split(separator: "\n")
+      .filter { !$0.hasPrefix("#") }
+      .map { $0.split(separator: " ").dropLast().joined(separator: " ") }
+
+    XCTAssertEqual(samples, [
+      "summary_sum 9.0",
+      "summary_count 3.0",
+      #"summary{quantile="0.5"} 2.0"#,
+      #"summary{quantile="0.95"} 5.0"#
+    ])
+  }
+
+  func testWriteSummaryKeepsAllAttributesOnEverySample() {
+    let metric = makeSummaryMetric(attributes: ["method": .string("GET"), "http.route": .string("/home")])
+    let output = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporterWith([[metric]]))
+    let samples = output.split(separator: "\n").filter { !$0.hasPrefix("#") }
+
+    XCTAssertEqual(samples.count, 4)
+    XCTAssertTrue(samples.allSatisfy { $0.contains(#"method="GET""#) && $0.contains(#"http_route="/home""#) })
+  }
+
+  func testWriteSummaryWithoutQuantilesEmitsOnlySumAndCount() throws {
+    let metric = makeSummaryMetric()
+    let point = try XCTUnwrap(metric.data.points.first as? SummaryPointData)
+    point.values = []
+    let output = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporterWith([[metric]]))
+    let samples = output.split(separator: "\n").filter { !$0.hasPrefix("#") }
+
+    XCTAssertEqual(samples.count, 2)
+    XCTAssertTrue(output.contains(#"summary_sum{k="v"} 9.0 "#))
+    XCTAssertTrue(output.contains(#"summary_count{k="v"} 3.0 "#))
+  }
+
+  func testWriteSummaryReservesQuantileForDistinctValidRanks() throws {
+    let metric = makeSummaryMetric(attributes: ["quantile": .string("attribute")])
+    let point = try XCTUnwrap(metric.data.points.first as? SummaryPointData)
+    point.values = [
+      ValueAtQuantile(quantile: 0, value: 1),
+      ValueAtQuantile(quantile: 0, value: 2),
+      ValueAtQuantile(quantile: .nan, value: 3),
+      ValueAtQuantile(quantile: 1, value: 5),
+      ValueAtQuantile(quantile: 2, value: 6)
+    ]
+    let output = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporterWith([[metric]]))
+    let samples = output.split(separator: "\n").filter { !$0.hasPrefix("#") }
+
+    XCTAssertEqual(samples.count, 4)
+    XCTAssertTrue(output.contains(#"summary{quantile="0.0"} 1.0 "#))
+    XCTAssertTrue(output.contains(#"summary{quantile="1.0"} 5.0 "#))
+    XCTAssertFalse(output.contains("attribute"))
+  }
+
+  func testWriteSummaryKeepsCountAboveIntMax() throws {
+    let metric = makeSummaryMetric(attributes: [:])
+    let point = try XCTUnwrap(metric.data.points.first as? SummaryPointData)
+    point.count = UInt64.max
+    let output = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporterWith([[metric]]))
+    XCTAssertTrue(output.contains("summary_count \(Double(point.count)) "))
   }
 
   func testWriteMetricsCollectionHandlesMixedBatch() {

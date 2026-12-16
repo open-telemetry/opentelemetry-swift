@@ -16,8 +16,6 @@ public enum PrometheusExporterExtensions {
   static let prometheusSummarySumPostFix = "_sum"
   static let prometheusSummaryCountPostFix = "_count"
   static let prometheusSummaryQuantileLabelName = "quantile"
-  static let prometheusSummaryQuantileLabelValueForMin = "0"
-  static let prometheusSummaryQuantileLabelValueForMax = "1"
   static let prometheusHistogramType = "histogram"
   static let prometheusHistogramSumPostFix = "_sum"
   static let prometheusHistogramCountPostFix = "_count"
@@ -122,27 +120,8 @@ public enum PrometheusExporterExtensions {
             )
         case .Summary:
           guard let summary = metricData as? SummaryPointData else { break }
-          let count = summary.count
-          let sum = summary.sum
-          let min = summary.values.max(by: { a, b in
-            a.value < b.value
-          })?.value ?? 0.0
-          let max = summary.values.max { a, b in
-            a.value > b.value
-          }?.value ?? 0.0
           output += PrometheusExporterExtensions
-            .writeSummary(
-              prometheusMetric: prometheusMetric,
-              timeStamp: now,
-              labels: labels.mapValues { value in
-                value.description
-              },
-              metricName: metric.name,
-              sum: Double(sum),
-              count: Int(count),
-              min: Double(min),
-              max: Double(max)
-            )
+            .writeSummary(prometheusMetric: prometheusMetric, timeStamp: now, summary: summary)
         }
       }
     }
@@ -166,20 +145,26 @@ public enum PrometheusExporterExtensions {
     return prometheusMetric.write(timeStamp: timeStamp)
   }
 
-  private static func writeSummary(prometheusMetric: PrometheusMetric, timeStamp: String, labels: [String: String], metricName: String, sum: Double, count: Int, min: Double, max: Double) -> String {
+  private static func writeSummary(prometheusMetric: PrometheusMetric, timeStamp: String, summary: SummaryPointData) -> String {
+    var pointLabels = PrometheusMetric.normalizedLabels(summary.attributes.mapValues { $0.description })
+    pointLabels.removeValue(forKey: prometheusSummaryQuantileLabelName)
+
     var prometheusMetric = prometheusMetric
     prometheusMetric.type = prometheusSummaryType
-    labels.forEach {
-      prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusSummarySumPostFix, labels: [$0.key: $0.value], value: sum))
-      prometheusMetric.values.append(PrometheusValue(name: metricName + prometheusSummaryCountPostFix, labels: [$0.key: $0.value], value: Double(count)))
-      prometheusMetric.values.append(PrometheusValue(name: metricName,
-                                                     labels: [$0.key: $0.value,
-                                                              prometheusSummaryQuantileLabelName: prometheusSummaryQuantileLabelValueForMin],
-                                                     value: min))
-      prometheusMetric.values.append(PrometheusValue(name: metricName,
-                                                     labels: [$0.key: $0.value,
-                                                              prometheusSummaryQuantileLabelName: prometheusSummaryQuantileLabelValueForMax],
-                                                     value: max))
+    prometheusMetric.values.append(PrometheusValue(name: prometheusMetric.name + prometheusSummarySumPostFix,
+                                                   labels: pointLabels,
+                                                   value: summary.sum))
+    prometheusMetric.values.append(PrometheusValue(name: prometheusMetric.name + prometheusSummaryCountPostFix,
+                                                   labels: pointLabels,
+                                                   value: Double(summary.count)))
+
+    // Prometheus requires one sample per quantile, in increasing order.
+    let quantiles = summary.values.filter { (0 ... 1).contains($0.quantile) }.sorted { $0.quantile < $1.quantile }
+    var previousQuantile: Double?
+    for point in quantiles where point.quantile != previousQuantile {
+      pointLabels[prometheusSummaryQuantileLabelName] = String(point.quantile)
+      prometheusMetric.values.append(PrometheusValue(labels: pointLabels, value: point.value))
+      previousQuantile = point.quantile
     }
     return prometheusMetric.write(timeStamp: timeStamp)
   }
