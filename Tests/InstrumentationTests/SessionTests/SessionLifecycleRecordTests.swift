@@ -252,6 +252,43 @@ final class SessionLifecycleRecordTests: XCTestCase {
     XCTAssertEqual(box.sessions.map { $0?.id }, [session.id])
   }
 
+  /// Records whether an observer of the first session saw a passive record finish first.
+  private final class ObserverResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _results: [DispatchTimeoutResult] = []
+    var results: [DispatchTimeoutResult] { lock.withLock { _results } }
+    func append(_ result: DispatchTimeoutResult) { lock.withLock { _results.append(result) } }
+  }
+
+  func testAPassiveRecordDoesNotWaitForTheFirstAccessToPublishItsSession() {
+    SessionStore.teardown()
+    let sampler = PausedSampler()
+    let manager = SessionManager(configuration: SessionConfig(sampler: sampler))
+    let box = SessionBox()
+    let observed = ObserverResult()
+    let passive = DispatchGroup()
+    // Like an observer that needs the main thread while a lifecycle record waits there.
+    let token = NotificationCenter.default.addObserver(forName: SessionEventNotification, object: nil, queue: nil) { _ in
+      observed.append(passive.wait(timeout: .now() + 1))
+    }
+    defer { NotificationCenter.default.removeObserver(token) }
+
+    let access = DispatchGroup()
+    DispatchQueue.global().async(group: access) { _ = manager.getSession() }
+    XCTAssertEqual(sampler.deciding.wait(timeout: .now() + 2), .success)
+    DispatchQueue.global().async(group: passive) {
+      box.append(manager.sessionForPassiveAttribution(startsFirstSession: true))
+    }
+    Thread.sleep(forTimeInterval: 0.1)
+    sampler.release.signal()
+
+    XCTAssertEqual(access.wait(timeout: .now() + 3), .success)
+    XCTAssertEqual(passive.wait(timeout: .now() + 2), .success)
+    XCTAssertEqual(observed.results, [.success])
+    XCTAssertEqual(box.sessions.map { $0?.id }, [manager.peekSession()?.id])
+    XCTAssertNotNil(box.sessions.first ?? nil)
+  }
+
   /// Asks for a lifecycle record's session from inside its sampling decision.
   private final class LifecycleRecordingSampler: SessionSampler, @unchecked Sendable {
     weak var manager: SessionManager?

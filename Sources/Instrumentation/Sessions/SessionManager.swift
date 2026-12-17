@@ -390,9 +390,11 @@ public class SessionManager: @unchecked Sendable {
     return access()
   }
 
-  /// Waits while another thread makes the first access or decides a session. Returns at once on
-  /// either of those threads: a sampler that emits telemetry would otherwise wait for itself, or for
-  /// a first access that is itself waiting for the sampler.
+  /// Waits while another thread makes the first access or decides a session, until there is a live
+  /// session. Returns at once on either of those threads: a sampler that emits telemetry would
+  /// otherwise wait for itself, or for a first access that is itself waiting for the sampler. It
+  /// doesn't wait for the first access to return once its session is stored, since that access then
+  /// publishes the session to observers, which may need the waiting thread.
   private func waitForSessionCreationOnOtherThreads() {
     let current = ObjectIdentifier(Thread.current)
     sessionCreationCondition.lock()
@@ -400,6 +402,7 @@ public class SessionManager: @unchecked Sendable {
     while isCreatingSession || firstAccessThread != nil {
       if isCreatingSession, sessionCreatorThread == current { return }
       if firstAccessThread == current { return }
+      if currentActiveSession() != nil { return }
       sessionCreationCondition.wait()
     }
   }
