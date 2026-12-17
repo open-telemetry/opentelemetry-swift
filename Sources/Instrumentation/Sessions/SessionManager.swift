@@ -41,7 +41,12 @@ public class SessionManager: @unchecked Sendable {
   private var pendingTransitions: [SessionTransition] = []
   private var isDrainingEffects = false
   private var nextTransitionId: UInt64 = 0
-  private var isCreatingSession = false
+  /// The lock of the session decision in progress, held by the deciding thread until the decision
+  /// ends. Threads that wait for that decision block on it, so the system can run the deciding
+  /// thread at the highest waiter's priority, which a condition wait doesn't do. Each decision has
+  /// its own lock, so a waiter never ends up waiting for a later decision. Guarded by
+  /// `sessionCreationCondition`.
+  private var sessionDecision: NSLock?
   private var sessionCreatorThread: ObjectIdentifier?
   /// The thread that made the process's first session access, until that access has its session.
   private var firstAccessThread: ObjectIdentifier?
@@ -344,21 +349,36 @@ public class SessionManager: @unchecked Sendable {
 
   /// Waits for any current creator, then claims responsibility for the next session decision.
   private func acquireSessionCreation() {
+    let decision = NSLock()
+    decision.lock()
     sessionCreationCondition.lock()
-    while isCreatingSession {
-      sessionCreationCondition.wait()
+    while let current = sessionDecision {
+      waitForDecision(current)
     }
-    isCreatingSession = true
+    sessionDecision = decision
     sessionCreatorThread = ObjectIdentifier(Thread.current)
+    // Lifecycle records waiting for a first access move on to wait for this decision.
+    sessionCreationCondition.broadcast()
     sessionCreationCondition.unlock()
   }
 
   private func releaseSessionCreation() {
     sessionCreationCondition.lock()
+    let decision = sessionDecision
+    sessionDecision = nil
     sessionCreatorThread = nil
-    isCreatingSession = false
     sessionCreationCondition.broadcast()
     sessionCreationCondition.unlock()
+    decision?.unlock()
+  }
+
+  /// Blocks until `decision` ends. Called with `sessionCreationCondition` locked, which it releases
+  /// while blocked and holds again on return.
+  private func waitForDecision(_ decision: NSLock) {
+    sessionCreationCondition.unlock()
+    decision.lock()
+    decision.unlock()
+    sessionCreationCondition.lock()
   }
 
   /// Marks the process's first session access, if nothing has made it yet. Returns true for that
@@ -405,23 +425,28 @@ public class SessionManager: @unchecked Sendable {
   /// otherwise wait for itself, or for a first access that is itself waiting for the sampler. The
   /// live-session check matters when one decision ends and another, such as a reset, starts before
   /// this thread wakes: the record takes the live session instead of waiting for the next one.
-  /// Every decision stores its session before it broadcasts, so a wakeup isn't missed.
+  /// Every decision stores its session before it ends, so a wakeup isn't missed. A decision in
+  /// progress is waited for on its own lock, so the deciding thread runs at this thread's priority.
   private func waitForSessionCreationOnOtherThreads() {
     let current = ObjectIdentifier(Thread.current)
     sessionCreationCondition.lock()
     defer { sessionCreationCondition.unlock() }
-    while isCreatingSession || firstAccessThread != nil {
-      if isCreatingSession, sessionCreatorThread == current { return }
+    while sessionDecision != nil || firstAccessThread != nil {
+      if sessionDecision != nil, sessionCreatorThread == current { return }
       if firstAccessThread == current { return }
       if currentActiveSession() != nil { return }
-      sessionCreationCondition.wait()
+      if let decision = sessionDecision {
+        waitForDecision(decision)
+      } else {
+        sessionCreationCondition.wait()
+      }
     }
   }
 
   private func isCurrentThreadCreatingSession() -> Bool {
     sessionCreationCondition.lock()
     defer { sessionCreationCondition.unlock() }
-    return isCreatingSession && sessionCreatorThread == ObjectIdentifier(Thread.current)
+    return sessionDecision != nil && sessionCreatorThread == ObjectIdentifier(Thread.current)
   }
 
   /// Queues a transition while a state transition holds `sessionMutationLock`. It is published

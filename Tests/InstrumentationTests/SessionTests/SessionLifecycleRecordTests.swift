@@ -131,23 +131,28 @@ final class SessionLifecycleRecordTests: XCTestCase {
     }
   }
 
-  /// Pauses one sampling decision, the first by default, until `release` is signaled.
+  /// Pauses one sampling decision, the first by default, or several, each until `release` is
+  /// signaled.
   private final class PausedSampler: SessionSampler, @unchecked Sendable {
     let deciding = DispatchSemaphore(value: 0)
     let release = DispatchSemaphore(value: 0)
-    private let pausedDecision: Int
+    private let pausedDecisions: Set<Int>
     private let lock = NSLock()
     private var _decisions = 0
     var decisions: Int { lock.withLock { _decisions } }
 
     init(pausing pausedDecision: Int = 1) {
-      self.pausedDecision = pausedDecision
+      pausedDecisions = [pausedDecision]
+    }
+
+    init(pausingDecisions pausedDecisions: Set<Int>) {
+      self.pausedDecisions = pausedDecisions
     }
 
     func samplingDecision(for sessionId: String) -> SessionSamplingDecision {
       let isPaused: Bool = lock.withLock {
         _decisions += 1
-        return _decisions == pausedDecision
+        return pausedDecisions.contains(_decisions)
       }
       if isPaused {
         deciding.signal()
@@ -277,6 +282,36 @@ final class SessionLifecycleRecordTests: XCTestCase {
     XCTAssertEqual(reset.wait(timeout: .now() + 2), .success)
     XCTAssertEqual(result, .success)
     XCTAssertEqual(box.sessions.map { $0?.id }, [live.id])
+  }
+
+  func testAPassiveRecordDoesNotWaitForAResetQueuedBeforeIt() {
+    SessionStore.teardown()
+    let sampler = PausedSampler(pausingDecisions: [1, 2])
+    let manager = SessionManager(configuration: SessionConfig(sampler: sampler))
+    let first = SessionBox()
+    let access = DispatchGroup()
+    DispatchQueue.global().async(group: access) { first.append(manager.getSession()) }
+    XCTAssertEqual(sampler.deciding.wait(timeout: .now() + 2), .success)
+    // A reset queues for the next decision, then a record queues behind it for the first one.
+    let reset = DispatchGroup()
+    DispatchQueue.global().async(group: reset) { _ = manager.resetSession() }
+    Thread.sleep(forTimeInterval: 0.1)
+    let box = SessionBox()
+    let passive = DispatchGroup()
+    DispatchQueue.global().async(group: passive) {
+      box.append(manager.sessionForPassiveAttribution(startsFirstSession: true))
+    }
+    Thread.sleep(forTimeInterval: 0.1)
+    sampler.release.signal()
+
+    // The reset is now deciding; the record takes the first session without waiting for it.
+    XCTAssertEqual(sampler.deciding.wait(timeout: .now() + 2), .success)
+    let result = passive.wait(timeout: .now() + 0.5)
+    sampler.release.signal()
+    XCTAssertEqual(access.wait(timeout: .now() + 2), .success)
+    XCTAssertEqual(reset.wait(timeout: .now() + 2), .success)
+    XCTAssertEqual(result, .success)
+    XCTAssertEqual(box.sessions.map { $0?.id }, first.sessions.map { $0?.id })
   }
 
   func testTheFirstPassiveRecordKeepsARestoredSessionWithoutRefreshingIt() throws {
