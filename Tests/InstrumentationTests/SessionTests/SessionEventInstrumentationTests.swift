@@ -259,6 +259,37 @@ final class SessionEventInstrumentationTests: XCTestCase {
     XCTAssertEqual(logRecords[2].eventName, "session.end")
   }
 
+  func testAnEventAddedWhileInstallEmitsTheQueueFollowsTheQueuedEvents() {
+    let firstEmitStarted = DispatchSemaphore(value: 0)
+    let releaseFirstEmit = DispatchSemaphore(value: 0)
+    let processor = PausingLogRecordProcessor(
+      forwardingTo: SimpleLogRecordProcessor(logRecordExporter: logExporter),
+      onFirstEmit: {
+        firstEmitStarted.signal()
+        XCTAssertEqual(releaseFirstEmit.wait(timeout: .now() + 5), .success)
+      }
+    )
+    OpenTelemetry.registerLoggerProvider(loggerProvider: LoggerProviderBuilder().with(processors: [processor]).build())
+    SessionEventInstrumentation.addSession(session: session1, eventType: .start)
+
+    let installed = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      SessionEventInstrumentation.install()
+      installed.signal()
+    }
+    XCTAssertEqual(firstEmitStarted.wait(timeout: .now() + 5), .success)
+    SessionEventInstrumentation.addSession(session: session2, eventType: .start)
+    releaseFirstEmit.signal()
+    XCTAssertEqual(installed.wait(timeout: .now() + 5), .success)
+
+    XCTAssertEqual(
+      logExporter.getFinishedLogRecords().map { $0.attributes[SemanticConventions.Session.id.rawValue] },
+      [.string(sessionId1), .string(sessionId2)]
+    )
+    XCTAssertTrue(SessionEventInstrumentation.isApplied)
+    XCTAssertTrue(SessionEventInstrumentation.queue.isEmpty)
+  }
+
   // MARK: - Max Queue Size Tests
 
   func testMaxQueueSizeConstant() {
@@ -482,5 +513,37 @@ final class SessionEventInstrumentationTests: XCTestCase {
 
   func testDeprecatedSessionEventNotification() {
     XCTAssertEqual(SessionEventInstrumentation.sessionEventNotification, SessionEventNotification)
+  }
+}
+
+/// Runs `onFirstEmit` before forwarding the first record, so a test can act while it is held.
+private final class PausingLogRecordProcessor: LogRecordProcessor, @unchecked Sendable {
+  private let next: LogRecordProcessor
+  private let onFirstEmit: () -> Void
+  private let lock = NSLock()
+  private var hasEmitted = false
+
+  init(forwardingTo next: LogRecordProcessor, onFirstEmit: @escaping () -> Void) {
+    self.next = next
+    self.onFirstEmit = onFirstEmit
+  }
+
+  func onEmit(logRecord: ReadableLogRecord) {
+    let isFirst = lock.withLock {
+      defer { hasEmitted = true }
+      return !hasEmitted
+    }
+    if isFirst {
+      onFirstEmit()
+    }
+    next.onEmit(logRecord: logRecord)
+  }
+
+  func forceFlush(explicitTimeout: TimeInterval?) -> ExportResult {
+    next.forceFlush(explicitTimeout: explicitTimeout)
+  }
+
+  func shutdown(explicitTimeout: TimeInterval?) -> ExportResult {
+    next.shutdown(explicitTimeout: explicitTimeout)
   }
 }

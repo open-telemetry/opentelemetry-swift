@@ -34,7 +34,7 @@ public final class SessionEventInstrumentation: @unchecked Sendable {
     return OpenTelemetry.instance.loggerProvider.get(instrumentationScopeName: SessionEventInstrumentation.instrumentationKey)
   }
 
-  /// Guards `queue` and `isApplied` so `install()`, `addSession(session:eventType:)`,
+  /// Guards `queue`, `isApplied` and `isInstalling` so `install()`, `addSession(session:eventType:)`,
   /// and `processQueuedSessions()` can be invoked from different threads.
   private static let lock = NSLock()
   /// Queue for storing session events that were created before instrumentation was initialized.
@@ -61,10 +61,14 @@ public final class SessionEventInstrumentation: @unchecked Sendable {
   /// Flag to track if the instrumentation has been applied.
   /// Controls whether new sessions are queued or immediately processed via notifications.
   nonisolated(unsafe) static var isApplied = false
+  /// Whether `install()` is emitting the queue. Events added meanwhile join the queue, so they are
+  /// emitted after the ones queued before them.
+  nonisolated(unsafe) private static var isInstalling = false
+
   public static func install() {
     let shouldProcess: Bool = lock.withLock {
-      guard !isApplied else { return false }
-      isApplied = true
+      guard !isApplied, !isInstalling else { return false }
+      isInstalling = true
       return true
     }
     if shouldProcess {
@@ -74,18 +78,26 @@ public final class SessionEventInstrumentation: @unchecked Sendable {
 
   /// Process any sessions that were queued before instrumentation was applied.
   ///
-  /// This method is called during the `apply()` process to handle any sessions that
-  /// were created before the instrumentation was initialized. It creates log records
-  /// for all queued sessions and then clears the queue.
+  /// This method is called during `install()` to handle any sessions that were created before the
+  /// instrumentation was initialized. It creates log records for all queued sessions, including
+  /// those added while it runs, and marks the instrumentation as applied once the queue is empty.
   private static func processQueuedSessions() {
-    let sessionEvents: [SessionEvent] = lock.withLock {
-      let snapshot = queue
-      queue.removeAll()
-      return snapshot
-    }
+    while true {
+      let sessionEvents: [SessionEvent] = lock.withLock {
+        guard !queue.isEmpty else {
+          isApplied = true
+          isInstalling = false
+          return []
+        }
+        let snapshot = queue
+        queue.removeAll()
+        return snapshot
+      }
+      guard !sessionEvents.isEmpty else { return }
 
-    for sessionEvent in sessionEvents {
-      createSessionEvent(session: sessionEvent.session, eventType: sessionEvent.eventType)
+      for sessionEvent in sessionEvents {
+        createSessionEvent(session: sessionEvent.session, eventType: sessionEvent.eventType)
+      }
     }
   }
 
@@ -169,7 +181,8 @@ public final class SessionEventInstrumentation: @unchecked Sendable {
       }
       // SessionManager creates sessions before SessionEventInstrumentation is applied,
       // which the notification observer cannot see. So we need to keep the sessions in a queue.
-      if queue.count < maxQueueSize {
+      // While `install()` empties it, every event is kept, so none is dropped or emitted early.
+      if isInstalling || queue.count < maxQueueSize {
         queue.append(SessionEvent(session: session, eventType: eventType))
       }
       return false
