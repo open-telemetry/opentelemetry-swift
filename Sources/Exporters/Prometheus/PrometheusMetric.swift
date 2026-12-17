@@ -8,7 +8,7 @@
 import Foundation
 
 struct PrometheusMetric {
-  let contentType = "text/plain; version = 0.0.4"
+  static let contentType = "text/plain; version=0.0.4; charset=utf-8"
 
   static let firstCharacterNameCharset = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_:")
   static let nameCharset = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:")

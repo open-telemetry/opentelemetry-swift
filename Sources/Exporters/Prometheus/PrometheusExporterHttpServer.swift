@@ -89,7 +89,8 @@ public class PrometheusExporterHttpServer {
           let channel = context.channel
 
           let head = HTTPResponseHead(version: request.version,
-                                      status: .ok)
+                                      status: .ok,
+                                      headers: ["Content-Type": PrometheusMetric.contentType])
           let part = HTTPServerResponsePart.head(head)
           _ = channel.write(part)
 
