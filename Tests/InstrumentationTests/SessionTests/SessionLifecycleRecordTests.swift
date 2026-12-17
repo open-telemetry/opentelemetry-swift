@@ -252,6 +252,50 @@ final class SessionLifecycleRecordTests: XCTestCase {
     XCTAssertEqual(box.sessions.map { $0?.id }, [session.id])
   }
 
+  func testAPassiveRecordTakesALiveSessionInsteadOfWaitingForTheNextDecision() {
+    SessionStore.teardown()
+    let sampler = PausedSampler(pausing: 2)
+    let manager = SessionManager(configuration: SessionConfig(sampler: sampler))
+    // This thread is the first access, still deciding, so the record waits.
+    XCTAssertTrue(manager.claimFirstAccess())
+
+    let box = SessionBox()
+    let passive = DispatchGroup()
+    DispatchQueue.global().async(group: passive) {
+      box.append(manager.sessionForPassiveAttribution(startsFirstSession: true))
+    }
+    XCTAssertEqual(passive.wait(timeout: .now() + 0.1), .timedOut)
+    // Another thread stores a session, then a reset starts deciding the next one and pauses.
+    let live = DispatchQueue.global().sync { manager.getSession() }
+    let reset = DispatchGroup()
+    DispatchQueue.global().async(group: reset) { _ = manager.resetSession() }
+    XCTAssertEqual(sampler.deciding.wait(timeout: .now() + 2), .success)
+    manager.finishFirstAccess()
+
+    let result = passive.wait(timeout: .now() + 1)
+    sampler.release.signal()
+    XCTAssertEqual(reset.wait(timeout: .now() + 2), .success)
+    XCTAssertEqual(result, .success)
+    XCTAssertEqual(box.sessions.map { $0?.id }, [live.id])
+  }
+
+  func testTheFirstPassiveRecordKeepsARestoredSessionWithoutRefreshingIt() throws {
+    for make in makeProcessors {
+      SessionStore.teardown()
+      let persistence = TestSessionPersistence()
+      let original = try SessionManager(configuration: SessionConfig(), persistence: persistence).getSession()
+      let manager = try SessionManager(configuration: SessionConfig(), persistence: persistence)
+      let restored = try XCTUnwrap(manager.peekSession())
+      XCTAssertEqual(restored.id, original.id)
+
+      Thread.sleep(forTimeInterval: 0.02)
+      make(manager).onEmit(logRecord: lifecycle("background"))
+
+      XCTAssertEqual(sink.receivedLogRecords.last?.attributes[idKey], .string(original.id))
+      XCTAssertEqual(manager.peekSession()?.expireTime, restored.expireTime)
+    }
+  }
+
   /// Records whether an observer of the first session saw a passive record finish first.
   private final class ObserverResult: @unchecked Sendable {
     private let lock = NSLock()
@@ -287,6 +331,50 @@ final class SessionLifecycleRecordTests: XCTestCase {
     XCTAssertEqual(observed.results, [.success])
     XCTAssertEqual(box.sessions.map { $0?.id }, [manager.peekSession()?.id])
     XCTAssertNotNil(box.sessions.first ?? nil)
+  }
+
+  func testAPassiveRecordDoesNotWaitForTheFirstAccessWhenAnObserverEndsItsSession() {
+    assertAPassiveRecordDoesNotWaitForTheFirstAccess(configuration: SessionConfig()) { manager in
+      manager.endSession()
+    }
+  }
+
+  func testAPassiveRecordDoesNotWaitForTheFirstAccessWhenItsSessionExpires() {
+    assertAPassiveRecordDoesNotWaitForTheFirstAccess(configuration: SessionConfig(sessionTimeout: 0.05)) { _ in
+      Thread.sleep(forTimeInterval: 0.1)
+    }
+  }
+
+  /// An observer of the first session leaves no live session, then starts a lifecycle record and
+  /// waits for it, like an observer that needs the thread where the record waits.
+  private func assertAPassiveRecordDoesNotWaitForTheFirstAccess(
+    configuration: SessionConfig,
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    observerFirst: @escaping @Sendable (SessionManager) -> Void
+  ) {
+    SessionStore.teardown()
+    let manager = SessionManager(configuration: configuration)
+    let box = SessionBox()
+    let observed = ObserverResult()
+    let passive = DispatchGroup()
+    let token = NotificationCenter.default.addObserver(forName: SessionEventNotification, object: nil, queue: nil) { _ in
+      observerFirst(manager)
+      DispatchQueue.global().async(group: passive) {
+        box.append(manager.sessionForPassiveAttribution(startsFirstSession: true))
+      }
+      observed.append(passive.wait(timeout: .now() + 1))
+    }
+    defer { NotificationCenter.default.removeObserver(token) }
+
+    let access = DispatchGroup()
+    DispatchQueue.global().async(group: access) { _ = manager.getSession() }
+
+    XCTAssertEqual(access.wait(timeout: .now() + 3), .success, file: file, line: line)
+    XCTAssertEqual(passive.wait(timeout: .now() + 2), .success, file: file, line: line)
+    XCTAssertEqual(observed.results, [.success], file: file, line: line)
+    XCTAssertEqual(box.sessions.count, 1, file: file, line: line)
+    XCTAssertNil(box.sessions.first ?? nil, file: file, line: line)
   }
 
   /// Asks for a lifecycle record's session from inside its sampling decision.
