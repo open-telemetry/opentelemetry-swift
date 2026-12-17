@@ -190,10 +190,11 @@ final class SessionStore: @unchecked Sendable {
   }
 
   deinit {
-    lock.withLock {
-      saveTimer?.invalidate()
-      saveTimer = nil
+    let timer: Timer? = lock.withLock {
+      defer { saveTimer = nil }
+      return saveTimer
     }
+    Self.invalidateOnMain(timer)
   }
 
   static func scheduleSave(session: Session) {
@@ -349,7 +350,7 @@ final class SessionStore: @unchecked Sendable {
       isPersistenceRequested = true
       return timer
     }
-    timerToInvalidate?.invalidate()
+    Self.invalidateOnMain(timerToInvalidate)
   }
 
   func teardown() {
@@ -369,7 +370,7 @@ final class SessionStore: @unchecked Sendable {
       followUpsAwaitingPersistence = []
       return (timer, followUps)
     }
-    timer?.invalidate()
+    Self.invalidateOnMain(timer)
     _ = persistence.clear()
     if let userDefaultsPersistence = persistence as? UserDefaultsSessionPersistence {
       userDefaultsPersistence.clearLegacySession()
@@ -441,7 +442,7 @@ final class SessionStore: @unchecked Sendable {
       let (timerToInvalidate, timerToSchedule) = lock.withLock {
         locked_recordResult(of: change, isPersisted: isPersisted)
       }
-      timerToInvalidate?.invalidate()
+      Self.invalidateOnMain(timerToInvalidate)
       scheduleTimerOnMainIfNeeded(timerToSchedule)
     }
   }
@@ -560,8 +561,11 @@ final class SessionStore: @unchecked Sendable {
     }
   }
 
-  private func savePendingSession() {
+  /// Runs when the retry timer fires. A timer this store has already replaced or stopped does
+  /// nothing: it is stopped on the main thread, so it can still fire once before that happens.
+  private func savePendingSession(firedBy timer: Timer) {
     lock.withLock {
+      guard saveTimer === timer else { return }
       guard isClearPending || (pendingSession != nil && previousSavedSession != pendingSession) else { return }
       isPersistenceRequested = true
     }
@@ -571,8 +575,8 @@ final class SessionStore: @unchecked Sendable {
   /// Creates the retry timer while `lock` is held, if this store does not already own one.
   private func locked_makeSaveTimerIfNeeded() -> Timer? {
     guard saveTimer == nil else { return nil }
-    let timer = Timer(timeInterval: saveInterval, repeats: true) { [weak self] _ in
-      self?.savePendingSession()
+    let timer = Timer(timeInterval: saveInterval, repeats: true) { [weak self] timer in
+      self?.savePendingSession(firedBy: timer)
     }
     saveTimer = timer
     return timer
@@ -591,6 +595,19 @@ final class SessionStore: @unchecked Sendable {
           return
         }
         weakSelf.scheduleTimerIfCurrent(timerRef)
+      }
+    }
+  }
+
+  /// Stops a timer on the main thread, whose run loop it was added to, as `Timer` requires.
+  private static func invalidateOnMain(_ timer: Timer?) {
+    guard let timer else { return }
+    if Thread.isMainThread {
+      timer.invalidate()
+    } else {
+      nonisolated(unsafe) let timerRef = timer
+      DispatchQueue.main.async {
+        timerRef.invalidate()
       }
     }
   }

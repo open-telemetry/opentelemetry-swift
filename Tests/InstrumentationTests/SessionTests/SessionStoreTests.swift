@@ -552,6 +552,28 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(record.session.value, migratedSession)
   }
 
+  func testTeardownOffTheMainThreadStopsTheRetryTimer() {
+    let persistence = ToggleSessionPersistence(acceptsWrites: false)
+    let store = SessionStore(persistence: persistence, saveInterval: 0.01)
+    store.saveImmediately(session: Session(id: "retry-session", expireTime: Date(timeIntervalSinceNow: 1800)))
+    let tornDown = expectation(description: "Tore the store down off the main thread")
+    DispatchQueue.global().async {
+      store.teardown()
+      tornDown.fulfill()
+    }
+    wait(for: [tornDown], timeout: 1)
+
+    let writesAfterTeardown = ConcurrentCounter()
+    persistence.onWrite = { _ in writesAfterTeardown.increment() }
+    persistence.acceptsWrites = true
+    let retryDeadline = expectation(description: "Passed the retry deadline")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { retryDeadline.fulfill() }
+    wait(for: [retryDeadline], timeout: 1)
+
+    XCTAssertEqual(writesAfterTeardown.value, 0)
+    XCTAssertNil(persistence.read())
+  }
+
   func testClearCancelsPendingSamplingMigration() throws {
     let persistence = ToggleSessionPersistence(acceptsWrites: true)
     XCTAssertTrue(persistence.write(SessionPersistenceFixtures.versionOne))
