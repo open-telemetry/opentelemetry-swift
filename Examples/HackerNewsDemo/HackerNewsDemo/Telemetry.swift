@@ -188,12 +188,6 @@ enum Telemetry {
       MincoreLaunchInstrumentation.install()
     }
 
-    // Installed once the logger provider is registered, and in didFinishLaunching, so the starting
-    // state is read before the scene connects and every change after it is observed. Before
-    // IntegrationTestScenario.run, so its observers run ahead of the scenario's marker observers,
-    // one of which blocks the main thread in app-start-late-install.
-    AppLifecycleInstrumentation.install()
-
     // Installed after the providers are registered, because the first screen appears right
     // after this returns. Swizzling UIViewController reports the UIKit screens; the Settings
     // tab is SwiftUI and reports itself through .otelScreen in SettingsView.
@@ -213,6 +207,15 @@ enum Telemetry {
       },
       semanticConvention: TelemetryConfig.httpSemanticConvention
     ))
+
+    // Installed in didFinishLaunching, so the starting state is read before the scene connects and
+    // every change after it is observed, and before IntegrationTestScenario.run, so its observers
+    // run ahead of the scenario's marker observers, one of which blocks the main thread in
+    // app-start-late-install. Installed last because every lifecycle record counts as session
+    // activity until #1383: recorded before the slower installs above, the starting state could
+    // start a session that the 2 s timeout of the `main` integration launch ends before the
+    // scenario starts.
+    AppLifecycleInstrumentation.install()
 
     // TODO: no app hang instrumentation
     // TODO: no UIKit/SwiftUI view instrumentation
