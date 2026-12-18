@@ -100,7 +100,10 @@ final class AppLifecycleTests: XCTestCase {
   }
 
   // Every `foreground`, `active` and `background` after the starting state is the notification the
-  // app's own marker observed, one for one and at the same time.
+  // app's own marker observed, one for one and at the same time. Only changes up to the completion
+  // marker are compared: the runner ends a launch a few seconds after it, and spans and logs are
+  // exported in separate batches, so a later change can arrive as a marker without its event, as
+  // when a slow launch connects its scene after a short scenario has completed.
   func testEachChangeIsSentWhenItsNotificationIsPosted() {
     let pairs: [(State, String)] = [
       (.foreground, Scenario.foregroundSpanName),
@@ -108,10 +111,14 @@ final class AppLifecycleTests: XCTestCase {
       (.background, Scenario.backgroundSpanName)
     ]
     for launch in Self.launches {
-      let changes = events(in: launch).dropFirst()
+      guard let completion = markers(Scenario.completionSpanName, in: launch).first else {
+        XCTFail("\(launch): no completion marker")
+        continue
+      }
+      let changes = events(in: launch).dropFirst().filter { $0.timeUnixNano <= completion }
       for (state, marker) in pairs {
         let sent = changes.filter { $0.attributes.string(Self.stateKey) == state.description }.map(\.timeUnixNano)
-        let observed = markers(marker, in: launch)
+        let observed = markers(marker, in: launch).filter { $0 <= completion }
         XCTAssertEqual(sent.count, observed.count, "\(launch): \(state) events and \(marker) markers")
         for (time, markerTime) in zip(sent, observed) {
           assertDiffer(time, from: markerTime, byAtMost: Self.notificationTolerance,
