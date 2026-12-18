@@ -25,6 +25,20 @@ extension FederatedSemanticConventions {
     case cpuAvailableTime = "process.cpu.available_time"
 
     /**
+     The number of processors available to the process.
+
+      - Examples:
+      ```
+      attributes[FederatedSemanticConventions.Process.cpuCount.rawValue] = 6
+      ```
+
+     - Note: On Apple platforms, `ProcessInfo.activeProcessorCount`. The same count as the `jvm.cpu.count` and `dotnet.process.cpu.count` metrics. Upstream has no attribute for it.
+
+     - Requires: Value type should be `Int`
+    */
+    case cpuCount = "process.cpu.count"
+
+    /**
      The CPU time the process used, in seconds, behind `process.cpu.utilization`.
 
       - Examples:
@@ -52,6 +66,20 @@ extension FederatedSemanticConventions {
      - Requires: Value type should be `Double`
     */
     case cpuUtilization = "process.cpu.utilization"
+
+    /**
+     Which platform measure `process.memory.usage` is.
+
+      - Examples:
+      ```
+      attributes[FederatedSemanticConventions.Process.memoryBasis.rawValue] = "phys_footprint"
+      ```
+
+     - Note: `phys_footprint` on Apple platforms: the task's physical footprint. Other SDKs may report another measure, such as `rss` for resident set size, so consumers compare memory only between events with the same basis.
+
+     - Requires: Value type should be `String`
+    */
+    case memoryBasis = "process.memory.basis"
 
     /**
      The physical memory the process uses, in bytes.

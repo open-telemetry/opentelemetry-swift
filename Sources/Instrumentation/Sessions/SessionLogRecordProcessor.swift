@@ -38,7 +38,10 @@ public class SessionLogRecordProcessor: LogRecordProcessor {
     // session.previous_id from the current session would attach the wrong
     // session's predecessor.
     if logRecord.attributes[SemanticConventions.Session.id.rawValue] == nil {
-      guard let session = sessionManager.sessionForSignalAttribution() else {
+      let session = SessionConstants.isPassive(logRecord)
+        ? sessionManager.sessionForPassiveAttribution()
+        : sessionManager.sessionForSignalAttribution()
+      guard let session else {
         nextProcessor.onEmit(logRecord: enhancedRecord)
         return
       }
