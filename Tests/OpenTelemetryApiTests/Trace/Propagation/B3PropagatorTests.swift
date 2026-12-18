@@ -107,6 +107,18 @@ class B3PropagatorTests: XCTestCase {
     XCTAssertNil(b3Propagator.extract(carrier: invalidHeaders, getter: getter))
   }
 
+  func testExtract_EmptySpanIdValues() {
+    struct EmptySpanIdGetter: Getter {
+      func get(carrier: [String: String], key: String) -> [String]? {
+        key == B3Propagator.spanIdHeader ? [] : carrier[key].map { [$0] }
+      }
+    }
+
+    let carrier = [B3Propagator.traceIdHeader: traceIdHexString,
+                   B3Propagator.sampledHeader: B3Propagator.trueInt]
+    XCTAssertNil(b3Propagator.extract(carrier: carrier, getter: EmptySpanIdGetter()))
+  }
+
   func testExtract_InvalidSpanId() {
     var invalidHeaders = [String: String]()
     invalidHeaders[B3Propagator.traceIdHeader] = traceIdHexString
@@ -114,6 +126,13 @@ class B3PropagatorTests: XCTestCase {
     invalidHeaders[B3Propagator.sampledHeader] = B3Propagator.trueInt
 
     XCTAssertNil(b3Propagator.extract(carrier: invalidHeaders, getter: getter))
+  }
+
+  func testExtract_ShortSpanId() {
+    let carrier = [B3Propagator.traceIdHeader: traceIdHexString,
+                   B3Propagator.spanIdHeader: String(spanIdHexString.dropLast()),
+                   B3Propagator.sampledHeader: B3Propagator.trueInt]
+    XCTAssertNil(b3Propagator.extract(carrier: carrier, getter: getter))
   }
 
   func testExtract_InvalidSpanId_Size() {
@@ -189,6 +208,11 @@ class B3PropagatorTests: XCTestCase {
     var invalidHeaders = [String: String]()
     invalidHeaders[B3Propagator.combinedHeader] = "\(traceIdHexString)-abcdefghijklmnop-\(B3Propagator.falseInt)"
     XCTAssertNil(singleHeaderB3Propagator.extract(carrier: invalidHeaders, getter: getter))
+  }
+
+  func testExtract_ShortSpanId_SingleHeader() {
+    let carrier = [B3Propagator.combinedHeader: "\(traceIdHexString)-\(spanIdHexString.dropLast())-\(B3Propagator.trueInt)"]
+    XCTAssertNil(singleHeaderB3Propagator.extract(carrier: carrier, getter: getter))
   }
 
   func testExtract_InvalidSpanId_Size_SingleHeader() {

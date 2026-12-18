@@ -30,6 +30,16 @@ final class SpanIdTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(SpanId(fromHexString: "ff00000000000041"), second)
   }
 
+  func testFromHexString_ShortInput() {
+    XCTAssertEqual(SpanId(fromHexString: String(first.hexString.dropLast())), .invalid)
+    XCTAssertEqual(SpanId(fromHexString: first.hexString, withOffset: 1), .invalid)
+  }
+
+  func testFromHexString_InvalidOffset() {
+    XCTAssertEqual(SpanId(fromHexString: first.hexString, withOffset: -1), .invalid)
+    XCTAssertEqual(SpanId(fromHexString: first.hexString, withOffset: .max), .invalid)
+  }
+
   func testFromHexString_WithOffset() {
     XCTAssertEqual(SpanId(fromHexString: "XX0000000000000000AA", withOffset: 2), SpanId.invalid)
     XCTAssertEqual(SpanId(fromHexString: "YY0000000000000061BB", withOffset: 2), first)
@@ -78,6 +88,8 @@ final class SpanIdTests: XCTestCase, @unchecked Sendable {
   static let allTests = [
     ("testIsValid", testIsValid),
     ("testFromHexString", testFromHexString),
+    ("testFromHexString_ShortInput", testFromHexString_ShortInput),
+    ("testFromHexString_InvalidOffset", testFromHexString_InvalidOffset),
     ("testToHexString", testToHexString),
     ("testToHexString", testToHexString),
     ("testSpanId_CompareTo", testSpanId_CompareTo),
