@@ -20,11 +20,12 @@ public enum SessionSamplingDecision: String, Codable, Sendable {
 public protocol SessionSampler: Sendable {
   /// Returns the decision for a newly generated session identifier.
   ///
-  /// The callback runs without a session-manager or persistence lock held. Other callers that need
-  /// the new session wait for this decision so telemetry is not assigned to a partially initialized
-  /// session. Implementations should return promptly, must not perform network or other unbounded
-  /// work, and must not call session APIs that create or reset sessions. Telemetry emitted directly
-  /// by this callback cannot carry the new session decision because it does not exist yet.
+  /// The callback runs without a lock that guards session state or persistence. Other callers that
+  /// need the new session wait for this decision so telemetry is not assigned to a partially
+  /// initialized session. Implementations should return promptly, must not perform network or other
+  /// unbounded work, must not call session APIs that create, reset or end sessions, and must not
+  /// wait for work on other threads, which may be waiting for this decision. Telemetry emitted
+  /// directly by this callback cannot carry the new session decision because it does not exist yet.
   func samplingDecision(for sessionId: String) -> SessionSamplingDecision
 }
 

@@ -43,11 +43,14 @@ enum IntegrationTestScenario {
   // Optional for the crash-report launch: the KSCrash report style used to format the stored crash.
   // One of `reportStyles`' keys; without it the default style is used.
   static let reportStyleArgument = "--reportStyle"
+  // The `app.vitals` window, in seconds. Periodic events are off in integration launches without it,
+  // so their logs don't keep a session from timing out.
+  static let vitalsEventIntervalArgument = "--vitalsEventInterval"
   static let reportStyles: [String: AppleReportStyle] = [
     "unsymbolicated": .unsymbolicated,
     "partially-symbolicated": .partiallySymbolicated,
     "symbolicated-side-by-side": .symbolicatedSideBySide,
-    "symbolicated": .symbolicated,
+    "symbolicated": .symbolicated
   ]
 
   static let scope = "HackerNewsDemo.IntegrationTest"
@@ -132,6 +135,11 @@ enum IntegrationTestScenario {
     // The simulator shares the Mac's page cache, so the type isn't predictable, but it must agree
     // with the span's sampled pages.
     case appStartMincore = "app-start-mincore"
+    // Periodic `app.vitals` events in three-second windows, with a busy thread in the first ones.
+    case vitals
+    // The same as `vitals`, with a session that times out after a few seconds, to check that the periodic events
+    // neither start nor extend a session.
+    case vitalsSession = "vitals-session"
     // Drives a UIKit flow presented over the SwiftUI Settings tab, then a SwiftUI navigation stack
     // presented over it, through every navigation type each front end detects. See
     // ScreenNavigationScenario for the steps.
@@ -187,6 +195,10 @@ enum IntegrationTestScenario {
       builder.with(restorePersistedSession: restore)
     }
     return builder.build()
+  }
+
+  static var vitalsEventInterval: TimeInterval? {
+    value(after: vitalsEventIntervalArgument).flatMap(TimeInterval.init)
   }
 
   // KSCrash's default monitors, minus Termination and Watchdog. The runner kills the app at the end
@@ -253,6 +265,16 @@ enum IntegrationTestScenario {
         runLogLimits(tracer: tracer)
         complete(tracer: tracer)
       }
+    case .vitals, .vitalsSession:
+      DispatchQueue.global().async {
+        // Busy across the first two windows, so they show CPU use well above zero, then idle
+        // long enough for both to end, even with a slow launch and late timers.
+        let busyUntil = Date().addingTimeInterval(5)
+        while Date() < busyUntil {}
+        Thread.sleep(forTimeInterval: 8)
+        span(tracer, probeSpanName).end()
+        complete(tracer: tracer)
+      }
     case .appStartBackground:
       signalReady(tracer: tracer, activations: 0)
     case .screenNavigation:
@@ -267,7 +289,7 @@ enum IntegrationTestScenario {
 
   // How many activations each app-start launch waits for before it completes.
   private static let appStartActivations: [Launch: Int] = [
-    .appStartResume: 2, .appStartLateInstall: 3, .appStartBackground: 1, .appStartUpdate: 1, .appStartReinstall: 1, .appStartMincore: 1,
+    .appStartResume: 2, .appStartLateInstall: 3, .appStartBackground: 1, .appStartUpdate: 1, .appStartReinstall: 1, .appStartMincore: 1
   ]
   // The activation the runner interrupts by moving the app to the background before its first
   // frame is displayed.

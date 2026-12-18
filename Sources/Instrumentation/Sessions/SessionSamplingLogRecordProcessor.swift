@@ -39,7 +39,12 @@ public final class SessionSamplingLogRecordProcessor: LogRecordProcessor {
       return
     }
 
-    guard let session = sessionManager.sessionForSignalAttribution(), session.samplingDecision.isSampled else { return }
+    // A record the SDK emits on a timer takes the active session's decision without refreshing it. Without an
+    // active session it has no decision to follow, so it is dropped, like any other record with no session.
+    let session = SessionConstants.isPassive(logRecord)
+      ? sessionManager.sessionForPassiveAttribution(startsFirstSession: SessionConstants.isPassiveLifecycleEvent(logRecord))
+      : sessionManager.sessionForSignalAttribution()
+    guard let session, session.samplingDecision.isSampled else { return }
     var record = logRecord
     record.setAttribute(key: SemanticConventions.Session.previousId.rawValue, value: nil)
     for (key, value) in session.samplingAttributes {

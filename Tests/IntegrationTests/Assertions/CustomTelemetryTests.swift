@@ -44,11 +44,16 @@ enum Scenario {
     case appStartUpdate = "app-start-update"
     case appStartReinstall = "app-start-reinstall"
     case appStartMincore = "app-start-mincore"
+    case vitals
+    case vitalsSession = "vitals-session"
     case screenNavigation = "screen-navigation"
   }
 
   // Session config the runner passes to each launch.
   static let maxLifetimeSeconds: TimeInterval = 3
+
+  // The `app.vitals` window the runner passes to the vitals launch.
+  static let vitalsEventIntervalSeconds: Double = 3
 }
 
 final class CustomTelemetryTests: XCTestCase {
