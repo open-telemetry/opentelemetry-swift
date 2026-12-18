@@ -167,6 +167,8 @@ final class SessionsConcurrencyTests: XCTestCase {
                             startTime: Date(timeIntervalSinceNow: -1))
       SessionEventInstrumentation.addSession(session: session, eventType: iteration.isMultiple(of: 2) ? .start : .end)
     }
+    // Events added while install() emitted the queue are emitted on the follow-up queue.
+    SessionEventInstrumentation.followUpQueue.sync {}
 
     XCTAssertTrue(SessionEventInstrumentation.isApplied)
     XCTAssertTrue(SessionEventInstrumentation.queue.isEmpty)

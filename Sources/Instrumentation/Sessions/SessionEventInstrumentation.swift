@@ -34,7 +34,7 @@ public final class SessionEventInstrumentation: @unchecked Sendable {
     return OpenTelemetry.instance.loggerProvider.get(instrumentationScopeName: SessionEventInstrumentation.instrumentationKey)
   }
 
-  /// Guards `queue` and `isApplied` so `install()`, `addSession(session:eventType:)`,
+  /// Guards `queue`, `isApplied` and `isInstalling` so `install()`, `addSession(session:eventType:)`,
   /// and `processQueuedSessions()` can be invoked from different threads.
   private static let lock = NSLock()
   /// Queue for storing session events that were created before instrumentation was initialized.
@@ -61,29 +61,51 @@ public final class SessionEventInstrumentation: @unchecked Sendable {
   /// Flag to track if the instrumentation has been applied.
   /// Controls whether new sessions are queued or immediately processed via notifications.
   nonisolated(unsafe) static var isApplied = false
+  /// Whether the queue is being emitted. Events added meanwhile join the queue, so they are
+  /// emitted after the ones queued before them.
+  nonisolated(unsafe) private static var isInstalling = false
+  /// Emits the events added while `install()` emitted the queue, so its caller doesn't wait for
+  /// the export of events it didn't queue.
+  static let followUpQueue = DispatchQueue(label: "\(instrumentationKey).events")
+
+  /// Emits the session events queued before installation, then each new one as it is added. Events
+  /// added while the queue is emitted follow it in order on a private queue, so they and any added
+  /// until that queue is empty may be emitted after `install()` returns.
   public static func install() {
-    let shouldProcess: Bool = lock.withLock {
-      guard !isApplied else { return false }
-      isApplied = true
-      return true
+    let queued: [SessionEvent]? = lock.withLock {
+      guard !isApplied, !isInstalling else { return nil }
+      isInstalling = true
+      return takeQueue()
     }
-    if shouldProcess {
-      processQueuedSessions()
+    guard let queued else { return }
+    emit(queued)
+    if lock.withLock({ finishIfQueueIsEmpty() }) { return }
+    followUpQueue.async { processQueuedSessions() }
+  }
+
+  /// Emits the events added while `install()` emitted the queue, including those added while this
+  /// runs, and marks the instrumentation as applied once the queue is empty.
+  private static func processQueuedSessions() {
+    while let sessionEvents = lock.withLock({ finishIfQueueIsEmpty() ? nil : takeQueue() }) {
+      emit(sessionEvents)
     }
   }
 
-  /// Process any sessions that were queued before instrumentation was applied.
-  ///
-  /// This method is called during the `apply()` process to handle any sessions that
-  /// were created before the instrumentation was initialized. It creates log records
-  /// for all queued sessions and then clears the queue.
-  private static func processQueuedSessions() {
-    let sessionEvents: [SessionEvent] = lock.withLock {
-      let snapshot = queue
-      queue.removeAll()
-      return snapshot
-    }
+  /// Empties the queue and returns what it held. Call with `lock` held.
+  private static func takeQueue() -> [SessionEvent] {
+    defer { queue.removeAll() }
+    return queue
+  }
 
+  /// Marks the instrumentation as applied if the queue is empty. Call with `lock` held.
+  private static func finishIfQueueIsEmpty() -> Bool {
+    guard queue.isEmpty else { return false }
+    isApplied = true
+    isInstalling = false
+    return true
+  }
+
+  private static func emit(_ sessionEvents: [SessionEvent]) {
     for sessionEvent in sessionEvents {
       createSessionEvent(session: sessionEvent.session, eventType: sessionEvent.eventType)
     }
@@ -169,7 +191,8 @@ public final class SessionEventInstrumentation: @unchecked Sendable {
       }
       // SessionManager creates sessions before SessionEventInstrumentation is applied,
       // which the notification observer cannot see. So we need to keep the sessions in a queue.
-      if queue.count < maxQueueSize {
+      // While `install()` empties it, every event is kept, so none is dropped or emitted early.
+      if isInstalling || queue.count < maxQueueSize {
         queue.append(SessionEvent(session: session, eventType: eventType))
       }
       return false
