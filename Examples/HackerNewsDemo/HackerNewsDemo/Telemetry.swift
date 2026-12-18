@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import AppLifecycleInstrumentation
 import MincoreLaunchInstrumentation
 import Crash
 import Foundation
@@ -186,6 +187,12 @@ enum Telemetry {
     if !IntegrationTestScenario.installsAppLaunchLate {
       MincoreLaunchInstrumentation.install()
     }
+
+    // Installed once the logger provider is registered, and in didFinishLaunching, so the starting
+    // state is read before the scene connects and every change after it is observed. Before
+    // IntegrationTestScenario.run, so its observers run ahead of the scenario's marker observers,
+    // one of which blocks the main thread in app-start-late-install.
+    AppLifecycleInstrumentation.install()
 
     // Installed after the providers are registered, because the first screen appears right
     // after this returns. Swizzling UIViewController reports the UIKit screens; the Settings

@@ -35,3 +35,7 @@ Only `foreground` is the app coming back. The other states describe the app, not
 ## Delivery
 
 `background` and `terminate` are emitted as the app is about to be suspended or killed. A batch processor keeps them in memory until its next export, so they are sent when the app resumes in the same process, or lost if iOS ends the process while it is suspended. `terminate` is usually lost anyway: iOS doesn't call `willTerminate` for a suspended app. To send `background` before the app is suspended, flush the logger provider on `didEnterBackgroundNotification` inside a background task. With `PersistenceLogExporterDecorator`, a flushed batch that can't be sent yet is written to disk and can be sent after a relaunch.
+
+## Testing
+
+The unit tests run on macOS and, for the `applicationState` mapping, on the iOS simulator. The [integration tests](../../../Tests/IntegrationTests/README.md) install the instrumentation in the [HackerNews demo](../../../Examples/HackerNewsDemo/HackerNewsDemo/Telemetry.swift) and check its events in a cold start, a trip through the background and a background launch against the app's own observers of the same notifications.

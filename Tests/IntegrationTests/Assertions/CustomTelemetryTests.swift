@@ -26,6 +26,9 @@ enum Scenario {
   static let activeSpanName = "integration.test.did-become-active"
   static let backgroundSpanName = "integration.test.did-enter-background"
   static let taskRoleAttributeKey = "integration.test.task-role"
+  static func readySpanName(activations: Int) -> String {
+    "integration.test.ready-\(activations)"
+  }
 
   // One entry per app launch made by Scripts/run-integration-tests.sh.
   enum Launch: String {
