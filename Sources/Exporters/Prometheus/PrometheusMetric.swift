@@ -28,6 +28,7 @@ struct PrometheusMetric {
     if !description.isEmpty {
       output += "# HELP "
       output += name
+      output += " "
       output += PrometheusMetric.getSafeMetricDescription(description: description)
       output += "\n"
     }

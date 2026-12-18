@@ -115,6 +115,7 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
   func testWriteLongSumProducesCounterLines() {
     let exporter = exporterWith([[makeLongSumMetric()]])
     let out = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
+    XCTAssertTrue(out.contains("# HELP long_sum sum\n"))
     XCTAssertTrue(out.contains("# TYPE long_sum counter"))
     XCTAssertTrue(out.contains("long_sum{k=\"v\"}"))
   }
@@ -122,6 +123,7 @@ final class PrometheusExporterExtensionsCoverageTests: XCTestCase {
   func testWriteDoubleSumProducesCounter() {
     let exporter = exporterWith([[makeDoubleSumMetric()]])
     let out = PrometheusExporterExtensions.writeMetricsCollection(exporter: exporter)
+    XCTAssertFalse(out.contains("# HELP "))
     XCTAssertTrue(out.contains("# TYPE double_sum counter"))
     XCTAssertTrue(out.contains("double_sum{k=\"v\"}"))
   }
