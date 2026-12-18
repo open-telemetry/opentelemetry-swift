@@ -574,6 +574,23 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertNil(persistence.read())
   }
 
+  func testATimerTheStoreNoLongerOwnsDoesNothingWhenItFires() {
+    let persistence = ToggleSessionPersistence(acceptsWrites: true)
+    let store = SessionStore(persistence: persistence, saveInterval: 30)
+    store.saveImmediately(session: Session(id: "saved-session", expireTime: Date(timeIntervalSinceNow: 1800)))
+    XCTAssertNotNil(persistence.read())
+
+    // A clear is requested but not yet persisted by its caller, as SessionManager does under its lock.
+    store.requestClear()
+    let retiredTimer = Timer(timeInterval: 30, repeats: true) { _ in }
+    defer { retiredTimer.invalidate() }
+    store.savePendingSession(firedBy: retiredTimer)
+
+    XCTAssertNotNil(persistence.read(), "A timer the store no longer owns must not persist the requested clear")
+    store.persistRequestedChanges()
+    XCTAssertNil(persistence.read())
+  }
+
   func testClearCancelsPendingSamplingMigration() throws {
     let persistence = ToggleSessionPersistence(acceptsWrites: true)
     XCTAssertTrue(persistence.write(SessionPersistenceFixtures.versionOne))

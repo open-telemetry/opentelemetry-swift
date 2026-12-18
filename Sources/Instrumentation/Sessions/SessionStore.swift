@@ -563,12 +563,15 @@ final class SessionStore: @unchecked Sendable {
 
   /// Runs when the retry timer fires. A timer this store has already replaced or stopped does
   /// nothing: it is stopped on the main thread, so it can still fire once before that happens.
-  private func savePendingSession(firedBy timer: Timer) {
-    lock.withLock {
-      guard saveTimer === timer else { return }
-      guard isClearPending || (pendingSession != nil && previousSavedSession != pendingSession) else { return }
-      isPersistenceRequested = true
+  func savePendingSession(firedBy timer: Timer) {
+    let isCurrentTimer: Bool = lock.withLock {
+      guard saveTimer === timer else { return false }
+      if isClearPending || (pendingSession != nil && previousSavedSession != pendingSession) {
+        isPersistenceRequested = true
+      }
+      return true
     }
+    guard isCurrentTimer else { return }
     persistRequestedChanges()
   }
 
