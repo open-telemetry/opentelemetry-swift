@@ -20,10 +20,16 @@ let package = Package(
     .executableTarget(
       name: "IntegrationStatusServer",
       dependencies: [
+        "IntegrationShared",
         .product(name: "NIO", package: "swift-nio"),
         .product(name: "NIOHTTP1", package: "swift-nio")
       ],
       path: "StatusServer"
+    ),
+    // The list of launches and the status server's routes, which the demo app builds too.
+    .target(
+      name: "IntegrationShared",
+      path: "Shared"
     ),
     // The assertions decode the collector's output with the generated OTLP
     // structs from OpenTelemetryProtocolExporterCommon, reached through the
@@ -35,6 +41,7 @@ let package = Package(
     .testTarget(
       name: "IntegrationTests",
       dependencies: [
+        "IntegrationShared",
         .product(name: "OpenTelemetryProtocolExporterHTTP", package: "opentelemetry-swift"),
         .product(name: "MincoreLaunchInstrumentation", package: "opentelemetry-swift"),
         .product(name: "ScreenInstrumentation", package: "opentelemetry-swift")

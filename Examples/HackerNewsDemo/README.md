@@ -138,7 +138,8 @@ iOS 16 and later, like the app. Built and run on the iOS simulator; load tests o
 4. Click on load replies to fetch more replies, which will trigger additional HTTP requests
 5. Click on the arrow on the top right corner of each post to collapse an individual comment thread
 6. Click on username to navigate to UserView
-7. Click on the link to open the article in a browser
+7. Click on the link to open the article in an in-app web view
+8. Swipe the cards under the story, or tap the info button for the story's details in a SwiftUI sheet
 
 </td>
 <td width="300px" style="vertical-align: top;">

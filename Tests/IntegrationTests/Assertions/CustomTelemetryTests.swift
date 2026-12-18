@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import IntegrationShared
 import XCTest
 
 // Names mirror IntegrationTestScenario in Examples/HackerNewsDemo.
@@ -26,26 +27,15 @@ enum Scenario {
   static let activeSpanName = "integration.test.did-become-active"
   static let backgroundSpanName = "integration.test.did-enter-background"
   static let taskRoleAttributeKey = "integration.test.task-role"
+  static let scenarioFailedSpanName = "integration.test.scenario-failed"
+  static let failureReasonAttributeKey = "integration.test.failure-reason"
+  static let foregroundLogBody = "integration test foreground log"
+  static let backgroundLogBody = "integration test background log"
+  static let foregroundLogCount = 3
+  static let offlineSpanName = "integration.test.offline"
+  static let offlineSpanCount = 3
 
-  // One entry per app launch made by Scripts/run-integration-tests.sh.
-  enum Launch: String {
-    case main
-    case mainStable = "main-stable"
-    case maxLifetime = "max-lifetime"
-    case restoreFirst = "restore-first"
-    case restoreSecond = "restore-second"
-    case noRestore = "no-restore"
-    case crash
-    case crashReport = "crash-report"
-    case logLimits = "log-limits"
-    case appStartResume = "app-start-resume"
-    case appStartLateInstall = "app-start-late-install"
-    case appStartBackground = "app-start-background"
-    case appStartUpdate = "app-start-update"
-    case appStartReinstall = "app-start-reinstall"
-    case appStartMincore = "app-start-mincore"
-    case screenNavigation = "screen-navigation"
-  }
+  typealias Launch = IntegrationLaunch
 
   // Session config the runner passes to each launch.
   static let maxLifetimeSeconds: TimeInterval = 3

@@ -108,9 +108,11 @@ test-without-building-visionos:
 
 # Runs the whole suite under Thread Sanitizer with the concurrency stress
 # tests enabled (they are skipped in a normal `swift test`).
+# .github/tsan-suppressions.txt lists the reports it ignores; TSAN_OPTIONS from
+# the environment still apply.
 .PHONY: test-tsan
 test-tsan:
-	OTEL_CONCURRENCY_TESTS=1 TSAN_OPTIONS=suppressions=$(CURDIR)/.github/tsan-suppressions.txt swift test --enable-all-traits --sanitize=thread
+	OTEL_CONCURRENCY_TESTS=1 TSAN_OPTIONS="suppressions='$(CURDIR)/.github/tsan-suppressions.txt' $$TSAN_OPTIONS" swift test --enable-all-traits --sanitize=thread
 
 # Integration tests: runs Examples/HackerNewsDemo in the iOS simulator against a
 # local mock collector and asserts on the exported OTLP payloads.
