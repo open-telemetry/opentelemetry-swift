@@ -61,43 +61,53 @@ public final class SessionEventInstrumentation: @unchecked Sendable {
   /// Flag to track if the instrumentation has been applied.
   /// Controls whether new sessions are queued or immediately processed via notifications.
   nonisolated(unsafe) static var isApplied = false
-  /// Whether `install()` is emitting the queue. Events added meanwhile join the queue, so they are
+  /// Whether the queue is being emitted. Events added meanwhile join the queue, so they are
   /// emitted after the ones queued before them.
   nonisolated(unsafe) private static var isInstalling = false
+  /// Emits the events added while `install()` emitted the queue, so its caller doesn't wait for
+  /// the export of events it didn't queue.
+  static let followUpQueue = DispatchQueue(label: "\(instrumentationKey).events")
 
+  /// Emits the session events queued before installation, then each new one as it is added. Events
+  /// added while the queue is emitted follow it in order on a private queue, so they and any added
+  /// until that queue is empty may be emitted after `install()` returns.
   public static func install() {
-    let shouldProcess: Bool = lock.withLock {
-      guard !isApplied, !isInstalling else { return false }
+    let queued: [SessionEvent]? = lock.withLock {
+      guard !isApplied, !isInstalling else { return nil }
       isInstalling = true
-      return true
+      return takeQueue()
     }
-    if shouldProcess {
-      processQueuedSessions()
+    guard let queued else { return }
+    emit(queued)
+    if lock.withLock({ finishIfQueueIsEmpty() }) { return }
+    followUpQueue.async { processQueuedSessions() }
+  }
+
+  /// Emits the events added while `install()` emitted the queue, including those added while this
+  /// runs, and marks the instrumentation as applied once the queue is empty.
+  private static func processQueuedSessions() {
+    while let sessionEvents = lock.withLock({ finishIfQueueIsEmpty() ? nil : takeQueue() }) {
+      emit(sessionEvents)
     }
   }
 
-  /// Process any sessions that were queued before instrumentation was applied.
-  ///
-  /// This method is called during `install()` to handle any sessions that were created before the
-  /// instrumentation was initialized. It creates log records for all queued sessions, including
-  /// those added while it runs, and marks the instrumentation as applied once the queue is empty.
-  private static func processQueuedSessions() {
-    while true {
-      let sessionEvents: [SessionEvent] = lock.withLock {
-        guard !queue.isEmpty else {
-          isApplied = true
-          isInstalling = false
-          return []
-        }
-        let snapshot = queue
-        queue.removeAll()
-        return snapshot
-      }
-      guard !sessionEvents.isEmpty else { return }
+  /// Empties the queue and returns what it held. Call with `lock` held.
+  private static func takeQueue() -> [SessionEvent] {
+    defer { queue.removeAll() }
+    return queue
+  }
 
-      for sessionEvent in sessionEvents {
-        createSessionEvent(session: sessionEvent.session, eventType: sessionEvent.eventType)
-      }
+  /// Marks the instrumentation as applied if the queue is empty. Call with `lock` held.
+  private static func finishIfQueueIsEmpty() -> Bool {
+    guard queue.isEmpty else { return false }
+    isApplied = true
+    isInstalling = false
+    return true
+  }
+
+  private static func emit(_ sessionEvents: [SessionEvent]) {
+    for sessionEvent in sessionEvents {
+      createSessionEvent(session: sessionEvent.session, eventType: sessionEvent.eventType)
     }
   }
 
