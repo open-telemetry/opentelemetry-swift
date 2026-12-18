@@ -108,10 +108,9 @@ public struct SpanId: Equatable, Comparable, Hashable, CustomStringConvertible, 
   ///   - hex: the lowercase base16 representation.
   ///   - offset: srcOffset the offset in the buffer where the representation of the SpanId begins.
   public init(fromHexString hex: String, withOffset offset: Int = 0) {
-    let firstIndex = hex.index(hex.startIndex, offsetBy: offset)
-    let secondIndex = hex.index(firstIndex, offsetBy: 16)
-
-    guard hex.count >= 16 + offset,
+    guard offset >= 0,
+          let firstIndex = hex.index(hex.startIndex, offsetBy: offset, limitedBy: hex.endIndex),
+          let secondIndex = hex.index(firstIndex, offsetBy: 16, limitedBy: hex.endIndex),
           let id = UInt64(hex[firstIndex ..< secondIndex], radix: 16) else {
       self.init()
       return
