@@ -11,10 +11,10 @@ import OpenTelemetryApi
 
 /// Emits the OpenTelemetry `device.app.lifecycle` event with `ios.app.state` as the app moves
 /// through its UIKit lifecycle: once for the state the app is in when the instrumentation starts,
-/// then once for each change.
+/// if it is active or in the background, then once for each change.
 ///
 /// The states follow the app-level `UIApplication` notifications, which sum up the app's scenes.
-/// A notification that repeats the last state sends nothing. Each event is at least 1 ms after the
+/// A notification that repeats the last state this instance emitted sends nothing. Each event is at least 1 ms after the
 /// previous one, so changes posted in the same millisecond, as when the device locks, keep their
 /// order. Nothing is emitted in an app
 /// extension, or on platforms other than iOS and iPadOS.
@@ -60,7 +60,9 @@ public final class AppLifecycleInstrumentation: @unchecked Sendable {
   private var isStopped = false
 
   /// Creates an instrumentation that emits through the logger provider registered when each event
-  /// is emitted. Call `start()` to begin.
+  /// is emitted. Call `start()` to begin. An instance starts once: after `stop()`, create a new one.
+  /// For the shared instance, call `uninstall()`, then `install()`. A new instance emits its starting
+  /// state again, even if it repeats the last state the previous one emitted.
   public convenience init() {
     self.init(
       notificationCenter: .default,
@@ -111,7 +113,7 @@ public final class AppLifecycleInstrumentation: @unchecked Sendable {
 
   /// Observes the lifecycle notifications and emits the starting state. The observers are added
   /// and the state is read in one step on the main thread, where UIKit posts the notifications, so
-  /// no change falls between them. Calling it again does nothing.
+  /// no change falls between them. Calling it again, including after `stop()`, does nothing.
   public func start() {
     let isFirstStart: Bool = lock.withLock {
       defer { isStarting = true }
@@ -126,7 +128,7 @@ public final class AppLifecycleInstrumentation: @unchecked Sendable {
   }
 
   /// Removes the observers. Nothing is emitted once it returns: an event being emitted on another
-  /// thread finishes first.
+  /// thread finishes first. The instance can't be started again.
   public func stop() {
     let removed: [NSObjectProtocol] = lock.withLock {
       isStopped = true
@@ -176,7 +178,7 @@ public final class AppLifecycleInstrumentation: @unchecked Sendable {
     }
   }
 
-  /// Emits `state` unless it repeats the last state emitted in this process.
+  /// Emits `state` unless it repeats the last state this instance emitted.
   func record(_ state: State, at time: Date) {
     lock.withLock {
       guard !isStopped, state != lastState else { return }
@@ -223,7 +225,7 @@ public final class AppLifecycleInstrumentation: @unchecked Sendable {
 
     @MainActor static let launchNotification: Notification.Name? = UIApplication.didFinishLaunchingNotification
 
-    /// The current state from `applicationState`, or nil before the app exists or in an app
+    /// The starting state from `applicationState`, or nil before the app exists or in an app
     /// extension. `UIApplication.shared` is unavailable in extensions, so it is looked up
     /// dynamically.
     @MainActor
@@ -232,10 +234,17 @@ public final class AppLifecycleInstrumentation: @unchecked Sendable {
             let application = UIApplication.value(forKeyPath: #keyPath(UIApplication.shared)) as? UIApplication else {
         return nil
       }
-      switch application.applicationState {
+      return startingState(for: application.applicationState)
+    }
+
+    /// `.inactive` gives none: `inactive` is the `willResignActive` value, and an app without scenes
+    /// is inactive at launch until it first becomes active. Its first event is then the next change,
+    /// usually `active`. A scene-based app, including every SwiftUI app, reads `.background` at launch.
+    static func startingState(for applicationState: UIApplication.State) -> State? {
+      switch applicationState {
       case .active: return .active
-      case .inactive: return .inactive
       case .background: return .background
+      case .inactive: return nil
       @unknown default: return nil
       }
     }

@@ -13,7 +13,7 @@ AppLifecycleInstrumentation.install()
 
 ## When it emits
 
-- **Once for the starting state**, read from `UIApplication.applicationState`: `active`, `inactive` or `background`. When the instrumentation starts before `UIApplication.shared` exists, for example in a SwiftUI `App` initializer, the state is read once the app has finished launching.
+- **Once for the starting state**, read from `UIApplication.applicationState`: `active` or `background`. An app that is `.inactive` gets no starting state, since `inactive` means `willResignActive`; the next change is the first event. A foreground cold start of a scene-based app, including every SwiftUI app, starts `background`, then `foreground`, `active`. An app without scenes is inactive at launch, so it sends no starting state, then `active`. When the instrumentation starts before `UIApplication.shared` exists, for example in a SwiftUI `App` initializer, the state is read once the app has finished launching.
 - **Then once per change**, from the app-level notifications:
 
 | `ios.app.state` | Notification |
@@ -24,7 +24,7 @@ AppLifecycleInstrumentation.install()
 | `background` | `UIApplication.didEnterBackgroundNotification` |
 | `terminate` | `UIApplication.willTerminateNotification` |
 
-A notification that repeats the last state sends nothing. Nothing is emitted in an app extension or on other platforms.
+A notification that repeats the last state sends nothing. After `uninstall()` and `install()`, the new instance emits its starting state again. Nothing is emitted in an app extension or on other platforms.
 
 Each record is a log record in the `io.opentelemetry.app_lifecycle` scope, with event name `device.app.lifecycle`, the one attribute and no body. Its timestamp is the time the notification was observed.
 

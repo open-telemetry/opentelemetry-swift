@@ -7,6 +7,9 @@
 import OpenTelemetryApi
 @testable import OpenTelemetrySdk
 import XCTest
+#if os(iOS) && !targetEnvironment(macCatalyst)
+  import UIKit
+#endif
 
 final class AppLifecycleInstrumentationTests: XCTestCase {
   private typealias State = AppLifecycleInstrumentation.State
@@ -40,16 +43,17 @@ final class AppLifecycleInstrumentationTests: XCTestCase {
   @MainActor
   func testItEmitsTheStartingStateThenEachChange() {
     let recorder = Recorder()
-    let instrumentation = makeInstrumentation(initial: .inactive, recorder: recorder)
+    let instrumentation = makeInstrumentation(initial: .background, recorder: recorder)
     instrumentation.start()
 
+    post(.foreground)
     post(.active)
     post(.inactive)
     post(.background)
     post(.foreground)
     post(.active)
 
-    XCTAssertEqual(recorder.states, [.inactive, .active, .inactive, .background, .foreground, .active])
+    XCTAssertEqual(recorder.states, [.background, .foreground, .active, .inactive, .background, .foreground, .active])
     instrumentation.stop()
   }
 
@@ -107,7 +111,8 @@ final class AppLifecycleInstrumentationTests: XCTestCase {
     }
   }
 
-  /// A SwiftUI app can start the instrumentation before `UIApplication.shared` exists.
+  /// A SwiftUI app can start the instrumentation before `UIApplication.shared` exists. It reads
+  /// `.background` once launched, before its scene comes to the foreground.
   @MainActor
   func testTheStartingStateIsReadAtLaunchWhenTheAppDoesNotExistYet() {
     let recorder = Recorder()
@@ -124,12 +129,13 @@ final class AppLifecycleInstrumentationTests: XCTestCase {
     instrumentation.start()
     XCTAssertEqual(recorder.states, [])
 
-    box.state = .inactive
+    box.state = .background
     center.post(name: launch, object: nil)
+    post(.foreground)
     post(.active)
     center.post(name: launch, object: nil)
 
-    XCTAssertEqual(recorder.states, [.inactive, .active])
+    XCTAssertEqual(recorder.states, [.background, .foreground, .active])
     instrumentation.stop()
   }
 
@@ -260,4 +266,59 @@ final class AppLifecycleInstrumentationTests: XCTestCase {
     XCTAssertEqual(record?.timestamp, Date(timeIntervalSince1970: 10))
     XCTAssertNil(record?.body)
   }
+
+  /// With no starting state, as for an app without scenes at launch, the next change is the first event.
+  @MainActor
+  func testAnAppWithNoStartingStateStartsWithTheNextChange() {
+    let recorder = Recorder()
+    let names = self.names
+    let launch = Notification.Name("test.lifecycle.launch")
+    let instrumentation = AppLifecycleInstrumentation(
+      notificationCenter: center,
+      notifications: { names },
+      launchNotification: { launch },
+      readState: { nil },
+      emit: { state, _ in recorder.append(state) }
+    )
+    instrumentation.start()
+    center.post(name: launch, object: nil)
+    post(.active)
+
+    XCTAssertEqual(recorder.states, [.active])
+    instrumentation.stop()
+  }
+
+  @MainActor
+  func testStartingAfterStopDoesNothing() {
+    let recorder = Recorder()
+    let reads = Counter()
+    let names = self.names
+    let instrumentation = AppLifecycleInstrumentation(
+      notificationCenter: center,
+      notifications: { names },
+      readState: {
+        reads.increment()
+        return .active
+      },
+      emit: { state, _ in recorder.append(state) }
+    )
+
+    instrumentation.start()
+    instrumentation.stop()
+    instrumentation.start()
+    post(.inactive)
+
+    XCTAssertEqual(reads.count, 1)
+    XCTAssertEqual(recorder.states, [.active])
+  }
+
+  #if os(iOS) && !targetEnvironment(macCatalyst)
+    /// An app without scenes reads `.inactive` at launch, until it first becomes active. That isn't the
+    /// `inactive` that `willResignActive` means, so it gives no starting state.
+    func testOnlyActiveAndBackgroundAreStartingStates() {
+      XCTAssertEqual(AppLifecycleInstrumentation.startingState(for: .active), .active)
+      XCTAssertEqual(AppLifecycleInstrumentation.startingState(for: .background), .background)
+      XCTAssertNil(AppLifecycleInstrumentation.startingState(for: .inactive))
+    }
+  #endif
 }
