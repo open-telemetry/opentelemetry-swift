@@ -16,6 +16,7 @@
 		DB286F4E2EC3007300F39808 /* ResourceExtension in Frameworks */ = {isa = PBXBuildFile; productRef = DB286F4D2EC3007300F39808 /* ResourceExtension */; };
 		DB286F502EC3007300F39808 /* Crash in Frameworks */ = {isa = PBXBuildFile; productRef = DB286F4F2EC3007300F39808 /* Crash */; };
 		DB286F542EC3007300F39808 /* MincoreLaunchInstrumentation in Frameworks */ = {isa = PBXBuildFile; productRef = DB286F532EC3007300F39808 /* MincoreLaunchInstrumentation */; };
+		DB2870A12ED2000000F39808 /* AppLifecycleInstrumentation in Frameworks */ = {isa = PBXBuildFile; productRef = DB2870A02ED2000000F39808 /* AppLifecycleInstrumentation */; };
 		DB286F562EC3007300F39808 /* SwiftProtobuf in Frameworks */ = {isa = PBXBuildFile; productRef = DB286F552EC3007300F39808 /* SwiftProtobuf */; };
 /* End PBXBuildFile section */
 
@@ -61,6 +62,7 @@
 				DB286F4E2EC3007300F39808 /* ResourceExtension in Frameworks */,
 				DB286F502EC3007300F39808 /* Crash in Frameworks */,
 				DB286F542EC3007300F39808 /* MincoreLaunchInstrumentation in Frameworks */,
+				DB2870A12ED2000000F39808 /* AppLifecycleInstrumentation in Frameworks */,
 				DB286F562EC3007300F39808 /* SwiftProtobuf in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -130,6 +132,7 @@
 				DB286F4D2EC3007300F39808 /* ResourceExtension */,
 				DB286F4F2EC3007300F39808 /* Crash */,
 				DB286F532EC3007300F39808 /* MincoreLaunchInstrumentation */,
+				DB2870A02ED2000000F39808 /* AppLifecycleInstrumentation */,
 				DB286F552EC3007300F39808 /* SwiftProtobuf */,
 			);
 			productName = HackerNewsDemo;
@@ -573,6 +576,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 5E6803F12E1306FC00D1DBD3 /* XCLocalSwiftPackageReference "../.." */;
 			productName = MincoreLaunchInstrumentation;
+		};
+		DB2870A02ED2000000F39808 /* AppLifecycleInstrumentation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5E6803F12E1306FC00D1DBD3 /* XCLocalSwiftPackageReference "../.." */;
+			productName = AppLifecycleInstrumentation;
 		};
 		DB286F552EC3007300F39808 /* SwiftProtobuf */ = {
 			isa = XCSwiftPackageProductDependency;

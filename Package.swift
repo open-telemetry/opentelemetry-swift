@@ -621,6 +621,7 @@ extension Package {
         .library(name: "SignPostIntegration", targets: ["SignPostIntegration"]),
         .library(name: "ResourceExtension", targets: ["ResourceExtension"]),
         .library(name: "Vitals", targets: ["Vitals"]),
+        .library(name: "AppLifecycleInstrumentation", targets: ["AppLifecycleInstrumentation"]),
         .library(
           name: "MetricKitInstrumentation",
           targets: ["MetricKitInstrumentation"]
@@ -834,6 +835,22 @@ extension Package {
           ],
           path: "Sources/Instrumentation/Vitals",
           exclude: ["README.md", "img"]
+        ),
+        .target(
+          name: "AppLifecycleInstrumentation",
+          dependencies: [
+            "OpenTelemetryApi",
+          ],
+          path: "Sources/Instrumentation/AppLifecycle",
+          exclude: ["README.md"]
+        ),
+        .testTarget(
+          name: "AppLifecycleInstrumentationTests",
+          dependencies: [
+            "AppLifecycleInstrumentation",
+            "OpenTelemetrySdk",
+          ],
+          path: "Tests/InstrumentationTests/AppLifecycleTests"
         ),
         .testTarget(
           name: "VitalsTests",

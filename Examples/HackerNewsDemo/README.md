@@ -16,6 +16,7 @@ Instrumentation used from this repo:
 - `Vitals` - `process.cpu.utilization` with its numerator and denominator, `process.memory.usage` and, on a device, `hw.battery.charge`, with `thread.id` and `thread.is_main`, on every span and log except the launch spans and crash reports, which are about an earlier time
 - `ResourceExtension` - device/OS/process/app resource attributes
 - `Crash` - KSCrash crash reports, sent as `device.crash` logs on the next launch with the session the crash happened in
+- `AppLifecycleInstrumentation` - a `device.app.lifecycle` event with `ios.app.state` at launch and on every app state change
 - `MincoreLaunchInstrumentation` - an `app.start` span for every launch (`app.start.type` = `cold`, `warm` or `prewarmed`) and an `app.resume` span for every resume, each with a child span per phase, ending at the first frame
 - `OpenTelemetryProtocolExporterHTTP` - OTLP/HTTP trace and log export
 

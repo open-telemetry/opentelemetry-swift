@@ -66,9 +66,9 @@ enum IntegrationTestScenario {
   static let probeSpanName = "integration.test.probe"
   static let logLimitsScope = "HackerNewsDemo.IntegrationTest.LogLimits"
   static let sessionCreatedAttributeKey = "integration.test.session-created"
-  // Lifecycle markers for the AppStart assertions. Each is a zero-length span at the time of the
-  // event: process start, and every scene connection, `willEnterForeground`, `didBecomeActive`
-  // and `didEnterBackground`.
+  // Lifecycle markers for the AppStart and AppLifecycle assertions. Each is a zero-length span at
+  // the time of the event: process start, and every scene connection, `willEnterForeground`,
+  // `didBecomeActive` and `didEnterBackground`.
   static let processStartSpanName = "integration.test.process-start"
   static let sceneConnectSpanName = "integration.test.scene-will-connect"
   static let foregroundSpanName = "integration.test.will-enter-foreground"
