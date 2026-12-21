@@ -21,7 +21,7 @@ public class B3Propagator: TextMapPropagator {
   public let fields: Set<String> = [traceIdHeader, spanIdHeader, sampledHeader]
 
   private static let maxTraceIdLength = 2 * TraceId.size
-  private static let maxSpanIdLength = 2 * SpanId.size
+  private static let spanIdLength = 2 * SpanId.size
   private static let sampledFlags = TraceFlags().settingIsSampled(true)
   private static let notSampledFlags = TraceFlags().settingIsSampled(false)
 
@@ -101,11 +101,9 @@ public class B3Propagator: TextMapPropagator {
 
     let traceId = traceIdCollection[0]
 
-    guard let spanIdCollection = getter.get(carrier: carrier, key: B3Propagator.spanIdHeader), spanIdCollection.count >= 0, isSpanIdValid(spanIdCollection[0]) else {
+    guard let spanId = getter.get(carrier: carrier, key: B3Propagator.spanIdHeader)?.first, isSpanIdValid(spanId) else {
       return nil
     }
-
-    let spanId = spanIdCollection[0]
 
     guard let sampledCollection = getter.get(carrier: carrier, key: B3Propagator.sampledHeader), sampledCollection.count >= 1 else {
       return buildSpanContext(traceId: traceId, spanId: spanId, sampled: nil)
@@ -129,6 +127,6 @@ public class B3Propagator: TextMapPropagator {
   }
 
   private func isSpanIdValid(_ spanId: String) -> Bool {
-    return !(spanId.isEmpty || spanId.count > B3Propagator.maxSpanIdLength)
+    return spanId.count == B3Propagator.spanIdLength
   }
 }
