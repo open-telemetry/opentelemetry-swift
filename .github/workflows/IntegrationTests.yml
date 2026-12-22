@@ -17,6 +17,8 @@ on:
       - "Package.swift"
       - "Examples/HackerNewsDemo/**"
       - "Tests/IntegrationTests/**"
+      - "Tests/PerformanceTests/**"
+      - "Scripts/check-instrumentation-hangs.sh"
       - "Scripts/run-integration-tests.sh"
       - ".github/workflows/IntegrationTests.yml"
   workflow_dispatch:
@@ -69,6 +71,10 @@ jobs:
         env:
           IOS_SIMULATOR_UDID: ${{ steps.ios-sim.outputs.udid }}
         run: make integ-build-ios
+      - name: Detect instrumentation hangs
+        env:
+          IOS_SIMULATOR_UDID: ${{ steps.ios-sim.outputs.udid }}
+        run: ./Scripts/check-instrumentation-hangs.sh --simulator "$IOS_SIMULATOR_UDID" --skip-build
       - name: Run integration tests
         env:
           IOS_SIMULATOR_UDID: ${{ steps.ios-sim.outputs.udid }}
@@ -79,4 +85,11 @@ jobs:
         with:
           name: integration-test-telemetry
           path: Tests/IntegrationTests/out
+          if-no-files-found: ignore
+      - name: Upload instrumentation hang trace
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: instrumentation-hang-trace
+          path: Tests/PerformanceTests/out
           if-no-files-found: ignore
