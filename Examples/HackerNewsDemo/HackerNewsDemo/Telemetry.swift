@@ -80,6 +80,14 @@ enum TelemetryConfig {
     IntegrationTestScenario.isEnabled ? IntegrationTestScenario.sessionConfig : SessionConfigStore.load()
   }
 
+  /// The demo emits periodic `app.vitals` events every 30 seconds; integration launches only when
+  /// the runner passes `--vitalsEventInterval`.
+  static var vitalsConfig: VitalsConfig {
+    guard IntegrationTestScenario.isEnabled else { return VitalsConfig(periodicEvents: true) }
+    guard let interval = IntegrationTestScenario.vitalsEventInterval else { return VitalsConfig() }
+    return VitalsConfig(periodicEvents: true, periodicEventInterval: interval)
+  }
+
   // Screen instrumentation reads these at install, so edits made in Settings are persisted by
   // ScreenConfigStore and applied on next launch.
   static var screenConfig: ScreenConfigStore.Values {
@@ -128,7 +136,7 @@ enum Telemetry {
 
     SessionManagerProvider.register(sessionManager: SessionManager(configuration: TelemetryConfig.sessionConfig))
     // Registered first, because CPU is measured from when the manager is created.
-    VitalsManagerProvider.register(vitalsManager: VitalsManager())
+    VitalsManagerProvider.register(vitalsManager: VitalsManager(configuration: TelemetryConfig.vitalsConfig))
 
     // Captured once: endpoints edited in Settings only take effect on next
     // launch, so the exporters and the instrumentation filter must agree on

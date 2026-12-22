@@ -102,6 +102,12 @@ public class SessionManager: @unchecked Sendable {
     }
   }
 
+  /// Gets the session for a record the SDK emits on a timer, without refreshing its inactivity deadline.
+  /// Nil when there is no active session: such a record never starts one.
+  func sessionForPassiveAttribution() -> Session? {
+    return currentActiveSession()
+  }
+
   /// Ends the current session and starts a linked replacement.
   ///
   /// Use this after a sign-out, account change, or another explicit session boundary.

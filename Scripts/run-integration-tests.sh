@@ -376,6 +376,11 @@ else
   run_launch_into symbolicated/crash crash --sessionTimeout 3600 --restorePersistedSession false
   run_launch_into symbolicated/crash-report crash-report --sessionTimeout 3600 --restorePersistedSession false --reportStyle symbolicated
   run_launch log-limits --sessionTimeout 3600 --restorePersistedSession false
+  # Periodic app.vitals events, off in the other launches. Keep the interval in sync with
+  # Scenario.vitalsEventIntervalSeconds.
+  run_launch vitals --sessionTimeout 3600 --restorePersistedSession false --vitalsEventInterval 3
+  # The same, with a session that times out in five seconds: the events must not keep it alive.
+  run_launch vitals-session --sessionTimeout 5 --restorePersistedSession false --vitalsEventInterval 2
   # One session for the whole walk, so its navigation sequence numbers run unbroken.
   run_launch screen-navigation --sessionTimeout 3600 --restorePersistedSession false
   # Same 200/404/500 requests as `main`, with stable HTTP semantic conventions.
