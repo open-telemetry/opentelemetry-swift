@@ -54,6 +54,8 @@ final class SessionEventInstrumentationTests: XCTestCase {
   override func tearDown() {
     super.tearDown()
 
+    // Lets a follow-up emission finish before the state it uses is reset.
+    SessionEventInstrumentation.followUpQueue.sync {}
     SessionStore.teardown()
     SessionEventInstrumentation.queue.removeAll()
     SessionEventInstrumentation.isApplied = false
@@ -257,6 +259,49 @@ final class SessionEventInstrumentationTests: XCTestCase {
 
     XCTAssertEqual(logRecords[2].attributes["session.id"], AttributeValue.string(sessionIdExpired))
     XCTAssertEqual(logRecords[2].eventName, "session.end")
+  }
+
+  func testEventsAddedWhileInstallEmitsTheQueueFollowItWithoutHoldingInstall() {
+    let session3 = Session(id: "test-session-id-3", expireTime: Date().addingTimeInterval(3600),
+                           previousId: sessionId2, startTime: Date())
+    let emitStarted = [DispatchSemaphore(value: 0), DispatchSemaphore(value: 0)]
+    let releaseEmit = [DispatchSemaphore(value: 0), DispatchSemaphore(value: 0)]
+    let processor = PausingLogRecordProcessor(
+      forwardingTo: SimpleLogRecordProcessor(logRecordExporter: logExporter),
+      pausing: emitStarted.count,
+      onEmit: { index in
+        emitStarted[index].signal()
+        XCTAssertEqual(releaseEmit[index].wait(timeout: .now() + 5), .success)
+      }
+    )
+    OpenTelemetry.registerLoggerProvider(loggerProvider: LoggerProviderBuilder().with(processors: [processor]).build())
+    SessionEventInstrumentation.addSession(session: session1, eventType: .start)
+
+    let installed = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      SessionEventInstrumentation.install()
+      installed.signal()
+    }
+    XCTAssertEqual(emitStarted[0].wait(timeout: .now() + 5), .success)
+    SessionEventInstrumentation.addSession(session: session2, eventType: .start)
+    releaseEmit[0].signal()
+
+    // install() returns while the event added during it is still being exported.
+    XCTAssertEqual(emitStarted[1].wait(timeout: .now() + 5), .success)
+    XCTAssertEqual(installed.wait(timeout: .now() + 5), .success)
+    XCTAssertFalse(SessionEventInstrumentation.isApplied)
+
+    // One added while that export runs still comes after it.
+    SessionEventInstrumentation.addSession(session: session3, eventType: .start)
+    releaseEmit[1].signal()
+    SessionEventInstrumentation.followUpQueue.sync {}
+
+    XCTAssertEqual(
+      logExporter.getFinishedLogRecords().map { $0.attributes[SemanticConventions.Session.id.rawValue] },
+      [.string(sessionId1), .string(sessionId2), .string(session3.id)]
+    )
+    XCTAssertTrue(SessionEventInstrumentation.isApplied)
+    XCTAssertTrue(SessionEventInstrumentation.queue.isEmpty)
   }
 
   // MARK: - Max Queue Size Tests
@@ -482,5 +527,40 @@ final class SessionEventInstrumentationTests: XCTestCase {
 
   func testDeprecatedSessionEventNotification() {
     XCTAssertEqual(SessionEventInstrumentation.sessionEventNotification, SessionEventNotification)
+  }
+}
+
+/// Runs `onEmit` with each of the first `pausing` records' index before forwarding it, so a test
+/// can act while it is held.
+private final class PausingLogRecordProcessor: LogRecordProcessor, @unchecked Sendable {
+  private let next: LogRecordProcessor
+  private let pausing: Int
+  private let onEmit: (Int) -> Void
+  private let lock = NSLock()
+  private var emitted = 0
+
+  init(forwardingTo next: LogRecordProcessor, pausing: Int, onEmit: @escaping (Int) -> Void) {
+    self.next = next
+    self.pausing = pausing
+    self.onEmit = onEmit
+  }
+
+  func onEmit(logRecord: ReadableLogRecord) {
+    let index = lock.withLock {
+      defer { emitted += 1 }
+      return emitted
+    }
+    if index < pausing {
+      onEmit(index)
+    }
+    next.onEmit(logRecord: logRecord)
+  }
+
+  func forceFlush(explicitTimeout: TimeInterval?) -> ExportResult {
+    next.forceFlush(explicitTimeout: explicitTimeout)
+  }
+
+  func shutdown(explicitTimeout: TimeInterval?) -> ExportResult {
+    next.shutdown(explicitTimeout: explicitTimeout)
   }
 }
