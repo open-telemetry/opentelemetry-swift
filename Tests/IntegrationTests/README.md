@@ -86,6 +86,13 @@ repo work together inside a real iOS app. The flow is:
    real launch resumes it. Focus loss isn't covered, because only UI automation
    can dismiss a system alert, and neither is a new scene connecting as the app
    resumes, because an iPhone app can't destroy its only scene.
+   `AppLifecycleTests` checks the `device.app.lifecycle` events from
+   `AppLifecycleInstrumentation` in every launch whose output is complete
+   against the same markers: each `foreground`, `active` and `background`
+   matches a marker one for one, and every launch starts with `background`
+   before its scene connects, since the demo uses scenes. `main`,
+   `app-start-resume` and `app-start-background` must send exactly the cold
+   start, the round trip through the background and the background launch.
    Session config is passed as launch arguments because `SessionConfig` is
    only read when a `SessionManager` is created. The app stays installed
    between launches so persisted session state and stored crash reports carry

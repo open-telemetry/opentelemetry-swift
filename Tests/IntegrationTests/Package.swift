@@ -31,7 +31,8 @@ let package = Package(
     // constants generated from the federated semantic conventions in
     // InstrumentationSemanticConventions, reached through the app launch
     // instrumentation product. ScreenInstrumentationTests checks the screen
-    // telemetry against ScreenConstants and ScreenType.
+    // telemetry against ScreenConstants and ScreenType. AppLifecycleTests checks
+    // the states against the conventions generated in OpenTelemetryApi.
     .testTarget(
       name: "IntegrationTests",
       dependencies: [
