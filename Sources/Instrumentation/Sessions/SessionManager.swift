@@ -29,6 +29,9 @@ public class SessionManager: @unchecked Sendable {
   private let configuration: SessionConfig
   private var session: Session?
   private var persistedPreviousSession: Session?
+  /// Whether anything in this process has accessed the session, which starts or continues it. A
+  /// session restored from disk doesn't count until it is accessed.
+  private var hasAccessedSessionInProcess = false
   private let sessionStore: SessionStore
   private let sessionMutationLock = NSLock()
   private let sessionCreationCondition = NSCondition()
@@ -38,8 +41,15 @@ public class SessionManager: @unchecked Sendable {
   private var pendingTransitions: [SessionTransition] = []
   private var isDrainingEffects = false
   private var nextTransitionId: UInt64 = 0
-  private var isCreatingSession = false
+  /// The lock of the session decision in progress, held by the deciding thread until the decision
+  /// ends. Threads that wait for that decision block on it, so the system can run the deciding
+  /// thread at the highest waiter's priority, which a condition wait doesn't do. Each decision has
+  /// its own lock, so a waiter never ends up waiting for a later decision. Guarded by
+  /// `sessionCreationCondition`.
+  private var sessionDecision: NSLock?
   private var sessionCreatorThread: ObjectIdentifier?
+  /// The thread that made the process's first session access, until that access has its session.
+  private var firstAccessThread: ObjectIdentifier?
   private let persistenceFollowUpOwner = SessionStore.PersistenceFollowUp.Owner()
 
   /// Initializes the session manager and restores any previous session from disk
@@ -102,6 +112,29 @@ public class SessionManager: @unchecked Sendable {
     }
   }
 
+  /// Gets the session for a passive record, without refreshing its inactivity deadline.
+  /// Nil when there is no active session: such a record never starts one.
+  ///
+  /// With `startsFirstSession`, a record arriving before anything in this process has accessed the
+  /// session starts the process's first one, as a cold start does. Lifecycle events use it, so the
+  /// starting `device.app.lifecycle` event is kept when it is the first record, including in a
+  /// launch into the background. After that, an expired session is never replaced by one. Only one
+  /// record can be first. A live session, including one restored at launch and the outgoing one
+  /// during a reset, is returned at once, without being refreshed. Without one, a lifecycle record
+  /// waits while another thread starts the first session or decides a session, as an active record
+  /// does, and stops waiting once a session is live.
+  func sessionForPassiveAttribution(startsFirstSession: Bool = false) -> Session? {
+    guard startsFirstSession else { return currentActiveSession() }
+    if claimFirstAccess() {
+      return performSessionAccess(asFirstAccess: true) { decideSessionAccess(refreshingActiveSession: false) }
+    }
+    if let session = currentActiveSession() {
+      return session
+    }
+    waitForSessionCreationOnOtherThreads()
+    return currentActiveSession()
+  }
+
   /// Ends the current session and starts a linked replacement.
   ///
   /// Use this after a sign-out, account change, or another explicit session boundary.
@@ -111,29 +144,29 @@ public class SessionManager: @unchecked Sendable {
   /// - Returns: The newly created session
   @discardableResult
   public func resetSession() -> Session {
-    acquireSessionCreation()
-    let access: SessionAccess = {
-      defer { releaseSessionCreation() }
-      let candidate = makeSessionCandidate()
-      return sessionMutationLock.withLock {
-        let now = Date()
-        let previousSession = lock.withLock { session ?? persistedPreviousSession }
-        let previousSessionToEnd = previousSession.map { previous in
-          previous.isExpired() ? previous : endedSession(previous, at: now)
-        }
-        let nextSession = startSession(candidate: candidate, previousId: previousSession?.id, at: now)
-        sessionStore.requestImmediateSave(session: nextSession)
-        lock.withLock {
-          session = nextSession
-          persistedPreviousSession = nil
-        }
-        let transitionId = enqueueTransition(session: nextSession, previousSessionToEnd: previousSessionToEnd)
-        return SessionAccess(session: nextSession, transitionId: transitionId)
-      }
-    }()
+    return withSessionAccess(decideReset)
+  }
 
-    sessionStore.persistRequestedChanges(then: publishAfterPersistence(of: access.transitionId))
-    return access.session
+  /// Ends the current session and stores a linked replacement, without persisting or publishing.
+  private func decideReset() -> SessionAccess {
+    acquireSessionCreation()
+    defer { releaseSessionCreation() }
+    let candidate = makeSessionCandidate()
+    return sessionMutationLock.withLock {
+      let now = Date()
+      let previousSession = lock.withLock { session ?? persistedPreviousSession }
+      let previousSessionToEnd = previousSession.map { previous in
+        previous.isExpired() ? previous : endedSession(previous, at: now)
+      }
+      let nextSession = startSession(candidate: candidate, previousId: previousSession?.id, at: now)
+      sessionStore.requestImmediateSave(session: nextSession)
+      lock.withLock {
+        session = nextSession
+        persistedPreviousSession = nil
+      }
+      let transitionId = enqueueTransition(session: nextSession, previousSessionToEnd: previousSessionToEnd)
+      return SessionAccess(session: nextSession, transitionId: transitionId)
+    }
   }
 
   /// Ends the current or pending previous session without starting a replacement.
@@ -241,44 +274,53 @@ public class SessionManager: @unchecked Sendable {
 
   /// Retrieves a session and queues any persistence or lifecycle work in state order.
   private func accessSession() -> Session {
+    return withSessionAccess { decideSessionAccess(refreshingActiveSession: true) }
+  }
+
+  /// Returns the active session, extended when `refreshingActiveSession` is true, or stores a new
+  /// one, without persisting or publishing.
+  private func decideSessionAccess(refreshingActiveSession refreshing: Bool) -> SessionAccess {
     if let activeAccess = sessionMutationLock.withLock({
-      accessActiveSession(at: Date())
+      activeSessionAccess(at: Date(), refreshing: refreshing)
     }) {
-      sessionStore.persistRequestedChanges()
-      return activeAccess.session
+      return activeAccess
     }
 
     acquireSessionCreation()
-    let access: SessionAccess = {
-      defer { releaseSessionCreation() }
+    defer { releaseSessionCreation() }
 
-      if let activeAccess = sessionMutationLock.withLock({
-        accessActiveSession(at: Date())
-      }) {
+    if let activeAccess = sessionMutationLock.withLock({
+      activeSessionAccess(at: Date(), refreshing: refreshing)
+    }) {
+      return activeAccess
+    }
+
+    let candidate = makeSessionCandidate()
+    return sessionMutationLock.withLock {
+      let now = Date()
+      if let activeAccess = activeSessionAccess(at: now, refreshing: refreshing) {
         return activeAccess
       }
 
-      let candidate = makeSessionCandidate()
-      return sessionMutationLock.withLock {
-        let now = Date()
-        if let activeAccess = accessActiveSession(at: now) {
-          return activeAccess
-        }
-
-        let previousSession = lock.withLock { session ?? persistedPreviousSession }
-        let nextSession = startSession(candidate: candidate, previousId: previousSession?.id, at: now)
-        sessionStore.requestImmediateSave(session: nextSession)
-        lock.withLock {
-          session = nextSession
-          persistedPreviousSession = nil
-        }
-        let transitionId = enqueueTransition(session: nextSession, previousSessionToEnd: previousSession)
-        return SessionAccess(session: nextSession, transitionId: transitionId)
+      let previousSession = lock.withLock { session ?? persistedPreviousSession }
+      let nextSession = startSession(candidate: candidate, previousId: previousSession?.id, at: now)
+      sessionStore.requestImmediateSave(session: nextSession)
+      lock.withLock {
+        session = nextSession
+        persistedPreviousSession = nil
       }
-    }()
+      let transitionId = enqueueTransition(session: nextSession, previousSessionToEnd: previousSession)
+      return SessionAccess(session: nextSession, transitionId: transitionId)
+    }
+  }
 
-    sessionStore.persistRequestedChanges(then: publishAfterPersistence(of: access.transitionId))
-    return access.session
+  /// Returns the active session, extended when `refreshing` is true. Call while holding
+  /// `sessionMutationLock` so persistence and in-memory state remain ordered.
+  private func activeSessionAccess(at now: Date, refreshing: Bool) -> SessionAccess? {
+    guard refreshing else {
+      return currentActiveSession().map { SessionAccess(session: $0, transitionId: nil) }
+    }
+    return accessActiveSession(at: now)
   }
 
   /// Returns and extends the active session. Call while holding
@@ -307,27 +349,104 @@ public class SessionManager: @unchecked Sendable {
 
   /// Waits for any current creator, then claims responsibility for the next session decision.
   private func acquireSessionCreation() {
+    let decision = NSLock()
+    decision.lock()
     sessionCreationCondition.lock()
-    while isCreatingSession {
-      sessionCreationCondition.wait()
+    while let current = sessionDecision {
+      waitForDecision(current)
     }
-    isCreatingSession = true
+    sessionDecision = decision
     sessionCreatorThread = ObjectIdentifier(Thread.current)
+    // Lifecycle records waiting for a first access move on to wait for this decision.
+    sessionCreationCondition.broadcast()
     sessionCreationCondition.unlock()
   }
 
   private func releaseSessionCreation() {
     sessionCreationCondition.lock()
+    let decision = sessionDecision
+    sessionDecision = nil
     sessionCreatorThread = nil
-    isCreatingSession = false
     sessionCreationCondition.broadcast()
     sessionCreationCondition.unlock()
+    decision?.unlock()
+  }
+
+  /// Blocks until `decision` ends. Called with `sessionCreationCondition` locked, which it releases
+  /// while blocked and holds again on return.
+  private func waitForDecision(_ decision: NSLock) {
+    sessionCreationCondition.unlock()
+    decision.lock()
+    decision.unlock()
+    sessionCreationCondition.lock()
+  }
+
+  /// Marks the process's first session access, if nothing has made it yet. Returns true for that
+  /// one caller, which must call ``finishFirstAccess()`` once its session is decided. Until then,
+  /// lifecycle records on other threads wait, as they do while a session is being decided, so none
+  /// is dropped between the first access and its decision.
+  func claimFirstAccess() -> Bool {
+    if lock.withLock({ hasAccessedSessionInProcess }) { return false }
+    sessionCreationCondition.lock()
+    defer { sessionCreationCondition.unlock() }
+    let isFirst: Bool = lock.withLock {
+      defer { hasAccessedSessionInProcess = true }
+      return !hasAccessedSessionInProcess
+    }
+    if isFirst { firstAccessThread = ObjectIdentifier(Thread.current) }
+    return isFirst
+  }
+
+  func finishFirstAccess() {
+    sessionCreationCondition.lock()
+    firstAccessThread = nil
+    sessionCreationCondition.broadcast()
+    sessionCreationCondition.unlock()
+  }
+
+  /// Runs an access that starts or continues the session, as the first access if nothing made one.
+  private func withSessionAccess(_ decide: () -> SessionAccess) -> Session {
+    return performSessionAccess(asFirstAccess: claimFirstAccess(), decide: decide)
+  }
+
+  /// Decides the session, then persists and publishes it. A first access ends once its session is
+  /// decided, before persistence and observers run: an observer can end the new session and then
+  /// need a thread where a lifecycle record waits for the first access.
+  private func performSessionAccess(asFirstAccess isFirstAccess: Bool,
+                                    decide: () -> SessionAccess) -> Session {
+    let access = decide()
+    if isFirstAccess { finishFirstAccess() }
+    sessionStore.persistRequestedChanges(then: publishAfterPersistence(of: access.transitionId))
+    return access.session
+  }
+
+  /// Waits while another thread makes the first access or decides a session, until a session is
+  /// live. Returns at once on either of those threads: a sampler that emits telemetry would
+  /// otherwise wait for itself, or for a first access that is itself waiting for the sampler. The
+  /// live-session check matters when one decision ends and another, such as a reset, starts before
+  /// this thread wakes: the record takes the live session instead of waiting for the next one.
+  /// Every decision stores its session before it ends, so a wakeup isn't missed. A decision in
+  /// progress is waited for on its own lock, so the deciding thread runs at this thread's priority.
+  private func waitForSessionCreationOnOtherThreads() {
+    let current = ObjectIdentifier(Thread.current)
+    sessionCreationCondition.lock()
+    defer { sessionCreationCondition.unlock() }
+    while sessionDecision != nil || firstAccessThread != nil {
+      if sessionDecision != nil, sessionCreatorThread == current { return }
+      if firstAccessThread == current { return }
+      if currentActiveSession() != nil { return }
+      if let decision = sessionDecision {
+        waitForDecision(decision)
+      } else {
+        sessionCreationCondition.wait()
+      }
+    }
   }
 
   private func isCurrentThreadCreatingSession() -> Bool {
     sessionCreationCondition.lock()
     defer { sessionCreationCondition.unlock() }
-    return isCreatingSession && sessionCreatorThread == ObjectIdentifier(Thread.current)
+    return sessionDecision != nil && sessionCreatorThread == ObjectIdentifier(Thread.current)
   }
 
   /// Queues a transition while a state transition holds `sessionMutationLock`. It is published
