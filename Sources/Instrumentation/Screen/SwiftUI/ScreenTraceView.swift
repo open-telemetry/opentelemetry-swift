@@ -48,6 +48,13 @@
       self.loadTime = loadTime
     }
 
+    /// SwiftUI can free a removed view's state without calling `onDisappear`. A display link
+    /// pauses in the background, so a read left running would hold its completion until the app
+    /// came back.
+    deinit {
+      pendingDraw?.cancel()
+    }
+
     /// The reader that ends the span, or `nil` where no display link exists, which ends it at
     /// `onAppear` instead.
     static var defaultFirstFrameReader: FirstFrameReader? {
