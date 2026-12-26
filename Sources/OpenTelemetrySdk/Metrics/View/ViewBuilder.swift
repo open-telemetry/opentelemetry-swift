@@ -14,6 +14,7 @@ public class ViewBuilder {
   private var aggregation: Aggregation = Aggregations.defaultAggregation()
 
   private var processor: AttributeProcessor = NoopAttributeProcessor.noop
+  private var aggregationCardinalityLimit: Int?
 
   public func withName(name: String) -> Self {
     self.name = name
@@ -44,12 +45,20 @@ public class ViewBuilder {
     return self
   }
 
+  /// Sets the stream cardinality limit. Synchronous cumulative overflow can add one point.
+  /// Pass nil or a nonpositive value to use the reader default.
+  public func withAggregationCardinalityLimit(_ limit: Int?) -> Self {
+    aggregationCardinalityLimit = limit.flatMap { $0 > 0 ? $0 : nil }
+    return self
+  }
+
   public func build() -> View {
     return View(
       name: name,
       description: description,
       aggregation: aggregation,
-      attributeProcessor: processor
+      attributeProcessor: processor,
+      aggregationCardinalityLimit: aggregationCardinalityLimit
     )
   }
 }

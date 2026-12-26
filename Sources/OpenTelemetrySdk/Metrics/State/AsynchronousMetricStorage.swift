@@ -12,7 +12,7 @@ public class AsynchronousMetricStorage: MetricStorage {
   private var aggregationTemporality: AggregationTemporality
   private var aggregator: Aggregator
   private var attributeProcessor: AttributeProcessor
-  private var points = [[String: AttributeValue]: PointData]()
+  private var handles: MetricStorageHandles
   private var lastPoints = [[String: AttributeValue]: PointData]()
 
   static func create(registeredReader: RegisteredReader, registeredView: RegisteredView, instrumentDescriptor: InstrumentDescriptor) -> AsynchronousMetricStorage {
@@ -33,59 +33,59 @@ public class AsynchronousMetricStorage: MetricStorage {
     aggregationTemporality = registeredReader.reader.getAggregationTemporality(for: metricDescriptor.instrument.type)
     self.aggregator = aggregator
     self.attributeProcessor = attributeProcessor
+    handles = MetricStorageHandles(
+      limit: MetricStorageConstants.cardinalityLimit(for: metricDescriptor, reader: registeredReader.reader),
+      includesOverflowInLimit: true,
+      overflow: aggregator.createHandle()
+    )
   }
 
   func record(measurement: Measurement) {
-    let processedAttributes = attributeProcessor.process(incoming: measurement.attributes)
-    let start = aggregationTemporality == AggregationTemporality.delta ? registeredReader.lastCollectedEpochNanos : measurement.startEpochNano
-    let newMeasurement = measurement.hasDoubleValue ? Measurement.doubleMeasurement(startEpochNano: start, endEpochNano: measurement.epochNano, value: measurement.doubleValue, attributes: processedAttributes) : Measurement.longMeasurement(startEpochNano: start, endEpochNano: measurement.epochNano, value: measurement.longValue, attributes: processedAttributes)
-    do {
-      try recordPoint(point: aggregator.toPoint(measurement: newMeasurement))
-    } catch HistogramAggregatorError.unsupportedOperation(_) {
-      // TODO: log error
-    } catch {
-      // TODO: log default error
+    let attributes = attributeProcessor.process(incoming: measurement.attributes)
+    switch metricDescriptor.instrument.valueType {
+    case .long:
+      if let value = measurement.hasLongValue ? measurement.longValue : Int(exactly: measurement.doubleValue) {
+        handles.handle(for: attributes, createHandle: aggregator.createHandle).recordLong(value: value)
+      }
+    case .double:
+      let value = measurement.hasDoubleValue ? measurement.doubleValue : Double(measurement.longValue)
+      handles.handle(for: attributes, createHandle: aggregator.createHandle).recordDouble(value: value)
     }
-  }
-
-  private func recordPoint(point: PointData) {
-    let attributes = point.attributes
-    if points.count >= MetricStorageConstants.MAX_CARDINALITY {
-      // TODO: log error
-      return
-    }
-    if points[attributes] != nil {
-      // TODO: error multiple values for same attributes
-      return
-    }
-    points[attributes] = point
   }
 
   public func collect(resource: Resource, scope: InstrumentationScopeInfo, startEpochNanos: UInt64, epochNanos: UInt64) -> MetricData {
-    var result: [[String: AttributeValue]: PointData]
-    if aggregationTemporality == .delta {
-      let points = points
-      var lastPoints = lastPoints
-      lastPoints = lastPoints.filter { element in
-        points[element.key] == nil // remove if points does not contain key
-      }
-
-      result = Dictionary(uniqueKeysWithValues: points.map { k, v in
-        do {
-          if let lastValue = lastPoints[k] {
-            return try (k, aggregator.diff(previousCumulative: lastValue, currentCumulative: v))
-          }
-        } catch {
-          // todo log error
-        }
-        return (k, v)
-      })
-      self.lastPoints = points
-    } else {
-      result = points
+    let start = aggregationTemporality == .delta ? registeredReader.lastCollectedEpochNanos : startEpochNanos
+    var points = [[String: AttributeValue]: PointData]()
+    points.reserveCapacity(handles.ordinary.count)
+    for (attributes, handle) in handles.ordinary {
+      points[attributes] = handle.aggregateThenMaybeReset(
+        startEpochNano: start, endEpochNano: epochNanos, attributes: attributes, reset: true
+      )
     }
-    points = [[String: AttributeValue]: PointData]()
-    return aggregator.toMetricData(resource: resource, scope: scope, descriptor: metricDescriptor, points: Array(result.values), temporality: aggregationTemporality)
+    if handles.hasOverflow {
+      let attributes = MetricStorageConstants.overflowAttributes
+      points[attributes] = handles.overflow.aggregateThenMaybeReset(
+        startEpochNano: start, endEpochNano: epochNanos, attributes: attributes, reset: true
+      )
+    }
+    handles.reset()
+
+    let result: [PointData]
+    if aggregationTemporality == .delta {
+      result = points.map { attributes, point in
+        guard let previous = lastPoints[attributes] else {
+          return point
+        }
+        return (try? aggregator.diff(previousCumulative: previous, currentCumulative: point)) ?? point
+      }
+      lastPoints = points
+    } else {
+      result = Array(points.values)
+    }
+    if result.isEmpty {
+      return .empty
+    }
+    return aggregator.toMetricData(resource: resource, scope: scope, descriptor: metricDescriptor, points: result, temporality: aggregationTemporality)
   }
 
   public func isEmpty() -> Bool {
