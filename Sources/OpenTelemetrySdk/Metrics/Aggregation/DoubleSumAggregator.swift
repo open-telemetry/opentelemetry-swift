@@ -10,7 +10,11 @@ public class DoubleSumAggregator: SumAggregator, Aggregator {
   private let reservoirSupplier: () -> ExemplarReservoir
 
   public func diff(previousCumulative: PointData, currentCumulative: PointData) throws -> PointData {
-    currentCumulative - previousCumulative
+    guard let previous = previousCumulative as? DoublePointData,
+          let current = currentCumulative as? DoublePointData else {
+      return currentCumulative
+    }
+    return current - previous
   }
 
   public func toPoint(measurement: Measurement) throws -> PointData {

@@ -39,7 +39,7 @@ public class ObservableMeasurementSdk: ObservableLongMeasurement, ObservableDoub
   }
 
   public func record(value: Int, attributes: [String: OpenTelemetryApi.AttributeValue]) {
-    record(value: Double(value), attributes: attributes)
+    doRecord(measurement: Measurement.longMeasurement(startEpochNano: startEpochNanos, endEpochNano: epochNanos, value: value, attributes: attributes))
   }
 
   public func record(value: Double) {

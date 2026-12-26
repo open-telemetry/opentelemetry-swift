@@ -15,7 +15,11 @@ public class LongSumAggregator: SumAggregator, Aggregator {
   }
 
   public func diff(previousCumulative: PointData, currentCumulative: PointData) throws -> PointData {
-    return currentCumulative - previousCumulative
+    guard let previous = previousCumulative as? LongPointData,
+          let current = currentCumulative as? LongPointData else {
+      return currentCumulative
+    }
+    return current - previous
   }
 
   public func toPoint(measurement: Measurement) throws -> PointData {

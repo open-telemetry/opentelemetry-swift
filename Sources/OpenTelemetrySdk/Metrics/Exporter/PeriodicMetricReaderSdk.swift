@@ -13,6 +13,7 @@ public final class PeriodicMetricReaderSdk: MetricReader, @unchecked Sendable {
   let exporter: MetricExporter
   let exportInterval: TimeInterval
   let exportTimeout: TimeInterval
+  private let cardinalityLimits: [InstrumentType: Int]
   let scheduleQueue = DispatchQueue(label: "org.opentelemetry.PeriodicMetricReaderSdk.scheduleQueue")
   // Uses `DispatchQoS.userInitiated` to match callers that sync-wait (forceFlush/shutdown) to avoid priority inversion.
   let exportQueue = DispatchQueue(label: "org.opentelemetry.PeriodicMetricReaderSdk.exportQueue",
@@ -22,9 +23,11 @@ public final class PeriodicMetricReaderSdk: MetricReader, @unchecked Sendable {
   let metricProduce: ReadWriteLocked<MetricProducer> = .init(initialValue: NoopMetricProducer())
   private let hasShutdown = Locked(initialValue: false)
 
-  init(exporter: MetricExporter, exportInterval: TimeInterval = 60.0, exportTimeout: TimeInterval = 30.0) {
+  init(exporter: MetricExporter, exportInterval: TimeInterval = 60.0, exportTimeout: TimeInterval = 30.0,
+       cardinalityLimits: [InstrumentType: Int] = [:]) {
     self.exporter = exporter
     self.exportInterval = exportInterval
+    self.cardinalityLimits = cardinalityLimits
     if exportTimeout >= 0 {
       self.exportTimeout = exportTimeout
     } else {
@@ -142,6 +145,10 @@ public final class PeriodicMetricReaderSdk: MetricReader, @unchecked Sendable {
 
   public func getAggregationTemporality(for instrument: InstrumentType) -> AggregationTemporality {
     exporter.getAggregationTemporality(for: instrument)
+  }
+
+  public func getDefaultAggregationCardinalityLimit(for instrument: InstrumentType) -> Int? {
+    cardinalityLimits[instrument]
   }
 
   public func getDefaultAggregation(for instrument: InstrumentType) -> Aggregation {

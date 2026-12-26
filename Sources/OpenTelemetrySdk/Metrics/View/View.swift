@@ -14,11 +14,15 @@ public class View {
   public private(set) var description: String?
   public private(set) var aggregation: Aggregation
   public private(set) var attributeProcessor: AttributeProcessor
-  init(name: String?, description: String?, aggregation: Aggregation, attributeProcessor: AttributeProcessor) {
+  public let aggregationCardinalityLimit: Int?
+
+  init(name: String?, description: String?, aggregation: Aggregation, attributeProcessor: AttributeProcessor,
+       aggregationCardinalityLimit: Int? = nil) {
     self.name = name
     self.description = description
     self.aggregation = aggregation
     self.attributeProcessor = attributeProcessor
+    self.aggregationCardinalityLimit = aggregationCardinalityLimit
   }
 
   public static func builder() -> ViewBuilder {

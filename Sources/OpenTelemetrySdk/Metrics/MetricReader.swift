@@ -12,6 +12,9 @@ public typealias StableMetricReader = MetricReader
 /// - Collecting metrics from the SDK
 /// - Handling the ForceFlush and Shutdown signals from the SDK
 public protocol MetricReader: AggregationTemporalitySelectorProtocol, DefaultAggregationSelector {
+  /// Returns a positive cardinality limit, or nil to use the SDK default.
+  func getDefaultAggregationCardinalityLimit(for instrument: InstrumentType) -> Int?
+
   /// force flush handler from meter provider
   ///
   /// - Returns: success
@@ -23,4 +26,10 @@ public protocol MetricReader: AggregationTemporalitySelectorProtocol, DefaultAgg
   func shutdown() -> ExportResult
 
   func register(registration: CollectionRegistration)
+}
+
+public extension MetricReader {
+  func getDefaultAggregationCardinalityLimit(for instrument: InstrumentType) -> Int? {
+    nil
+  }
 }
