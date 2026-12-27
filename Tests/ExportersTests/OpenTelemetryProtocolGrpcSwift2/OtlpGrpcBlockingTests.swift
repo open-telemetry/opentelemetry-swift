@@ -14,6 +14,9 @@ import OpenTelemetryProtocolExporterCommon
 @testable import OpenTelemetrySdk
 import Synchronization
 import XCTest
+#if canImport(Android)
+  import Android
+#endif
 
 @available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)
 private let serverExecutor = DispatchQueueTaskExecutor(label: "io.opentelemetry.otlp-grpc.blocking-tests.server")

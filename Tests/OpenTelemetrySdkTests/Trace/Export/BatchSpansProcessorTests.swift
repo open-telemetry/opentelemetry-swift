@@ -6,6 +6,9 @@
 import OpenTelemetryApi
 @testable import OpenTelemetrySdk
 import XCTest
+#if canImport(Android)
+  import Android
+#endif
 
 class BatchSpansProcessorTests: XCTestCase {
   let spanName1 = "MySpanName/1"

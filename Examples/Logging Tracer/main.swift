@@ -5,6 +5,9 @@
 
 import Foundation
 import OpenTelemetryApi
+#if canImport(Android)
+  import Android
+#endif
 
 Logger.printHeader()
 

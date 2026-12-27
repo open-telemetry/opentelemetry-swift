@@ -12,6 +12,8 @@ import XCTest
   import Glibc
 #elseif canImport(Musl)
   import Musl
+#elseif canImport(Android)
+  import Android
 #endif
 
 /// Gate and helpers for concurrency stress tests.

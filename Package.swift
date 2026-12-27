@@ -135,7 +135,7 @@ let package = Package(
         .product(
           name: "Atomics",
           package: "swift-atomics",
-          condition: .when(platforms: [.linux])
+          condition: .when(platforms: [.linux, .android])
         ),
       ]
     ),

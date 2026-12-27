@@ -100,7 +100,7 @@ final class SpanExceptionTests: XCTestCase {
     XCTAssertNil(exception.stackTrace)
   }
 
-  #if !os(Linux)
+  #if canImport(ObjectiveC)
     func testCFErrorPreservesDomainAndCode() throws {
       let cfError = try XCTUnwrap(CFErrorCreate(kCFAllocatorDefault, "CFError Domain" as CFString, -42, nil))
       let nsError = cfError as Error as NSError

@@ -15,6 +15,8 @@ import Darwin
 import Glibc
 #elseif canImport(Musl)
 import Musl
+#elseif canImport(Android)
+import Android
 #endif
 
 /// A unified HTTP test server using POSIX sockets
@@ -67,7 +69,7 @@ public class HttpTestServer: @unchecked Sendable {
 
     public func start(semaphore: DispatchSemaphore?) throws {
         // Create socket
-        #if canImport(Darwin)
+        #if canImport(Darwin) || canImport(Android)
         serverSocket = socket(AF_INET, SOCK_STREAM, 0)
         #else
         serverSocket = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
@@ -92,7 +94,12 @@ public class HttpTestServer: @unchecked Sendable {
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = in_port_t(port).bigEndian
+        #if canImport(Android)
+        // Bionic's INADDR_ANY macro isn't imported into Swift.
+        addr.sin_addr.s_addr = 0
+        #else
         addr.sin_addr.s_addr = INADDR_ANY
+        #endif
 
         let bindResult = withUnsafePointer(to: &addr) { ptr in
             bind(serverSocket, UnsafeRawPointer(ptr).assumingMemoryBound(to: sockaddr.self), socklen_t(MemoryLayout<sockaddr_in>.size))
@@ -157,6 +164,8 @@ public class HttpTestServer: @unchecked Sendable {
             Glibc.shutdown(socketToClose, Int32(SHUT_RDWR))
             #elseif canImport(Musl)
             Musl.shutdown(socketToClose, Int32(SHUT_RDWR))
+            #elseif canImport(Android)
+            Android.shutdown(socketToClose, Int32(SHUT_RDWR))
             #endif
             close(socketToClose)
         }

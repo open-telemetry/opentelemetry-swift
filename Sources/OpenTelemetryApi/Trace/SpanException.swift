@@ -51,7 +51,7 @@ extension NSError: SpanException {
   }
 }
 
-#if !os(Linux)
+#if canImport(ObjectiveC)
   extension NSException: SpanException {
     public var type: String {
       name.rawValue
