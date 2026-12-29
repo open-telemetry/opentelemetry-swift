@@ -35,7 +35,7 @@ See the manifests for [2.6.0](https://github.com/open-telemetry/opentelemetry-sw
 | --- | --- | --- | --- | --- |
 | iOS, macOS, tvOS, watchOS, visionOS | 1 | All | Yes | |
 | Linux | 2 | Those that don't need Apple frameworks | Yes | |
-| Android | 2 | Those that don't need Apple frameworks | Yes | Experimental, unreleased on `main`. Needs the [Swift SDK for Android](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html). Built for API 28 and tested with Swift 6.4 on an API 34 x86_64 emulator, not inside an app. |
+| Android | 2 | Those that don't need Apple frameworks | Yes | Experimental, unreleased on `main`. Needs the [Swift SDK for Android](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html). Built for API 28. CI tests Swift 6.4 on an API 34 x86_64 emulator. Traces over OTLP/HTTP were also run inside an app on an API 36 arm64 emulator. |
 
 Tier 1 platforms are the ones the package manifest declares. Tier 2 platforms build and pass the tests of the libraries that don't depend on Apple frameworks.
 
