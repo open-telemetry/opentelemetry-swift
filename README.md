@@ -29,6 +29,16 @@ The package manifests declare the following requirements. Individual libraries c
 
 See the manifests for [2.6.0](https://github.com/open-telemetry/opentelemetry-swift/blob/2.6.0/Package.swift) and [this branch](Package.swift). Dependencies may require a newer compiler than the manifest's tools version. CI tests the current branch with the toolchains in [BuildAndTest.yml](.github/workflows/BuildAndTest.yml).
 
+### Supported platforms
+
+| Platform | Tier | Libraries | Tests run in CI | Notes |
+| --- | --- | --- | --- | --- |
+| iOS, macOS, tvOS, watchOS, visionOS | 1 | All | Yes | |
+| Linux | 2 | Those that don't need Apple frameworks | Yes | |
+| Android | 2 | Those that don't need Apple frameworks | Yes | Experimental, unreleased on `main`. Needs the [Swift SDK for Android](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html). Built for API 28. CI tests Swift 6.4 on an API 34 x86_64 emulator. Traces over OTLP/HTTP were also run inside an app on an API 36 arm64 emulator. |
+
+Tier 1 platforms are the ones the package manifest declares. Tier 2 platforms build and pass the tests of the libraries that don't depend on Apple frameworks.
+
 ### Adding a released version
 
 For release 2.6.0, add these dependencies to your `Package.swift`. The API, SDK and `StdoutExporter` are provided by `opentelemetry-swift-core`; the other exporters and instrumentation are provided by `opentelemetry-swift`.
@@ -197,9 +207,9 @@ Add the products you need to your target and follow their setup instructions; ad
 | [`NetworkStatus`](Sources/Instrumentation/NetworkStatus) | Network connection attributes | Apple platforms |
 | [`ResourceExtension`](Sources/Instrumentation/SDKResourceExtension/README.md) | Application, device, OS and SDK resource attributes | Apple platforms |
 | [`SignPostIntegration`](Sources/Instrumentation/SignPostIntegration/README.md) | Connect spans to Apple signposts | Apple platforms; APIs differ by platform |
-| [`Sessions`](Sources/Instrumentation/Sessions/README.md) | Session lifecycle events and attribution for spans and logs | Apple platforms and Linux |
+| [`Sessions`](Sources/Instrumentation/Sessions/README.md) | Session lifecycle events and attribution for spans and logs | Apple platforms, Linux and Android |
 | [`ScreenInstrumentation`](Sources/Instrumentation/Screen/README.md) | `app.screen.name` on spans and logs, navigation events and time to first draw, from UIKit, SwiftUI or the app | Every platform through `setCurrent`; SwiftUI on Apple platforms; UIKit except watchOS; experimental, unreleased on `main` |
-| [`Users`](Sources/Instrumentation/Users/README.md) | A persistent `user.hash` on spans and logs | Apple platforms and Linux; experimental, unreleased on `main` |
+| [`Users`](Sources/Instrumentation/Users/README.md) | A persistent `user.hash` on spans and logs | Apple platforms, Linux and Android; experimental, unreleased on `main` |
 | [`Vitals`](Sources/Instrumentation/Vitals/README.md) | CPU, memory and battery readings on spans and logs | Apple platforms, battery on iOS, visionOS and watchOS; experimental, unreleased on `main` |
 | [`MetricKitInstrumentation`](Sources/Instrumentation/MetricKit/README.md) | MetricKit performance and diagnostic payloads | Where MetricKit is available; excludes macOS and tvOS |
 | [`Crash`](Sources/Instrumentation/Crash/README.md) | KSCrash crash reporting | Apple platforms; unreleased on `main`, not in 2.6.0 |

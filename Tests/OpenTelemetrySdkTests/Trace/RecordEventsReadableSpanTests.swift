@@ -305,7 +305,7 @@ class SpanSdkTest: XCTestCase {
     XCTAssertEqual(spanData.events.count, 2)
   }
 
-  #if !os(Linux)
+  #if canImport(ObjectiveC)
     func testRecordExceptionWithStackTrace() throws {
       final class TestException: NSException {
         override var callStackSymbols: [String] {

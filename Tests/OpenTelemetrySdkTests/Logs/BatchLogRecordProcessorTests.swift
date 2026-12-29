@@ -7,6 +7,9 @@ import Foundation
 import OpenTelemetryApi
 @testable import OpenTelemetrySdk
 import XCTest
+#if canImport(Android)
+  import Android
+#endif
 
 class BatchLogRecordProcessorTests: XCTestCase {
   let maxScheduleDelay = 1.0

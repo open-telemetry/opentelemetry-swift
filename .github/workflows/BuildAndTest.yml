@@ -221,6 +221,34 @@ jobs:
       - name: Run tests for Linux
         timeout-minutes: 15
         run: swift test --enable-all-traits
+  android:
+    name: Android (Swift 6.4)
+    needs: should-run
+    if: ${{ needs.should-run.outputs.should-run == 'true' }}
+    # Not a container job: the emulator needs the host's KVM.
+    runs-on: ubuntu-latest
+    env:
+      SWIFT_IMAGE: swift:6.4.4@sha256:59c13ac6d7906b5e6ce9a8c2173c561ff8e21b9a0da3273a4953d880b3c89b1e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build tests for Android
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -w /workspace "$SWIFT_IMAGE" Scripts/ci/android-build.sh
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run tests on Android emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        timeout-minutes: 30
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: Scripts/ci/android-test.sh
   ThreadSanitizer:
     needs: should-run
     if: ${{ needs.should-run.outputs.should-run == 'true' }}
@@ -282,6 +310,7 @@ jobs:
       - watchOS
       - visionOS
       - linux
+      - android
       - ThreadSanitizer
       - Traits-macOS
       - Traits-linux
@@ -298,6 +327,7 @@ jobs:
           ${{ needs.watchOS.result }} == 'failure' || \
           ${{ needs.visionOS.result }} == 'failure' || \
           ${{ needs.linux.result }} == 'failure' || \
+          ${{ needs.android.result }} == 'failure' || \
           ${{ needs.ThreadSanitizer.result }} == 'failure' || \
           ${{ needs.Traits-macOS.result }} == 'failure' || \
           ${{ needs.Traits-linux.result }} == 'failure' ]]; then

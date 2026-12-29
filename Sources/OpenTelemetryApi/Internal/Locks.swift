@@ -37,6 +37,8 @@
   import Glibc
 #elseif canImport(Musl)
   import Musl
+#elseif canImport(Android)
+  import Android
 #else
   #error("Unsupported platform")
 #endif

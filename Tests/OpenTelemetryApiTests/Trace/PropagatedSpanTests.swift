@@ -45,7 +45,7 @@ final class PropagatedSpanTest: XCTestCase {
     span.recordException(NSError(domain: "test", code: 0), timestamp: Date(timeIntervalSinceReferenceDate: 3))
     span.recordException(NSError(domain: "test", code: 0), attributes: ["MyBooleanAttributeKey": AttributeValue.bool(true)], timestamp: Date(timeIntervalSinceReferenceDate: 4.5))
 
-    #if !os(Linux)
+    #if canImport(ObjectiveC)
       span.recordException(NSException(name: .genericException, reason: nil))
       span.recordException(NSException(name: .genericException, reason: nil), attributes: ["MyStringAttributeKey": AttributeValue.string("MyStringAttributeValue")])
     #endif
