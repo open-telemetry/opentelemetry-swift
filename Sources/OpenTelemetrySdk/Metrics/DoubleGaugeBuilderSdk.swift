@@ -25,7 +25,7 @@ public class DoubleGaugeBuilderSdk: InstrumentBuilder, DoubleGaugeBuilder {
 
   public func build() -> DoubleGaugeSdk {
     type = .gauge
-    return buildSynchronousInstrument(DoubleGaugeSdk.init)
+    return buildReferenceSynchronousInstrument(DoubleGaugeSdk.init)
   }
 
   public func buildWithCallback(_ callback: @escaping (ObservableMeasurementSdk) -> Void) -> ObservableInstrumentSdk {

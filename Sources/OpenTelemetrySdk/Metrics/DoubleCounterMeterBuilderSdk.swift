@@ -24,7 +24,7 @@ public class DoubleCounterMeterBuilderSdk: InstrumentBuilder, DoubleCounterBuild
   }
 
   public func build() -> DoubleCounterSdk {
-    buildSynchronousInstrument(DoubleCounterSdk.init)
+    buildReferenceSynchronousInstrument(DoubleCounterSdk.init)
   }
 
   public func buildWithCallback(

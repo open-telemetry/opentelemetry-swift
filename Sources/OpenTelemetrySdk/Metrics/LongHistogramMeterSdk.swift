@@ -8,9 +8,9 @@ import OpenTelemetryApi
 
 public class LongHistogramMeterSdk: LongHistogram, Instrument {
   public var instrumentDescriptor: InstrumentDescriptor
-  private var storage: WritableMetricStorage
+  private let storage: ReferenceMetricStorage
 
-  init(descriptor: InstrumentDescriptor, storage: WritableMetricStorage) {
+  init(descriptor: InstrumentDescriptor, storage: ReferenceMetricStorage) {
     self.storage = storage
     instrumentDescriptor = descriptor
   }

@@ -46,8 +46,13 @@ public extension InstrumentBuilder {
     return newBuilder
   }
 
-  // todo : Is it necessary to use inout for writableMetricStorage?
   func buildSynchronousInstrument<T: Instrument>(_ instrumentFactory: (InstrumentDescriptor, WritableMetricStorage) -> T) -> T {
+    buildReferenceSynchronousInstrument { descriptor, storage in
+      instrumentFactory(descriptor, storage)
+    }
+  }
+
+  internal func buildReferenceSynchronousInstrument<T: Instrument>(_ instrumentFactory: (InstrumentDescriptor, ReferenceMetricStorage) -> T) -> T {
     warnIfNameIsInvalid()
     let descriptor = InstrumentDescriptor(name: instrumentName, description: description, unit: unit, type: type, valueType: valueType, explicitBucketBoundariesAdvice: explicitBucketBoundariesAdvice)
     let storage = meterSharedState.registerSynchronousMetricStorage(instrument: descriptor, meterProviderSharedState: meterProviderSharedState)

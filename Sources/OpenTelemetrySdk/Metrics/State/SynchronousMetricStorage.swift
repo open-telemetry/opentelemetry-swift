@@ -10,7 +10,7 @@ enum MetricStoreError: Error {
   case maxCardinality
 }
 
-typealias SynchronousMetricStorageProtocol = MetricStorage & WritableMetricStorage
+typealias SynchronousMetricStorageProtocol = MetricStorage & ReferenceMetricStorage
 
 public class SynchronousMetricStorage: SynchronousMetricStorageProtocol {
   let registeredReader: RegisteredReader
@@ -20,7 +20,7 @@ public class SynchronousMetricStorage: SynchronousMetricStorageProtocol {
   var aggregatorHandles = [[String: AttributeValue]: AggregatorHandle]()
   let attributeProcessor: AttributeProcessor
   var aggregatorHandlePool = [AggregatorHandle]()
-  private let aggregatorHandlesQueue = DispatchQueue(label: "org.opentelemetry.SynchronousMetricStorage.aggregatorHandlesQueue")
+  private let aggregatorHandlesLock = Lock()
 
   static func empty() -> SynchronousMetricStorageProtocol {
     return EmptyMetricStorage.instance
@@ -53,23 +53,18 @@ public class SynchronousMetricStorage: SynchronousMetricStorageProtocol {
   }
 
   private func getAggregatorHandle(attributes: [String: AttributeValue]) throws -> AggregatorHandle {
-    var aggregatorHandle: AggregatorHandle!
-    try aggregatorHandlesQueue.sync {
-      let processedAttributes = attributeProcessor.process(incoming: attributes)
-      if let handle = aggregatorHandles[processedAttributes] {
-        aggregatorHandle = handle
-        return
-      }
-
-      guard aggregatorHandles.count < MetricStorageConstants.MAX_CARDINALITY else {
-        throw MetricStoreError.maxCardinality
-      }
-
-      let newHandle = aggregatorHandlePool.isEmpty ? aggregator.createHandle() : aggregatorHandlePool.remove(at: 0)
-      aggregatorHandles[processedAttributes] = newHandle
-      aggregatorHandle = newHandle
+    let processedAttributes = attributeProcessor.process(incoming: attributes)
+    if let handle = aggregatorHandles[processedAttributes] {
+      return handle
     }
-    return aggregatorHandle
+
+    guard aggregatorHandles.count < MetricStorageConstants.MAX_CARDINALITY else {
+      throw MetricStoreError.maxCardinality
+    }
+
+    let newHandle = aggregatorHandlePool.isEmpty ? aggregator.createHandle() : aggregatorHandlePool.remove(at: 0)
+    aggregatorHandles[processedAttributes] = newHandle
+    return newHandle
   }
 
   public func collect(resource: Resource, scope: InstrumentationScopeInfo, startEpochNanos: UInt64, epochNanos: UInt64) -> MetricData {
@@ -78,7 +73,7 @@ public class SynchronousMetricStorage: SynchronousMetricStorageProtocol {
 
     var points = [PointData]()
 
-    aggregatorHandlesQueue.sync {
+    aggregatorHandlesLock.withLockVoid {
       aggregatorHandles.forEach { key, value in
         let point = value.aggregateThenMaybeReset(startEpochNano: start, endEpochNano: epochNanos, attributes: key, reset: reset)
         if reset {
@@ -101,8 +96,10 @@ public class SynchronousMetricStorage: SynchronousMetricStorageProtocol {
 
   public func recordLong(value: Int, attributes: [String: OpenTelemetryApi.AttributeValue]) {
     do {
-      let handle = try getAggregatorHandle(attributes: attributes)
-      handle.recordLong(value: value, attributes: attributes)
+      try aggregatorHandlesLock.withLockVoid {
+        let handle = try getAggregatorHandle(attributes: attributes)
+        handle.recordLong(value: value, attributes: attributes)
+      }
     } catch MetricStoreError.maxCardinality {
       print("max cardinality (\(MetricStorageConstants.MAX_CARDINALITY)) reached for metric store. Discarding recorded value \"\(value)\" with attributes: \(attributes)")
     } catch {
@@ -112,8 +109,10 @@ public class SynchronousMetricStorage: SynchronousMetricStorageProtocol {
 
   public func recordDouble(value: Double, attributes: [String: OpenTelemetryApi.AttributeValue]) {
     do {
-      let handle = try getAggregatorHandle(attributes: attributes)
-      handle.recordDouble(value: value, attributes: attributes)
+      try aggregatorHandlesLock.withLockVoid {
+        let handle = try getAggregatorHandle(attributes: attributes)
+        handle.recordDouble(value: value, attributes: attributes)
+      }
     } catch MetricStoreError.maxCardinality {
       print("max cardinality (\(MetricStorageConstants.MAX_CARDINALITY)) reached for metric store. Discarding recorded value \"\(value)\" with attributes: \(attributes)")
     } catch {

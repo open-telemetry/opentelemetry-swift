@@ -41,53 +41,47 @@ public enum ExemplarReservoirCollection {
 }
 
 public class FixedSizedExemplarReservoir: ExemplarReservoir {
-  var storage: [ReservoirCell]
+  let storage: [ReservoirCell]
   let reservoirCellSelector: ReservoirCellSelector
   let mapAndResetCell: (ReservoirCell, [String: AttributeValue]) -> ExemplarData?
   let hasMeasurements = Locked<Bool>(initialValue: false)
 
   init(clock: Clock, size: Int, reservoirCellSelector: ReservoirCellSelector, mapAndResetCell: @escaping (ReservoirCell, [String: AttributeValue]) -> ExemplarData?) {
-    storage = [ReservoirCell]()
+    storage = (0 ..< size).map { _ in ReservoirCell(clock: clock) }
     self.reservoirCellSelector = reservoirCellSelector
     self.mapAndResetCell = mapAndResetCell
-
-    for _ in 0 ..< size {
-      storage.append(ReservoirCell(clock: clock))
-    }
   }
 
   override public func offerLongMeasurement(value: Int, attributes: [String: AttributeValue]) {
-    let bucketIndex = reservoirCellSelector.reservoirCellIndex(for: storage, value: value, attributes: attributes)
+    hasMeasurements.locking { hasMeasurements in
+      let bucketIndex = reservoirCellSelector.reservoirCellIndex(for: storage, value: value, attributes: attributes)
 
-    if bucketIndex != -1 {
-      storage[bucketIndex].recordLongValue(value: value, attributes: attributes)
-      hasMeasurements.protectedValue = true
+      if bucketIndex != -1 {
+        storage[bucketIndex].recordLongValue(value: value, attributes: attributes)
+        hasMeasurements = true
+      }
     }
   }
 
   override public func offerDoubleMeasurement(value: Double, attributes: [String: AttributeValue]) {
-    let bucketIndex = reservoirCellSelector.reservoirCellIndex(for: storage, value: value, attributes: attributes)
+    hasMeasurements.locking { hasMeasurements in
+      let bucketIndex = reservoirCellSelector.reservoirCellIndex(for: storage, value: value, attributes: attributes)
 
-    if bucketIndex != -1 {
-      storage[bucketIndex].recordDoubleValue(value: value, attributes: attributes)
-      hasMeasurements.protectedValue = true
+      if bucketIndex != -1 {
+        storage[bucketIndex].recordDoubleValue(value: value, attributes: attributes)
+        hasMeasurements = true
+      }
     }
   }
 
   override public func collectAndReset(attribute: [String: AttributeValue]) -> [ExemplarData] {
-    var results = [ExemplarData]()
-
-    if !hasMeasurements.protectedValue {
+    hasMeasurements.locking { hasMeasurements in
+      guard hasMeasurements else { return [] }
+      let results = storage.compactMap { mapAndResetCell($0, attribute) }
+      reservoirCellSelector.reset()
+      hasMeasurements = false
       return results
     }
-    for cell in storage {
-      if let result = mapAndResetCell(cell, attribute) {
-        results.append(result)
-      }
-    }
-    reservoirCellSelector.reset()
-    hasMeasurements.protectedValue = false
-    return results
   }
 }
 

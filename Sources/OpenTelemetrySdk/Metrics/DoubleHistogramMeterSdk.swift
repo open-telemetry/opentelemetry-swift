@@ -8,11 +8,16 @@ import OpenTelemetryApi
 
 public class DoubleHistogramMeterSdk: DoubleHistogram, Instrument {
   public var instrumentDescriptor: InstrumentDescriptor
-  public var storage: WritableMetricStorage
+  private let storageBox: Locked<WritableMetricStorage>
 
-  init(instrumentDescriptor: InstrumentDescriptor, storage: WritableMetricStorage) {
+  public var storage: WritableMetricStorage {
+    get { storageBox.protectedValue }
+    _modify { yield &storageBox.protectedValue }
+  }
+
+  init(instrumentDescriptor: InstrumentDescriptor, storage: ReferenceMetricStorage) {
     self.instrumentDescriptor = instrumentDescriptor
-    self.storage = storage
+    storageBox = Locked(initialValue: storage)
   }
 
   public func record(value: Double) {
@@ -24,6 +29,6 @@ public class DoubleHistogramMeterSdk: DoubleHistogram, Instrument {
       print("Histograms can only record non-negative values. Instrument \(instrumentDescriptor.name) has recorded a negative value.")
       return
     }
-    storage.recordDouble(value: value, attributes: attributes)
+    storageBox.locking { $0.recordDouble(value: value, attributes: attributes) }
   }
 }
