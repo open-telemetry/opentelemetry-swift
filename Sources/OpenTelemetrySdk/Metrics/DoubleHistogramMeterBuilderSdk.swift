@@ -33,6 +33,6 @@ public class DoubleHistogramMeterBuilderSdk: InstrumentBuilder, DoubleHistogramB
   }
 
   public func build() -> DoubleHistogramMeterSdk {
-    buildSynchronousInstrument(DoubleHistogramMeterSdk.init)
+    buildReferenceSynchronousInstrument(DoubleHistogramMeterSdk.init)
   }
 }

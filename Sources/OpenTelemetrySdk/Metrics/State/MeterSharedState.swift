@@ -45,7 +45,7 @@ class MeterSharedState {
     }
   }
 
-  func registerSynchronousMetricStorage(instrument: InstrumentDescriptor, meterProviderSharedState: MeterProviderSharedState) -> WritableMetricStorage {
+  func registerSynchronousMetricStorage(instrument: InstrumentDescriptor, meterProviderSharedState: MeterProviderSharedState) -> ReferenceMetricStorage {
     var registeredStorages = [SynchronousMetricStorageProtocol]()
     for (reader, registry) in readerStorageRegisteries {
       for registeredView in reader.registry.findViews(descriptor: instrument, meterScope: instrumentationScope) {

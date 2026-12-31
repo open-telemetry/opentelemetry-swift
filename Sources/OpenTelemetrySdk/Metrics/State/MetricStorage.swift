@@ -20,3 +20,8 @@ public protocol WritableMetricStorage {
   mutating func recordLong(value: Int, attributes: [String: AttributeValue])
   mutating func recordDouble(value: Double, attributes: [String: AttributeValue])
 }
+
+protocol ReferenceMetricStorage: WritableMetricStorage, AnyObject {
+  func recordLong(value: Int, attributes: [String: AttributeValue])
+  func recordDouble(value: Double, attributes: [String: AttributeValue])
+}

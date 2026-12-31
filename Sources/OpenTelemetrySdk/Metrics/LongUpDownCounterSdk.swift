@@ -8,9 +8,9 @@ import OpenTelemetryApi
 
 public class LongUpDownCounterSdk: LongUpDownCounter, Instrument {
   public private(set) var instrumentDescriptor: InstrumentDescriptor
-  var storage: WritableMetricStorage
+  let storage: ReferenceMetricStorage
 
-  init(instrumentDescriptor: InstrumentDescriptor, storage: WritableMetricStorage) {
+  init(instrumentDescriptor: InstrumentDescriptor, storage: ReferenceMetricStorage) {
     self.instrumentDescriptor = instrumentDescriptor
     self.storage = storage
   }

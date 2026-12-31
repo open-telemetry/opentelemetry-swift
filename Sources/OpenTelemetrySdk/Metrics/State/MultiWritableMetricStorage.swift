@@ -6,21 +6,21 @@
 import Foundation
 import OpenTelemetryApi
 
-class MultiWritableMetricStorage: WritableMetricStorage {
-  var storages: [WritableMetricStorage]
+class MultiWritableMetricStorage: ReferenceMetricStorage {
+  let storages: [ReferenceMetricStorage]
 
-  init(storages: [WritableMetricStorage]) {
+  init(storages: [ReferenceMetricStorage]) {
     self.storages = storages
   }
 
   func recordLong(value: Int, attributes: [String: OpenTelemetryApi.AttributeValue]) {
-    for var storage in storages {
+    for storage in storages {
       storage.recordLong(value: value, attributes: attributes)
     }
   }
 
   func recordDouble(value: Double, attributes: [String: OpenTelemetryApi.AttributeValue]) {
-    for var storage in storages {
+    for storage in storages {
       storage.recordDouble(value: value, attributes: attributes)
     }
   }

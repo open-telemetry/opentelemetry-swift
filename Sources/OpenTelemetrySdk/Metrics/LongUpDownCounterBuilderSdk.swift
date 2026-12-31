@@ -26,7 +26,7 @@ public class LongUpDownCounterBuilderSdk: InstrumentBuilder, LongUpDownCounterBu
   }
 
   public func build() -> LongUpDownCounterSdk {
-    buildSynchronousInstrument(LongUpDownCounterSdk.init)
+    buildReferenceSynchronousInstrument(LongUpDownCounterSdk.init)
   }
 
   public func buildWithCallback(

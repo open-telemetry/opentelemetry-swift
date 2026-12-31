@@ -26,7 +26,7 @@ public class LongCounterMeterBuilderSdk: InstrumentBuilder, LongCounterBuilder {
   }
 
   public func build() -> LongCounterSdk {
-    return buildSynchronousInstrument(LongCounterSdk.init)
+    return buildReferenceSynchronousInstrument(LongCounterSdk.init)
   }
 
   public func buildWithCallback(_ callback: @escaping (ObservableMeasurementSdk) -> Void)

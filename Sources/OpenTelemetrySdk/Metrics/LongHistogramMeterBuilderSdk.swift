@@ -29,6 +29,6 @@ public class LongHistogramMeterBuilderSdk: InstrumentBuilder, LongHistogramBuild
   }
 
   public func build() -> LongHistogramMeterSdk {
-    buildSynchronousInstrument(LongHistogramMeterSdk.init)
+    buildReferenceSynchronousInstrument(LongHistogramMeterSdk.init)
   }
 }

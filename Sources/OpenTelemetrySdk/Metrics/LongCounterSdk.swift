@@ -8,9 +8,9 @@ import OpenTelemetryApi
 
 public class LongCounterSdk: LongCounter, Instrument {
   public var instrumentDescriptor: InstrumentDescriptor
-  private var storage: WritableMetricStorage
+  private let storage: ReferenceMetricStorage
 
-  init(descriptor: InstrumentDescriptor, storage: WritableMetricStorage) {
+  init(descriptor: InstrumentDescriptor, storage: ReferenceMetricStorage) {
     self.storage = storage
     instrumentDescriptor = descriptor
   }
@@ -30,9 +30,9 @@ public class LongCounterSdk: LongCounter, Instrument {
 
 public struct DoubleCounterSdk: DoubleCounter, Instrument {
   public var instrumentDescriptor: InstrumentDescriptor
-  private var storage: WritableMetricStorage
+  private let storage: ReferenceMetricStorage
 
-  init(descriptor: InstrumentDescriptor, storage: WritableMetricStorage) {
+  init(descriptor: InstrumentDescriptor, storage: ReferenceMetricStorage) {
     self.storage = storage
     instrumentDescriptor = descriptor
   }

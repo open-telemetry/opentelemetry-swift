@@ -7,64 +7,68 @@ import Foundation
 import OpenTelemetryApi
 
 public class ReservoirCell {
-  let clock: Clock
-  let attributes = ReadWriteLocked<[String: AttributeValue]>(initialValue: [:])
-  var spanContext: SpanContext?
-  var recordTime: UInt64 = 0
+  private struct Sample {
+    var attributes: [String: AttributeValue] = [:]
+    var spanContext: SpanContext?
+    var recordTime: UInt64 = 0
+    var doubleValue: Double = 0
+    var longValue: Int = 0
+  }
 
-  var doubleValue: Double = 0
-  var longValue: Int = 0
+  let clock: Clock
+  private let sample = Locked(initialValue: Sample())
+
+  var attributes: [String: AttributeValue] { sample.protectedValue.attributes }
+  var spanContext: SpanContext? { sample.protectedValue.spanContext }
+  var recordTime: UInt64 { sample.protectedValue.recordTime }
+  var doubleValue: Double { sample.protectedValue.doubleValue }
+  var longValue: Int { sample.protectedValue.longValue }
 
   init(clock: Clock) {
     self.clock = clock
   }
 
   func recordLongValue(value: Int, attributes: [String: AttributeValue]) {
-    longValue = value
-    offerMeasurement(attributes: attributes)
+    sample.locking {
+      $0.longValue = value
+      offerMeasurement(attributes: attributes, sample: &$0)
+    }
   }
 
   func recordDoubleValue(value: Double, attributes: [String: AttributeValue]) {
-    doubleValue = value
-    offerMeasurement(attributes: attributes)
+    sample.locking {
+      $0.doubleValue = value
+      offerMeasurement(attributes: attributes, sample: &$0)
+    }
   }
 
-  private func offerMeasurement(attributes: [String: AttributeValue]) {
-    self.attributes.protectedValue = attributes
-    recordTime = clock.nanoTime
-    if let context = OpenTelemetry.instance.contextProvider.activeSpan?.context, context.isValid {
-      spanContext = context
-    }
+  private func offerMeasurement(attributes: [String: AttributeValue], sample: inout Sample) {
+    sample.attributes = attributes
+    sample.recordTime = clock.nanoTime
+    let context = OpenTelemetry.instance.contextProvider.activeSpan?.context
+    sample.spanContext = context?.isValid == true ? context : nil
   }
 
   func getAndResetLong(pointAttributes: [String: AttributeValue]) -> LongExemplarData? {
-      let result: LongExemplarData? = attributes.readLocking {
-      if $0.isEmpty {
-        return nil
-      }
-      return LongExemplarData(value: longValue, epochNanos: recordTime, filteredAttributes: filtered($0, pointAttributes), spanContext: spanContext)
+    sample.locking {
+      let current = $0
+      $0 = Sample()
+      guard !current.attributes.isEmpty else { return nil }
+      return LongExemplarData(value: current.longValue, epochNanos: current.recordTime, filteredAttributes: filtered(current.attributes, pointAttributes), spanContext: current.spanContext)
     }
-    reset()
-    return result
   }
 
   func getAndResetDouble(pointAttributes: [String: AttributeValue]) -> DoubleExemplarData? {
-    let result: DoubleExemplarData? = attributes.readLocking {
-      if $0.isEmpty {
-        return nil
-      }
-      return DoubleExemplarData(value: doubleValue, epochNanos: recordTime, filteredAttributes: filtered($0, pointAttributes), spanContext: spanContext)
+    sample.locking {
+      let current = $0
+      $0 = Sample()
+      guard !current.attributes.isEmpty else { return nil }
+      return DoubleExemplarData(value: current.doubleValue, epochNanos: current.recordTime, filteredAttributes: filtered(current.attributes, pointAttributes), spanContext: current.spanContext)
     }
-    reset()
-    return result
   }
 
   func reset() {
-    attributes.protectedValue = [String: AttributeValue]()
-    longValue = 0
-    doubleValue = 0
-    spanContext = nil
-    recordTime = 0
+    sample.protectedValue = Sample()
   }
 
   func filtered(_ original: [String: AttributeValue], _ metricPoint: [String: AttributeValue]) -> [String: AttributeValue] {
